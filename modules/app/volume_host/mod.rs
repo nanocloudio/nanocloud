@@ -6,9 +6,9 @@
 //! volume_graph.rs`, staged as a workload; the Kagi requests are `_shared/
 //! kagi_attach_ops.rs`, carried to the storage-key endpoint through the
 //! graph's HTTP client. This module keeps the instances, their lanes, the
-//! recipient each `crypt_block` announced, the bundles released to it and
+//! recipient each `crypt_block` announced, the share sets released to it and
 //! the renewal chain, and runs `nbd-client` through the process executor.
-//! The bundle never leaves the node: it goes from Kagi's answer to the
+//! The share set never leaves the node: it goes from Kagi's answer to the
 //! instance's control input.
 
 #![no_std]
@@ -47,6 +47,8 @@ use abi::contracts::workload as wl;
 use storage_key as sk;
 use storage_key_service as svc;
 
+// The volume graph composes and encodes with `fluxor_contracts`, the crate
+// the module build links.
 include!("../_shared/kagi_attach_ops.rs");
 include!("../_shared/volume_graph.rs");
 include!("../_shared/pem.rs");
@@ -71,7 +73,12 @@ const MAX_LABEL: usize = 64;
 /// as much as loam_volume takes, its `CAP_FILE_MAX` — eight chains
 /// (`MAX_SESSION_GRANTS`) of at most 1375 bytes (`MAX_TEXT_LEN`) and a newline.
 const CAP_TEXT_MAX: usize = 8 * (1375 + 1);
-const FLXA_CAP: usize = 3 * MAX_CRED + CAP_TEXT_MAX + 2048;
+/// The volume graph's module params, laid out before the graph is composed:
+/// the three credentials and the capability text are the bulk of it.
+const PARAMS_CAP: usize = params_room(3 * MAX_CRED, CAP_TEXT_MAX);
+/// The CREATE arg: its header, then the composed graph — its params and the
+/// records, order and edges around them.
+const SPEC_CAP: usize = wl::CREATE_HEADER_SIZE + PARAMS_CAP + 1024;
 /// A credential file as read, before its PEM is decoded: a `MAX_CRED` DER
 /// as PEM (base64, 64-column lines, its armour) with room to spare.
 const CRED_RAW_MAX: usize = 2 * MAX_CRED;
@@ -135,8 +142,8 @@ fn ours(op: i64) -> bool {
 const W_NONE: u8 = 0;
 /// An FXRK on the instance's recipient lane.
 const W_RECIPIENT: u8 = 1;
-/// An FXST that settles a bundle.
-const W_BUNDLE: u8 = 2;
+/// An FXST that settles a share set.
+const W_SHARE_SET: u8 = 2;
 /// An FXST reporting the erase.
 const W_ERASE: u8 = 3;
 /// The storage-key endpoint's answer.
@@ -207,10 +214,10 @@ struct Inst {
     /// The latest status record.
     status: [u8; STATUS_LEN],
     has_status: bool,
-    /// A bundle released for `bundle_epoch`, not yet delivered.
-    bundle: [u8; sk::BUNDLE_LEN],
-    bundle_epoch: u32,
-    has_bundle: bool,
+    /// A share set released for `share_set_epoch`, not yet delivered.
+    share_set: [u8; sk::SHARE_SET_LEN],
+    share_set_epoch: u32,
+    has_share_set: bool,
     /// The renewal chain's head.
     chain: [u8; sk::MAX_RECORD],
     chain_len: u16,
@@ -231,9 +238,9 @@ const NO_INST: Inst = Inst {
     has_recipient: false,
     status: [0; STATUS_LEN],
     has_status: false,
-    bundle: [0; sk::BUNDLE_LEN],
-    bundle_epoch: 0,
-    has_bundle: false,
+    share_set: [0; sk::SHARE_SET_LEN],
+    share_set_epoch: 0,
+    has_share_set: false,
     chain: [0; sk::MAX_RECORD],
     chain_len: 0,
     nbd_index: 0,
@@ -279,7 +286,7 @@ struct State {
     trust_path: [u8; 255],
     trust_path_len: u8,
     /// The CREATE in flight: its slot, generation, spec length (the spec
-    /// itself is `flxa`, unchanged until decided) and whether a stale
+    /// itself is `spec`, unchanged until decided) and whether a stale
     /// identity has already been destroyed once.
     c_slot: u8,
     c_gen: u16,
@@ -340,7 +347,8 @@ struct State {
     call: Call,
     kin: [u8; REC],
     body: [u8; svc::MAX_REQUEST + 16],
-    flxa: [u8; FLXA_CAP],
+    graph_params: [u8; PARAMS_CAP],
+    spec: [u8; SPEC_CAP],
 
     inst: [Inst; MAX_INST],
     gen: u16,
@@ -1103,28 +1111,29 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
             let want = if s.op == OP_CB_BUNDLE {
                 decimal_u32(frame_bytes(rec, 5)).unwrap_or(0)
             } else {
-                s.inst[slot].bundle_epoch
+                s.inst[slot].share_set_epoch
             };
             let inst = &s.inst[slot];
-            if !inst.has_bundle || inst.bundle_epoch != want {
+            if !inst.has_share_set || inst.share_set_epoch != want {
                 answer(s, sys, Outcome::Failed);
                 return;
             }
             s.epoch = want;
-            let bundle = inst.bundle;
+            let share_set = inst.share_set;
             let ctrl = inst.ctrl_out;
             if ctrl < 0
-                || (sys.channel_write)(ctrl, bundle.as_ptr(), bundle.len()) != bundle.len() as i32
+                || (sys.channel_write)(ctrl, share_set.as_ptr(), share_set.len())
+                    != share_set.len() as i32
             {
                 answer(s, sys, Outcome::Unavailable);
                 return;
             }
-            // Delivered: the bundle is the instance's now, and spent here.
+            // Delivered: the share set is the instance's now, and spent here.
             let inst = &mut s.inst[slot];
-            inst.has_bundle = false;
-            inst.bundle = [0; sk::BUNDLE_LEN];
+            inst.has_share_set = false;
+            inst.share_set = [0; sk::SHARE_SET_LEN];
             inst.has_status = false;
-            s.wait = W_BUNDLE;
+            s.wait = W_SHARE_SET;
             pump(s, sys);
         }
         OP_CB_STATUS => {
@@ -1306,20 +1315,20 @@ unsafe fn start_graph(s: &mut State, sys: &SyscallTable, rec: &[u8]) {
         nbd_port: (s.nbd_port_base as u16).wrapping_add(slot as u16),
         export: &[],
     };
-    // [header][FLXA]
+    // [header][composed graph]
     let hdr = wl::CREATE_HEADER_SIZE;
-    let Some(n) = encode(&graph, &mut s.flxa[hdr..]) else {
+    let Some(n) = encode(&graph, &mut s.graph_params, &mut s.spec[hdr..]) else {
         answer(s, sys, Outcome::Failed);
         return;
     };
-    let h = &mut s.flxa[..hdr];
+    let h = &mut s.spec[..hdr];
     h.fill(0);
     h[0..16].copy_from_slice(&owner);
     h[16] = wl::POSTURE_SHARED;
     h[17] = wl::SOURCE_FMOD_GRAPH;
     h[18] = wl::NET_ISO_SHARED;
     h[40..42].copy_from_slice(&(n as u16).to_le_bytes());
-    // The spec stands in `flxa` until the CREATE decides; each step asks it
+    // The spec stands in `spec` until the CREATE decides; each step asks it
     // once (`W_CREATE`).
     s.c_slot = slot as u8;
     s.c_gen = gen;
@@ -1338,7 +1347,7 @@ unsafe fn create_step(s: &mut State, sys: &SyscallTable) {
     let handle = (sys.provider_call)(
         -1,
         wl::CREATE,
-        s.flxa.as_mut_ptr(),
+        s.spec.as_mut_ptr(),
         s.c_len as usize,
         core::ptr::null_mut(),
         0,
@@ -1348,7 +1357,7 @@ unsafe fn create_step(s: &mut State, sys: &SyscallTable) {
     }
     if handle == WL_EEXIST && !s.c_destroyed {
         let mut id = [0u8; 16];
-        id.copy_from_slice(&s.flxa[0..16]);
+        id.copy_from_slice(&s.spec[0..16]);
         (sys.provider_call)(
             -1,
             wl::DESTROY,
@@ -1388,7 +1397,7 @@ unsafe fn create_step(s: &mut State, sys: &SyscallTable) {
     inst.nbd_index = (s.nbd_index_base as u8).wrapping_add(slot as u8);
     inst.recipient_in = wl_lane(sys, handle, CALLER_RECIPIENT, wl::lane::TO_CALLER);
     inst.status_in = wl_lane(sys, handle, CALLER_STATUS, wl::lane::TO_CALLER);
-    inst.ctrl_out = wl_lane(sys, handle, CALLER_BUNDLE, wl::lane::FROM_CALLER);
+    inst.ctrl_out = wl_lane(sys, handle, CALLER_SHARES, wl::lane::FROM_CALLER);
     if inst.recipient_in < 0 || inst.status_in < 0 || inst.ctrl_out < 0 {
         wl_call(sys, handle, wl::DESTROY);
         log(
@@ -1642,11 +1651,11 @@ unsafe fn kagi_done(s: &mut State, sys: &SyscallTable, code: AttachCode) {
         let record = s.attach.record();
         inst.chain[..record.len()].copy_from_slice(record);
         inst.chain_len = record.len() as u16;
-        let bundle = s.attach.bundle();
-        if bundle.len() == sk::BUNDLE_LEN {
-            inst.bundle.copy_from_slice(bundle);
-            inst.bundle_epoch = s.epoch;
-            inst.has_bundle = true;
+        let share_set = s.attach.share_set();
+        if share_set.len() == sk::SHARE_SET_LEN {
+            inst.share_set.copy_from_slice(share_set);
+            inst.share_set_epoch = s.epoch;
+            inst.has_share_set = true;
             // The recipient it was sealed to is spent.
             inst.has_recipient = false;
         }
@@ -1692,7 +1701,7 @@ unsafe fn pump(s: &mut State, sys: &SyscallTable) {
                 return;
             }
         }
-        W_BUNDLE => {
+        W_SHARE_SET => {
             let inst = &s.inst[slot];
             if inst.has_status {
                 let st = &inst.status;
@@ -1704,7 +1713,7 @@ unsafe fn pump(s: &mut State, sys: &SyscallTable) {
                     ST_AWAITING | ST_READY | ST_ROTATING if errno == EACCES => {
                         Some(Outcome::Eacces)
                     }
-                    // A bundle for an epoch the container no longer needs.
+                    // A share set for an epoch the container no longer needs.
                     ST_READY | ST_ROTATING | ST_AWAITING
                         if errno != 0 && awaited != s.epoch && s.op == OP_CB_BUNDLE =>
                     {

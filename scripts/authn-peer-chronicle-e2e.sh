@@ -113,9 +113,9 @@ wiring:
 YAML
 
 echo "== 3. run =="
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/graph.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
-  --image "$D/graph.img" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 sleep 5
 kill "$RUNTIME_PID" 2>/dev/null || true

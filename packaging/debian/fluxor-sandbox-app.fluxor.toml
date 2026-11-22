@@ -1,4 +1,4 @@
-# Workload source manifest for the sandbox-runner bundle. postinst emits it and
+# Workload source manifest for the sandbox-runner package. postinst emits it and
 # publishes it into the node's OCI store, so `sandbox-runner:1.0.0` resolves offline.
 # Portless — the runner drives the store and workload capability surfaces via
 # provider_call, not a socket. The graph (linux.yaml, staged beside this file)

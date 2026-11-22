@@ -1,43 +1,47 @@
 // The per-volume node graph a graph host stages as a workload (fluxor
-// `workload` CREATE, fmod-graph source): the FLXA subgraph blob and its
-// modules' parameters, built at run time from one volume's facts.
+// `workload` CREATE, fmod-graph source): the composed graph and its modules'
+// parameters, built at run time from one volume's facts.
 //
 //   nbd_serve.blocks  <- crypt_block.blocks
 //   crypt_block.lower <- loam_volume.blocks
 //   loam_volume admin plane <-> tls clear <-> network (loam's admin_gate)
 //   nbd_serve net     <-> network
-//   crypt_block recipient, status -> the host; the host -> crypt_block bundle
+//   crypt_block recipient, status -> the host; the host -> crypt_block shares
 //
 // Two network lanes (`Net` keys) and three lanes of the host's own
 // (`Caller` keys): the kernel opens every channel, and the host reads its
-// lanes back, one per key, with `workload::LANE`. FLXA is big-endian; module parameters
-// are the SDK TLV (little-endian lengths), with `tls`'s credentials in the
-// extended entries after the end marker, as the config builder lays them.
+// lanes back, one per key, with `workload::LANE`.
+//
+// The graph is composed by Fluxor's composer (`fluxor_contracts::graph::plan`:
+// fans, mailbox groups, rings, stepping order) and encoded by its one codec
+// (`fluxor_contracts::graph`), as `fluxor build` composes a workload. Module
+// parameters are the params TLV (`fluxor_contracts::params_tlv`), with
+// `tls`'s credentials in the extended entries after the end marker, as the
+// config builder lays them.
 
-/// FLXA magic, "FLXA", and wire version.
-pub const FLXA_MAGIC: u32 = 0x464C_5841;
-pub const FLXA_VERSION: u16 = 1;
+use fluxor_contracts::core_map;
+use fluxor_contracts::graph::plan::{self, FrameKind, PlanModule, PlanPort, RingPlatform};
+use fluxor_contracts::graph::{
+    self as cgraph, EdgeClass, EdgeRecord, Endpoint, FaultPolicy, GraphSpec, ModuleRecord,
+};
+use fluxor_contracts::params_tlv;
 
-const EP_NEW: u8 = 0;
-const EP_NET: u8 = 3;
-const EP_CALLER: u8 = 4;
-/// `to_port_index` bit addressing a control input.
-const CTRL: u8 = 0x80;
-
-/// Module positions in the blob.
+/// Module positions in the graph.
 pub const M_TLS: u16 = 0;
 pub const M_VOLUME: u16 = 1;
 pub const M_CRYPT: u16 = 2;
 pub const M_NBD: u16 = 3;
+const MODULES: usize = 4;
 
 /// Network lanes: the Loam admin connection, and the NBD listener.
-pub const NET_LOAM: u16 = 0;
-pub const NET_NBD: u16 = 1;
+pub const NET_LOAM: u8 = 0;
+pub const NET_NBD: u8 = 1;
 /// The host's lanes: crypt_block's recipient announcement and status record
-/// to the host, and the host's bundle and control records to crypt_block.
+/// to the host, and the host's share sets and control records to
+/// crypt_block's `shares` input.
 pub const CALLER_RECIPIENT: u8 = 0;
 pub const CALLER_STATUS: u8 = 1;
-pub const CALLER_BUNDLE: u8 = 2;
+pub const CALLER_SHARES: u8 = 2;
 
 /// One volume's node graph.
 pub struct VolumeGraph<'a> {
@@ -80,18 +84,6 @@ pub struct VolumeGraph<'a> {
     pub export: &'a [u8],
 }
 
-/// FNV-1a over a module type name: the hash a module is resolved by.
-pub const fn type_hash(name: &[u8]) -> u32 {
-    let mut h: u32 = 0x811c_9dc5;
-    let mut i = 0;
-    while i < name.len() {
-        h ^= name[i] as u32;
-        h = h.wrapping_mul(0x0100_0193);
-        i += 1;
-    }
-    h
-}
-
 /// A cursor over a fixed buffer that reports overflow instead of panicking.
 struct Out<'b> {
     buf: &'b mut [u8],
@@ -118,61 +110,88 @@ impl<'b> Out<'b> {
     fn u8(&mut self, v: u8) {
         self.put(&[v]);
     }
-    fn be16(&mut self, v: u16) {
-        self.put(&v.to_be_bytes());
-    }
-    fn be32(&mut self, v: u32) {
-        self.put(&v.to_be_bytes());
+}
+
+/// The most basic entries one module's params carry.
+const MAX_BASIC: usize = 8;
+
+/// A basic entry's value: borrowed bytes, or a little-endian scalar of up to
+/// four bytes.
+#[derive(Clone, Copy)]
+enum Value<'v> {
+    Bytes(&'v [u8]),
+    Scalar([u8; 4], usize),
+}
+
+/// A basic entry as `params_tlv::merge_overrides` takes it.
+fn entry_bytes<'a>(e: &'a (u8, Value<'_>)) -> (u8, &'a [u8]) {
+    match &e.1 {
+        Value::Bytes(b) => (e.0, b),
+        Value::Scalar(a, n) => (e.0, &a[..*n]),
     }
 }
 
-/// Module parameters in the SDK TLV layout: `[0xFE 0x01][payload_len LE]`,
-/// `[tag][len][value]` entries, `[0xFF 0x00]`, then extended entries
-/// `[tag][0x00][len BE]` that only a module scanning past the end reads.
-struct Params<'b, 'c> {
+/// One module's params blob (`fluxor_contracts::params_tlv`): the basic
+/// entries, which `end` lays into an empty blob with
+/// `params_tlv::merge_overrides` (header, entries, end marker), then the
+/// extended entries `[tag][0x00][len BE]` that only a module scanning past
+/// the end reads.
+struct Params<'b, 'c, 'v> {
     o: &'c mut Out<'b>,
-    start: usize,
+    basic: [(u8, Value<'v>); MAX_BASIC],
+    n: usize,
 }
 
-impl<'b, 'c> Params<'b, 'c> {
+impl<'b, 'c, 'v> Params<'b, 'c, 'v> {
     fn begin(o: &'c mut Out<'b>) -> Self {
-        let start = o.n;
-        o.put(&[0xFE, 0x01, 0, 0]);
-        Params { o, start }
+        Params {
+            o,
+            basic: [(0, Value::Bytes(&[])); MAX_BASIC],
+            n: 0,
+        }
     }
-    fn entry(&mut self, tag: u8, v: &[u8]) {
-        if v.len() > 255 {
+    fn push(&mut self, tag: u8, v: Value<'v>) {
+        if self.n == MAX_BASIC {
             self.o.ok = false;
             return;
         }
-        self.o.u8(tag);
-        self.o.u8(v.len() as u8);
-        self.o.put(v);
+        self.basic[self.n] = (tag, v);
+        self.n += 1;
+    }
+    fn entry(&mut self, tag: u8, v: &'v [u8]) {
+        self.push(tag, Value::Bytes(v));
     }
     fn u8(&mut self, tag: u8, v: u8) {
-        self.entry(tag, &[v]);
+        self.push(tag, Value::Scalar([v, 0, 0, 0], 1));
     }
     fn u16(&mut self, tag: u8, v: u16) {
-        self.entry(tag, &v.to_le_bytes());
+        let b = v.to_le_bytes();
+        self.push(tag, Value::Scalar([b[0], b[1], 0, 0], 2));
     }
     fn u32(&mut self, tag: u8, v: u32) {
-        self.entry(tag, &v.to_le_bytes());
+        self.push(tag, Value::Scalar(v.to_le_bytes(), 4));
     }
-    /// Close the basic entries; `payload_len` runs from byte 4 through the
-    /// end marker.
+    /// Lay the header, the basic entries and the end marker. An entry the
+    /// buffer has no room for, or one over 255 bytes, fails the write.
     fn end(&mut self) {
-        self.o.put(&[0xFF, 0x00]);
         if !self.o.ok {
             return;
         }
-        let len = self.o.n - self.start - 4;
-        if len > u16::MAX as usize {
+        let at = self.o.n;
+        // `get`, not a range index: a range index carries a panic location,
+        // which lands in `.data.rel.ro` as an absolute pointer, and a module
+        // is loaded at an arbitrary address with no relocation applied.
+        let (Some(basic), Some(buf)) = (self.basic.get(..self.n), self.o.buf.get_mut(at..)) else {
+            self.o.ok = false;
+            return;
+        };
+        let entries = basic.iter().map(entry_bytes);
+        let m = params_tlv::merge_overrides(buf, 0, entries);
+        if m.dropped != 0 || m.len < 4 {
             self.o.ok = false;
             return;
         }
-        let l = (len as u16).to_le_bytes();
-        self.o.buf[self.start + 2] = l[0];
-        self.o.buf[self.start + 3] = l[1];
+        self.o.n = at + m.len;
     }
     fn ext(&mut self, tag: u8, v: &[u8]) {
         if v.is_empty() {
@@ -207,73 +226,15 @@ fn decimal(v: u64, out: &mut [u8; 20]) -> usize {
     n
 }
 
-/// One module: `[name_hash BE][domain][step_deadline_us BE][burst_us BE]
-/// [fault_policy][params_len BE][params]`. The step budget is the node's
-/// default (zeros, `skip`): a volume's modules run within it. The params
-/// length is patched once they are written.
-fn module(o: &mut Out<'_>, name: &[u8], params: impl FnOnce(&mut Out<'_>)) {
-    o.be32(type_hash(name));
-    o.u8(0);
-    o.be32(0); // step_deadline_us: the node's default
-    o.be32(0); // step_deadline_burst_us: deadline x the burst multiplier
-    o.u8(0); // fault_policy: skip
-    let len_at = o.n;
-    o.be16(0);
-    let start = o.n;
-    params(o);
-    if !o.ok {
-        return;
-    }
-    let len = o.n - start;
-    if len > u16::MAX as usize {
-        o.ok = false;
-        return;
-    }
-    o.buf[len_at..len_at + 2].copy_from_slice(&(len as u16).to_be_bytes());
-}
+/// Each module's params, written one after another into a buffer: where
+/// each one starts and ends.
+fn write_params(g: &VolumeGraph<'_>, buf: &mut [u8]) -> Option<[(usize, usize); MODULES]> {
+    let mut o = Out::new(buf);
+    let mut at = [(0usize, 0usize); MODULES];
 
-/// One edge: `[kind][idx BE][port]` from, the same to, `[buffer_bytes BE]`.
-/// `bytes` is the channel the ports' manifests declare, as a graph's build
-/// sizes it; 0 leaves the kernel's default. A record larger than its channel
-/// can never be written: the admin wire's frames need the room.
-fn edge(o: &mut Out<'_>, from: (u8, u16, u8), to: (u8, u16, u8), bytes: u32) {
-    o.u8(from.0);
-    o.be16(from.1);
-    o.u8(from.2);
-    o.u8(to.0);
-    o.be16(to.1);
-    o.u8(to.2);
-    o.be32(bytes);
-}
-
-/// `loam_volume`'s admin ports, which `tls`'s clear side does not size.
-const ADMIN_BYTES: u32 = 131072;
-/// `crypt_block`'s control input: a bundle and the records after it.
-const CONTROL_BYTES: u32 = 1024;
-
-fn new(m: u16, port: u8) -> (u8, u16, u8) {
-    (EP_NEW, m, port)
-}
-
-/// The edges, in blob order.
-const EDGES: usize = 11;
-
-/// Encode `g` as an FLXA blob into `out`; its length, or `None` when it does
-/// not fit or a value is out of range (a parameter over 255 bytes, a
-/// credential over 64 KiB).
-pub fn encode(g: &VolumeGraph<'_>, out: &mut [u8]) -> Option<usize> {
-    let mut o = Out::new(out);
-    o.be32(FLXA_MAGIC);
-    o.be16(FLXA_VERSION);
-    o.be16(0);
-    o.put(&g.owner_uid);
-    o.be32(g.state_cap);
-    o.be32(0);
-    o.u8(4);
-    o.u8(EDGES as u8);
-
-    module(&mut o, b"tls", |o| {
-        let mut p = Params::begin(o);
+    at[M_TLS as usize].0 = o.n;
+    {
+        let mut p = Params::begin(&mut o);
         p.u8(1, 0); // mode: client
         p.u8(11, 2); // peer_auth: ca_dns
         p.u8(12, u8::from(g.clock_unchecked));
@@ -284,9 +245,14 @@ pub fn encode(g: &VolumeGraph<'_>, out: &mut [u8]) -> Option<usize> {
         p.ext(10, g.cert_der);
         p.ext(11, g.key_der);
         p.ext(12, g.trust_der);
-    });
-    module(&mut o, b"loam_volume", |o| {
-        let mut p = Params::begin(o);
+    }
+    at[M_TLS as usize].1 = o.n;
+
+    at[M_VOLUME as usize].0 = o.n;
+    {
+        let mut fence = [0u8; 20];
+        let fence_len = decimal(g.fence, &mut fence);
+        let mut p = Params::begin(&mut o);
         p.entry(1, g.root);
         p.entry(2, g.path);
         p.u32(3, g.lease_ttl_ms);
@@ -295,68 +261,219 @@ pub fn encode(g: &VolumeGraph<'_>, out: &mut [u8]) -> Option<usize> {
             p.entry(5, g.holder_hex);
         }
         if g.fence != 0 {
-            let mut d = [0u8; 20];
-            let n = decimal(g.fence, &mut d);
-            p.entry(6, &d[..n]);
+            p.entry(6, &fence[..fence_len]);
         }
         p.entry(8, g.loam_authority);
         p.end();
         p.ext(20, g.capability); // capability_chains
-    });
-    module(&mut o, b"crypt_block", |o| {
-        let mut p = Params::begin(o);
+    }
+    at[M_VOLUME as usize].1 = o.n;
+
+    at[M_CRYPT as usize].0 = o.n;
+    {
+        let mut p = Params::begin(&mut o);
         p.u8(2, u8::from(g.format));
         p.u32(3, g.block_size);
         p.u32(4, g.unit_size);
         p.u32(5, g.journal_units);
-        p.u8(6, 1); // attach: the master comes from a bundle
+        p.u8(6, 1); // attach: the master comes from a share set
         p.end();
-    });
-    module(&mut o, b"nbd_serve", |o| {
-        let mut p = Params::begin(o);
+    }
+    at[M_CRYPT as usize].1 = o.n;
+
+    at[M_NBD as usize].0 = o.n;
+    {
+        let mut p = Params::begin(&mut o);
         p.u16(1, g.nbd_port);
         if !g.export.is_empty() {
             p.entry(2, g.export);
         }
         p.end();
-    });
-
-    // tls: cipher_in in0, clear_in in1; cipher_out out0, clear_out out1.
-    edge(&mut o, new(M_TLS, 0), (EP_NET, NET_LOAM, 0), 0);
-    edge(&mut o, (EP_NET, NET_LOAM, 0), new(M_TLS, 0), 0);
-    // loam_volume: admin_in in0; blocks out0, admin_out out1 — net_proto
-    // to and from tls's clear side.
-    edge(&mut o, new(M_TLS, 1), new(M_VOLUME, 0), ADMIN_BYTES);
-    edge(&mut o, new(M_VOLUME, 1), new(M_TLS, 1), ADMIN_BYTES);
-    // crypt_block: lower in0, bundle ctrl0; blocks out0, recipient out1,
-    // status out2.
-    edge(&mut o, new(M_VOLUME, 0), new(M_CRYPT, 0), 0);
-    edge(
-        &mut o,
-        new(M_CRYPT, 1),
-        (EP_CALLER, u16::from(CALLER_RECIPIENT), 0),
-        0,
-    );
-    edge(
-        &mut o,
-        new(M_CRYPT, 2),
-        (EP_CALLER, u16::from(CALLER_STATUS), 0),
-        0,
-    );
-    edge(
-        &mut o,
-        (EP_CALLER, u16::from(CALLER_BUNDLE), 0),
-        new(M_CRYPT, CTRL),
-        CONTROL_BYTES,
-    );
-    // nbd_serve: blocks in0, net_in in1; net_out out0.
-    edge(&mut o, new(M_CRYPT, 0), new(M_NBD, 0), 0);
-    edge(&mut o, new(M_NBD, 0), (EP_NET, NET_NBD, 0), 0);
-    edge(&mut o, (EP_NET, NET_NBD, 0), new(M_NBD, 1), 0);
+    }
+    at[M_NBD as usize].1 = o.n;
 
     if o.ok {
-        Some(o.n)
+        Some(at)
     } else {
         None
     }
+}
+
+/// `loam_volume`'s admin ports, which `tls`'s clear side does not size.
+const ADMIN_BYTES: u32 = 131072;
+/// `crypt_block`'s control input: a share set and the records after it.
+const CONTROL_BYTES: u32 = 1024;
+
+/// The declared edges.
+const EDGES: usize = 11;
+
+/// The ports each module's manifest declares that the graph wires, as the
+/// composer reads them (aarch64, the volume host's target). None carries
+/// records: `NetProto` moves as network-protocol records, every other port
+/// as bytes.
+const fn port(
+    direction: u8,
+    index: u8,
+    buffer_size: u32,
+    max_record: u32,
+    frame: FrameKind,
+) -> PlanPort {
+    PlanPort {
+        direction,
+        index,
+        buffer_size,
+        max_record,
+        frame,
+    }
+}
+const TLS_PORTS: [PlanPort; 4] = [
+    port(plan::DIR_IN, 0, 0, 0, FrameKind::Net), // cipher_in
+    port(plan::DIR_IN, 1, 0, 0, FrameKind::Net), // clear_in
+    port(plan::DIR_OUT, 0, 16384, 8195, FrameKind::Net), // cipher_out
+    port(plan::DIR_OUT, 1, 0, 1483, FrameKind::Net), // clear_out
+];
+const VOLUME_PORTS: [PlanPort; 3] = [
+    port(plan::DIR_IN, 0, ADMIN_BYTES, 0, FrameKind::Stream), // admin_in
+    port(plan::DIR_OUT, 0, 0, 0, FrameKind::Stream),          // blocks
+    port(plan::DIR_OUT, 1, ADMIN_BYTES, 0, FrameKind::Stream), // admin_out
+];
+const CRYPT_PORTS: [PlanPort; 5] = [
+    port(plan::DIR_IN, 0, 0, 0, FrameKind::Stream), // lower
+    port(plan::DIR_OUT, 0, 0, 0, FrameKind::Stream), // blocks
+    port(plan::DIR_OUT, 1, 128, 0, FrameKind::Stream), // recipient
+    port(plan::DIR_OUT, 2, 128, 0, FrameKind::Stream), // status
+    port(plan::DIR_CTRL, 0, CONTROL_BYTES, 0, FrameKind::Stream), // shares
+];
+const NBD_PORTS: [PlanPort; 3] = [
+    port(plan::DIR_IN, 0, 0, 0, FrameKind::Stream), // blocks
+    port(plan::DIR_IN, 1, 65536, 0, FrameKind::Net), // net_in
+    port(plan::DIR_OUT, 0, 65536, 4101, FrameKind::Net), // net_out
+];
+
+/// The kernel's mailbox groups: the span every kernel has, whatever its
+/// edge capacity.
+const BUFFER_GROUPS: usize = fluxor_contracts::ring_size::buffer_groups(0);
+
+fn edge(from: Endpoint, from_port: u8, to: Endpoint, to_port: u8, buffer_bytes: u32) -> EdgeRecord {
+    EdgeRecord {
+        from,
+        from_port,
+        to,
+        to_port,
+        to_ctrl: false,
+        class: EdgeClass::Local,
+        buffer_group: 0,
+        rate_class: 0,
+        wake_on_write: false,
+        retains_send: false,
+        buffer_bytes,
+    }
+}
+
+/// Bytes of params scratch [`encode`] needs at most, for credentials of
+/// `cred_bytes` together and capability text of `capability_bytes`.
+pub const fn params_room(cred_bytes: usize, capability_bytes: usize) -> usize {
+    // Four TLV heads and end markers, a 255-byte string entry each for the
+    // hostname, root, path, holder, fence, authority and export, the scalar
+    // entries, and the extended entries' heads.
+    4 * 6 + 7 * 257 + 128 + 4 * 4 + cred_bytes + capability_bytes
+}
+
+/// Compose `g` and encode it into `out`, its params laid out in `scratch`
+/// first; the graph's length, or `None` when it does not fit, a value is out
+/// of range (a parameter over 255 bytes, a credential over 64 KiB) or the
+/// composer refuses it.
+pub fn encode(g: &VolumeGraph<'_>, scratch: &mut [u8], out: &mut [u8]) -> Option<usize> {
+    let at = write_params(g, scratch)?;
+    let params = |m: u16| &scratch[at[m as usize].0..at[m as usize].1];
+
+    let new = Endpoint::New;
+    let mut edges = [EdgeRecord::default(); EDGES];
+    // tls: cipher_in in0, clear_in in1; cipher_out out0, clear_out out1.
+    edges[0] = edge(new(M_TLS), 0, Endpoint::Net(NET_LOAM), 0, 0);
+    edges[1] = edge(Endpoint::Net(NET_LOAM), 0, new(M_TLS), 0, 0);
+    // loam_volume: admin_in in0; blocks out0, admin_out out1 — net_proto
+    // to and from tls's clear side.
+    edges[2] = edge(new(M_TLS), 1, new(M_VOLUME), 0, ADMIN_BYTES);
+    edges[3] = edge(new(M_VOLUME), 1, new(M_TLS), 1, ADMIN_BYTES);
+    // crypt_block: lower in0, shares ctrl0; blocks out0, recipient out1,
+    // status out2.
+    edges[4] = edge(new(M_VOLUME), 0, new(M_CRYPT), 0, 0);
+    edges[5] = edge(new(M_CRYPT), 1, Endpoint::Caller(CALLER_RECIPIENT), 0, 0);
+    edges[6] = edge(new(M_CRYPT), 2, Endpoint::Caller(CALLER_STATUS), 0, 0);
+    edges[7] = EdgeRecord {
+        to_ctrl: true,
+        ..edge(
+            Endpoint::Caller(CALLER_SHARES),
+            0,
+            new(M_CRYPT),
+            0,
+            CONTROL_BYTES,
+        )
+    };
+    // nbd_serve: blocks in0, net_in in1; net_out out0.
+    edges[8] = edge(new(M_CRYPT), 0, new(M_NBD), 0, 0);
+    edges[9] = edge(new(M_NBD), 0, Endpoint::Net(NET_NBD), 0, 0);
+    edges[10] = edge(Endpoint::Net(NET_NBD), 0, new(M_NBD), 1, 0);
+
+    let module = |ports: &'static [PlanPort]| PlanModule {
+        ports,
+        mailbox_safe: false,
+        multi_inbound: false,
+        multi_outbound: false,
+        domain: 0,
+    };
+    let mods = [
+        module(&TLS_PORTS),
+        module(&VOLUME_PORTS),
+        module(&CRYPT_PORTS),
+        module(&NBD_PORTS),
+    ];
+    // No port carries more than one edge, so the composer inserts no fan; a
+    // fan would need room this graph does not give it, and is refused.
+    let counts = plan::fan_pass(&mods, &mut edges, EDGES, &mut [], BUFFER_GROUPS).ok()?;
+    if counts.fans != 0 || counts.edges != EDGES {
+        return None;
+    }
+    plan::record_mailboxes(&mods, &mut edges, BUFFER_GROUPS).ok()?;
+    let platform = RingPlatform {
+        buffer_groups: BUFFER_GROUPS,
+        // Every domain on core 0: this subgraph is single-core, so no edge
+        // crosses cores and none is split into producer/consumer halves
+        // joined by a pump.
+        domain_cores: [0u8; core_map::DOMAINS],
+    };
+    plan::rings(&mods, &[], &edges, EDGES, platform, |_| {}).ok()?;
+    // The admin plane is a deliberate cycle: tls's clear side feeds
+    // loam_volume, whose answers feed tls back.
+    let mut order = [0u16; MODULES];
+    let mut indeg = [0u16; MODULES];
+    plan::order(MODULES, &edges, true, &mut order, &mut indeg).ok()?;
+
+    let record = |m: u16, name: &[u8]| ModuleRecord {
+        name_hash: cgraph::name_hash(name),
+        domain: 0,
+        pre_pass: false,
+        // The node's default step budget: a volume's modules run within it.
+        step_deadline_us: 0,
+        burst_us: 0,
+        fault_policy: FaultPolicy::Skip,
+        params: params(m),
+    };
+    let modules = [
+        record(M_TLS, b"tls"),
+        record(M_VOLUME, b"loam_volume"),
+        record(M_CRYPT, b"crypt_block"),
+        record(M_NBD, b"nbd_serve"),
+    ];
+    let spec = GraphSpec {
+        creator_authority: false,
+        owner_uid: g.owner_uid,
+        state_cap: g.state_cap,
+        buffer_cap: 0,
+        order: &order,
+        modules: &modules,
+        edges: &edges,
+    };
+    cgraph::encode_into(&spec, out).ok()
 }

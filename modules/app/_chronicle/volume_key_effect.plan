@@ -5,7 +5,7 @@
 // (volume_detach.plan). Same contract as volume_effect.plan: only a step
 // MERGE the store accepted issues the effect its phase names, and the typed
 // outcome comes back as `out=<phase>:<code>[;<result>=<value>…]`. No key
-// material, recipient or bundle crosses it.
+// material, recipient or share set crosses it.
 //
 // Effect request: 1 cid  2 op  3 key  4..8 a1..a5  9 n1  10 n2  254 carry
 //   op 21 KAGI_REPLACE      a1 old device a2 new device a3 vol  (Kagi op 7)
@@ -32,7 +32,7 @@
 //      68 CB_RECIPIENT      a1 inst a2 epoch  (crypt_block announces a fresh
 //                           recipient for that epoch: FXRT in attach mode)
 //      69 CB_BUNDLE         a1 inst a2 epoch -> ready | stale | eacces  (that
-//                           epoch's FXSB bundle on `bundle`; stale: the
+//                           epoch's FXSB share set on `shares`; stale: the
 //                           container has retired it)
 //      70 EPOCH_PINS        a1 key resource a2 epoch ("0": any) a3 claim -> n,
 //                           the retained snapshots and live clones (other than

@@ -39,7 +39,6 @@ scheduler:
 execution:
   domains:
     - name: main
-      cores: [0]
       adaptive_flags: 3
       tick_min_us: 1000
       tick_max_us: 50000

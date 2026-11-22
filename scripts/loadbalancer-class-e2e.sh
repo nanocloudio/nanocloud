@@ -78,11 +78,11 @@ echo "== 2. render the SHIPPED control plane with a load-balancer pool, build it
 NANOCLOUD_LB_POOL=10.250.0.0/24 nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"
 grep -q '^    lb_pool: "10.250.0.0/24"$' "$D/graph.yaml" || fail "the render carries no lb_pool"
 sed -i 's|announce_path: "/authn-keys/sa"|announce_path: "/authn-keys/node"|' "$D/graph.yaml"
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/graph.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 3. run it; wait for the API over TLS =="
 env -C "$STORE" RUST_LOG=warn "$FLUXOR_RUNTIME" \
-  --image "$D/graph.img" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 

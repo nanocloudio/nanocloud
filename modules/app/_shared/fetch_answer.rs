@@ -15,7 +15,7 @@ const CARRY_FIELD: u8 = 254;
 const MAX_QUERIES: u8 = 8;
 
 /// The most layers an image the node pulls has: a Fluxor workload image is
-/// its graph (the FLXA) and one `.fmod` per module, and one subgraph holds
+/// its composed graph and one `.fmod` per module, and one subgraph holds
 /// at most 64 modules (Fluxor's `MAX_ADD_MODULES`). A manifest with more is
 /// refused by the image plane with its count (image.plan `ans`), never left
 /// to fail on a buffer.

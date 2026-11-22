@@ -32,10 +32,10 @@ trap 'rm -rf "$D"' EXIT
 echo "== 1. build config + module table =="
 # The applet runs as this node's replica of the store, in its state directory.
 nc_cli_graph "$D" "$D/cli.yaml" || { echo "FAIL: the CLI did not render"; exit 1; }
-nc_build_workload "$ROOT" "$D/cli.yaml" "$D/graph.img"
+nc_build_workload "$ROOT" "$D/cli.yaml" "$D/node.img"
 
 echo "== 2. run 'nanocloud help' under a pseudo-terminal =="
-RESULT="$(timeout 20 python3 - "$FLUXOR_RUNTIME" "$D/graph.img" <<'PY'
+RESULT="$(timeout 20 python3 - "$FLUXOR_RUNTIME" "$D/node.img" <<'PY'
 import os, sys, pty, termios, select
 rt, img = sys.argv[1:3]
 mfd, sfd = pty.openpty()

@@ -38,7 +38,7 @@ hardware_targets = ["bcm2712", "linux"]
 # client `tls`), answered on `response_in` with a 200 whose body is the REPLY
 # payload. The exchange id is the correlation. A call the client loses to
 # `LINK DOWN` is sent again after its `LINK UP`; an exchange that ends without
-# a REPLY is `unavailable` for a 5xx or an ABORT and `failed` for a refusal. The bundle
+# a REPLY is `unavailable` for a 5xx or an ABORT and `failed` for a refusal. The share set
 # a release carries is held for this instance and spent by BUNDLE_DELIVER or
 # CB_BUNDLE on crypt_block's control input; it never leaves the node.
 #

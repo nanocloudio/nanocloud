@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # loam_effect against Loam's admin gate over mutual TLS, under capabilities.
 #
-# Loam runs as its operators run it: loam's published `loam-admin` bundle,
+# Loam runs as its operators run it: loam's published `loam-admin` package,
 # run by name under `fluxor run` with a CA, the node's server identity and a
 # mesh root as its params. The connector runs in a real graph,
 # once per capability file, each instance behind a client-mode tls under the
@@ -24,7 +24,7 @@
 #
 #   ./scripts/loam-effect-e2e.sh     (KEEP=1 keeps the work directory)
 #
-# Needs loam's `loam-admin` bundle pinned (`fluxor update`); without it it
+# Needs loam's `loam-admin` package pinned (`fluxor update`); without it it
 # skips, and NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
 set -euo pipefail
 

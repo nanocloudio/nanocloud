@@ -181,7 +181,7 @@ struct Seen {
     revoked: bool,
     has_policy: bool,
     custody: u8,
-    min_tier: u8,
+    min_vault_custody: u8,
     min_assurance: u8,
     lifetime: u32,
 }
@@ -195,7 +195,7 @@ const NO_SEEN: Seen = Seen {
     revoked: false,
     has_policy: false,
     custody: 0,
-    min_tier: 0,
+    min_vault_custody: 0,
     min_assurance: 0,
     lifetime: 0,
 };
@@ -221,7 +221,7 @@ pub struct KagiStorage {
     job_actor: [u8; MAX_ACTOR],
     job_actor_len: u8,
     custody: u8,
-    min_tier: u8,
+    min_vault_custody: u8,
     lifetime: u32,
     /// Kagi's refusal code when it refused, else 0.
     pub refusal: u8,
@@ -252,7 +252,7 @@ impl KagiStorage {
             job_actor: [0; MAX_ACTOR],
             job_actor_len: 0,
             custody: 0,
-            min_tier: 0,
+            min_vault_custody: 0,
             lifetime: 0,
             refusal: 0,
             result_field: 0,
@@ -343,11 +343,11 @@ impl KagiStorage {
         }
         let kagi = match e.op {
             OP_KAGI_CREATE => {
-                let Some((custody, tier, life)) = policy_of(e.a[2], e.n1, e.n2) else {
+                let Some((custody, vault_custody, life)) = policy_of(e.a[2], e.n1, e.n2) else {
                     return Next::Done(Code::Failed);
                 };
                 let ok = w.f8(e.a[1]).is_some()
-                    && write_policy(&mut w, custody, tier, 0, life)
+                    && write_policy(&mut w, custody, vault_custody, 0, life)
                     && w.u16(self.aead).is_some()
                     && w.bytes(&self.custodians).is_some();
                 if !ok || e.a[1].is_empty() {
@@ -390,14 +390,17 @@ impl KagiStorage {
                 sk::op::RECORD_SET
             }
             OP_KAGI_GRANT | OP_KAGI_ROTATE_GRANT => {
-                let Some((custody, tier, life)) = policy_of(e.a[2], e.n1, e.n2) else {
+                let Some((custody, vault_custody, life)) = policy_of(e.a[2], e.n1, e.n2) else {
                     return Next::Done(Code::Failed);
                 };
                 if !self.set_device(e.a[1]) {
                     return Next::Done(Code::Failed);
                 }
-                (self.custody, self.min_tier, self.lifetime) = (custody, tier, life);
-                if !(w.f8(e.a[1]).is_some() && write_policy(&mut w, custody, tier, 0, life)) {
+                (self.custody, self.min_vault_custody, self.lifetime) =
+                    (custody, vault_custody, life);
+                if !(w.f8(e.a[1]).is_some()
+                    && write_policy(&mut w, custody, vault_custody, 0, life))
+                {
                     return Next::Done(Code::Failed);
                 }
                 if e.op == OP_KAGI_GRANT {
@@ -522,7 +525,13 @@ impl KagiStorage {
         let ok = w.u8(sk::resource::VOLUME).is_some()
             && w.bytes(&self.resource).is_some()
             && w.f8(&self.device[..self.device_len as usize]).is_some()
-            && write_policy(&mut w, s.custody, s.min_tier, s.min_assurance, s.lifetime)
+            && write_policy(
+                &mut w,
+                s.custody,
+                s.min_vault_custody,
+                s.min_assurance,
+                s.lifetime,
+            )
             && w.f8(&self.job_actor[..self.job_actor_len as usize])
                 .is_some();
         if !ok {
@@ -570,8 +579,8 @@ impl KagiStorage {
                         names(&s)
                             && !s.revoked
                             && s.has_policy
-                            && (s.custody, s.min_tier, s.lifetime)
-                                == (self.custody, self.min_tier, self.lifetime)
+                            && (s.custody, s.min_vault_custody, s.lifetime)
+                                == (self.custody, self.min_vault_custody, self.lifetime)
                     }) =>
             {
                 self.set_result(12, device);
@@ -668,8 +677,12 @@ impl KagiStorage {
                 let at = self.seen_slot();
                 let s = &mut self.seen[at];
                 s.has_policy = true;
-                (s.custody, s.min_tier, s.min_assurance, s.lifetime) =
-                    (b.custody, b.min_tier, b.min_assurance, b.lifetime_secs);
+                (s.custody, s.min_vault_custody, s.min_assurance, s.lifetime) = (
+                    b.custody,
+                    b.min_vault_custody,
+                    b.min_assurance,
+                    b.lifetime_secs,
+                );
                 self.set_hex(14, &b.grant_id);
                 Code::Ok
             }
@@ -852,8 +865,12 @@ impl KagiStorage {
         s.device_len = device.len() as u8;
         s.revoked = b.revoked();
         s.has_policy = true;
-        (s.custody, s.min_tier, s.min_assurance, s.lifetime) =
-            (b.custody, b.min_tier, b.min_assurance, b.lifetime_secs);
+        (s.custody, s.min_vault_custody, s.min_assurance, s.lifetime) = (
+            b.custody,
+            b.min_vault_custody,
+            b.min_assurance,
+            b.lifetime_secs,
+        );
     }
 
     fn note_revoked(&mut self) {
@@ -902,22 +919,28 @@ impl KagiStorage {
     }
 }
 
-/// `possession` or `hardware`, a tier and a lifetime in seconds, as Kagi's
-/// policy fields.
-fn policy_of(custody: &[u8], tier: i64, lifetime: i64) -> Option<(u8, u8, u32)> {
+/// `possession` or `hardware`, the least vault custody a device must report
+/// (the plans' `tier`) and a lifetime in seconds, as Kagi's policy fields.
+fn policy_of(custody: &[u8], vault_custody: i64, lifetime: i64) -> Option<(u8, u8, u32)> {
     let custody = match custody {
         b"possession" => sk::custody::POSSESSION_BOUND,
         b"hardware" => sk::custody::HARDWARE_BOUND,
         _ => return None,
     };
-    let tier = u8::try_from(tier).ok()?;
+    let vault_custody = u8::try_from(vault_custody).ok()?;
     let lifetime = u32::try_from(lifetime).ok().filter(|&l| l > 0)?;
-    Some((custody, tier, lifetime))
+    Some((custody, vault_custody, lifetime))
 }
 
-fn write_policy(w: &mut sk::Writer<'_>, custody: u8, tier: u8, assurance: u8, life: u32) -> bool {
+fn write_policy(
+    w: &mut sk::Writer<'_>,
+    custody: u8,
+    vault_custody: u8,
+    assurance: u8,
+    life: u32,
+) -> bool {
     w.u8(custody).is_some()
-        && w.u8(tier).is_some()
+        && w.u8(vault_custody).is_some()
         && w.u8(assurance).is_some()
         && w.u32(life).is_some()
 }

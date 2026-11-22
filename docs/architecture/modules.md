@@ -543,7 +543,7 @@ modules/app/_shared/            include-only helpers: JSON walk, store ops,
 modules/app/_chronicle/         controller rules authored for Chronicle params
 target/fluxor/fluxor-{abi,rt,sdk}/  the SDK crates the modules link
 target/fluxor/aarch64/modules/  the built .fmod artefacts
-packaging/debian/               graphs, bundle sources and the .deb build
+packaging/debian/               graphs, package sources and the .deb build
 scripts/*-e2e.sh                live graph E2Es — the behaviour gate
 ```
 

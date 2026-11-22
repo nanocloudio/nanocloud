@@ -12,6 +12,6 @@
 # the .fmod modules the control-plane graph references.
 FLUXOR_PROJECT_ROOT=/usr/lib/nanocloud/fluxor
 
-# The OCI store dataplane bundles (dns/edge/sandbox/…) are published into for the
+# The OCI store dataplane packages (dns/edge/sandbox/…) are published into for the
 # node to run them as fluxor workloads.
 NANOCLOUD_FLUXOR_STORE=/var/lib/nanocloud.io/fluxor/ocistore

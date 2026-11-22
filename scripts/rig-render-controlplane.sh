@@ -148,12 +148,12 @@ sub("  - name: kv_state_worker_store\n    params:\n      state_store: 1\n"
 work = os.path.dirname(out)
 podplane = (os.environ.get("NANOCLOUD_RIG_PODPLANE", "0") == "1"
             or os.path.exists(os.path.join(work, ".podplane")))
-# E3, a stateful Pod: `target/pi5/render/volume/` holds the Graph's FLXA
+# E3, a stateful Pod: `target/pi5/render/volume/` holds the Graph's composed graph
 # (`flxa.hex`: tls → loam_volume → stateful_probe, built off-node by
 # scripts/metal-volume-e2e.sh's recipe) and this node's Loam capability
 # (`node.cap`). The render then packs the Pod's module types and writes the
 # capability onto the board's FAT32 root at bring-up (fat32_seed, the path
-# the FLXA names) and seeds the Graph object `probe-vol`.
+# the graph names) and seeds the Graph object `probe-vol`.
 # Pods of workload images (`NANOCLOUD_RIG_IMAGES=1`, or `.images` beside the
 # render): the image plane runs on the board — http_fetch through a `tls`
 # client that authenticates the registry as registry.nanocloud.io by the

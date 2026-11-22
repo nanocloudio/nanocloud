@@ -29,9 +29,9 @@ modules:
     blobs: "$path"
 wiring: []
 YAML
-  nc_build_workload "$ROOT" "$D/graph.yaml" "$D/graph.img"
+  nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
   FLUXOR_STORE_DIR="$D" RUST_LOG=info timeout 3 "$FLUXOR_RUNTIME" \
-    --image "$D/graph.img" >"$D/run.log" 2>&1 || true
+    --image "$D/node.img" >"$D/run.log" 2>&1 || true
 }
 
 echo "== 1. a path past the bound is refused, by name, with its length =="
@@ -43,7 +43,7 @@ echo "   $(grep -a "$REFUSAL" "$D/run.log" | head -1)"
 echo "== 2. a path at the bound is held =="
 run_with 96
 grep -aq "$REFUSAL" "$D/run.log" && fail "a 96-byte path was refused"
-grep -aq "1 of 1 modules loaded" "$D/run.log" || fail "the module did not load"
+grep -aq "\[inst\] 1 modules" "$D/run.log" || fail "the module did not load"
 echo "   96 bytes: no refusal"
 
 echo "== E2E green: the blob cache path is held whole or refused aloud =="

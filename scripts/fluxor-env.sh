@@ -9,12 +9,12 @@
 #     runtime the e2es use; nothing here reads ~/.fluxor/registry.
 #
 #  2. Workload assembly — `fluxor build <app.fluxor.toml>` emits the
-#     workload bundle (workload.json + per-target graph.yaml,
-#     resources.json, graph.img) under
+#     workload package (workload.json + per-target graph.yaml,
+#     resources.json, node.img) under
 #     <project>/target/fluxor/<name>/. That flat triple is exactly what
-#     `fluxor publish bundle` publishes and `fluxor agent commit
-#     --bundle` commits, and its graph.img is what the runtime boots.
-#     The e2es boot the runtime off the bundle's image,
+#     `fluxor publish package` publishes and `fluxor agent commit
+#     --package` commits, and its node.img is what the runtime boots.
+#     The e2es boot the runtime off the package's image,
 #     so the artifact set under test is the one production ships — not
 #     a hand-assembled pair of low-level blob commands.
 
@@ -37,14 +37,14 @@ nc_fluxor_runtime() {
   printf '%s\n' "$rt"
 }
 
-# nc_build_workload <project-root> <graph.yaml> <graph.img-out>
-#   Assemble the graph's runnable blobs through the production bundle
+# nc_build_workload <project-root> <graph.yaml> <node.img-out>
+#   Assemble the graph's runnable blobs through the production package
 #   path: write a minimal workload source manifest referencing the
-#   graph, run `fluxor build` on it (which emits the committed bundle —
+#   graph, run `fluxor build` on it (which emits the committed package —
 #   workload.json/resources.json/graph.yaml — and builds
-#   graph.img per target through the same cores), then stage the image
+#   node.img per target through the same cores), then stage the image
 #   where the caller wants it. The throwaway
-#   bundle directory is removed afterwards so parallel e2e runs never
+#   package directory is removed afterwards so parallel e2e runs never
 #   collide under target/fluxor/.
 nc_build_workload() {
   local root="$1" graph="$2" image_out="$3"
@@ -71,12 +71,12 @@ EOF
       >/dev/null 2>"$mdir/build.err"; then
     cat "$mdir/build.err" >&2
     rm -rf "$mdir"
-    echo "FAIL: fluxor build (workload bundle) failed for $graph" >&2
+    echo "FAIL: fluxor build (workload package) failed for $graph" >&2
     return 1
   fi
   rm -rf "$mdir"
   local tdir="$root/target/fluxor/$name/linux"
-  cp "$tdir/graph.img" "$image_out"
+  cp "$tdir/node.img" "$image_out"
   local rc=$?
   rm -rf "$root/target/fluxor/$name"
   return $rc

@@ -139,11 +139,11 @@ g = (mods.rstrip("\n") + "\n  # ── The pod plane: fluxor-podlifecycle.yaml, 
 open(out, "w").write(g)
 print(f"   spliced: {g.count(chr(10) + '  - name:')} modules")
 PY2
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/graph.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 3. run it; wait for the API over TLS =="
 env -C "$STORE" RUST_LOG=warn "$FLUXOR_RUNTIME" \
-  --image "$D/graph.img" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 api() { # api <method> <path> [json-body] -> "<status>|<body>"

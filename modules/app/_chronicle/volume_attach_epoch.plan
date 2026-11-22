@@ -11,16 +11,16 @@
 // any point of a rotation — including the re-attach after a node crash —
 // takes both:
 //
-//   unlocking     BUNDLE_DELIVER  the `epoch` bundle (volume_attach.plan);
+//   unlocking     BUNDLE_DELIVER  the `epoch` share set (volume_attach.plan);
 //                                 `ready`, or `stale` when the container has
 //                                 already retired that epoch
 //   e_recipient   CB_RECIPIENT    crypt_block announces a fresh recipient for
 //                                 the `next` epoch
 //   e_releasing   KAGI_RELEASE    Kagi's release of the `next` epoch against it
-//   e_unlocking   CB_BUNDLE       the `next` epoch's FXSB bundle on `bundle`
+//   e_unlocking   CB_BUNDLE       the `next` epoch's FXSB share set on `shares`
 //   publishing    —               volume_attach.plan carries on
 //
-// No key material crosses this record: the recipients and bundles stay inside
+// No key material crosses this record: the recipients and share sets stay inside
 // the effector, like the first epoch's. A refusal ends the attachment and
 // volume_detach.plan releases what was acquired; an exhausted step is retried
 // after a pause.
@@ -90,7 +90,7 @@ plan nanocloud.volume_attach_epoch {
       Step { cid: a.seq, op: MERGE, key: a.key, v1: "reason=shared_key_device", v3: ";at=", n1: a.now,
              v4: ";wake=", n2: a.now, ctx: Ctx { claim: "", ph: "" } };
 
-    // The first epoch's bundle is in; the container needs a second.
+    // The first epoch's share set is in; the container needs a second.
     when a.phase == "unlocking" && (a.out == "unlocking:ready" || a.out == "unlocking:stale") && a.next != "" ->
       Step { cid: a.seq, op: MERGE, key: a.key, v1: "phase=e_recipient;out=;tries=0", v3: ";at=", n1: a.now,
              v4: ";wake=", n2: a.now + TIMEOUT_MS,

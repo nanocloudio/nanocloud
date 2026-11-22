@@ -1,7 +1,7 @@
 // Grant rotation, device replacement and revocation for an encrypted volume —
 // the key-policy half of the encrypted-storage design's other pipelines. None
 // of them rewrites data: the volume key stays, and only which device may be
-// issued a fresh attachment bundle changes. A device that may have kept key
+// issued a fresh attachment share set changes. A device that may have kept key
 // material is evicted only by a data-key rotation (`evict=1` asks for one).
 //
 //   /volume-grants/<ns>/<pvc>   (flat; written by an operator or controller)
@@ -26,7 +26,7 @@
 //           g_replace KAGI_REPLACE       old -> new (Kagi op 7)
 //           g_grant   ATT_GRANT          the attachment's `grant`, so attach
 //                                        does not move it back
-// revoke    g_revoke  KAGI_REVOKE        first: no bundle or renewal is issued
+// revoke    g_revoke  KAGI_REVOKE        first: no share set or renewal is issued
 //                                        from here (Kagi op 6)
 //           g_detach  ATT_DETACH         then, if attached, the attachment is
 //                                        torn down (`grant_revoked`, final)

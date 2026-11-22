@@ -5,7 +5,7 @@
 # cli-applet graph: cli_in → nanocloud_cli → cli_out, spliced with this node's
 # replica. A per-node template, it lives with the package that renders it
 # rather than under packaging/applet/: no one rendering serves every node, so
-# it is installed on each node and never published as a bundle.
+# it is installed on each node and never published as a package.
 [workload]
 name = "nanocloud"
 version = "1.0.0"

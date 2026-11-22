@@ -43,7 +43,7 @@ hardware_targets = ["bcm2712", "linux"]
 #                 storage_bytes — what the workload's own owner may hold in
 #                 its storage root), every kind of workload; empty =
 #                 unlimited
-#                 12 graph: the workload is the FLXA subgraph of the Graph
+#                 12 graph: the workload is the composed subgraph of the Graph
 #                 object /graphs.nanocloud.io/<graph> (spec.flxa, hex) — a
 #                 module subgraph of the node's own image; cmd/rootfs are
 #                 then unused. A bare-metal node runs these and pulled
@@ -55,7 +55,7 @@ hardware_targets = ["bcm2712", "linux"]
 #                 CREATE (-38) rather than run it without
 #                 13 pack: the workload is a PULLED WORKLOAD IMAGE, named
 #                 as its /image-manifests/<pack> record (`kind=workload`;
-#                 layers and sizes, the FLXA first, then one `.fmod` per
+#                 layers and sizes, the composed graph first, then one `.fmod` per
 #                 module). Its layers are read from the `blobs` cache over
 #                 the following steps (a provider may answer EAGAIN; no other
 #                 op is taken meanwhile), each re-verified against its
@@ -175,7 +175,7 @@ max_record = 8192
 requires_contract = "workload"
 access = "write"
 
-# The FLXA blob of a graph-backed workload, read from /graphs/<name>; a
+# The composed graph of a graph-backed workload, read from /graphs/<name>; a
 # pulled workload image's manifest record.
 [[resources]]
 requires_contract = "storage.object"

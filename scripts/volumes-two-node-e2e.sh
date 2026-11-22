@@ -3,7 +3,7 @@
 # two runtimes on one replicated store, each holding its half of the
 # pipelines (scripts/support/volumes-split.py, from
 # packaging/debian/fluxor-volumes.yaml), against Loam's admin gate (loam's
-# published `loam-admin` bundle) under the node's capability.
+# published `loam-admin` package) under the node's capability.
 #
 #   plane   replica 0, the group's one voter: provisioning, grants,
 #           snapshots and the rest, Kagi's storage-key service with its
@@ -30,7 +30,7 @@
 #
 # Needs passwordless sudo (mount, NBD), nbd-client, mkfs.ext4 and the nbd
 # kernel module where node-a runs, and redis-cli and loam's `loam-admin`
-# bundle pinned (`fluxor update`) here. Without them it skips;
+# package pinned (`fluxor update`) here. Without them it skips;
 # NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
 set -euo pipefail
 
@@ -81,7 +81,7 @@ NBD_QUEUE=""
 stop_node() {
   [ -n "$NODE_PID" ] || return 0
   # The runtime, by its own image path: nothing else names it.
-  on_node "pkill -TERM -f '^[^ ]*fluxor-linux --image $D/node-a/graph.img'" 2>/dev/null || true
+  on_node "pkill -TERM -f '^[^ ]*fluxor-linux --image $D/node-a/node.img'" 2>/dev/null || true
   wait "$NODE_PID" 2>/dev/null || true
   NODE_PID=""
 }
@@ -275,7 +275,7 @@ if who == "plane":
 """
 open(out, "w").write(mods + "\nwiring:\n" + wiring)
 PY
-  nc_build_workload "$ROOT" "$D/$r/graph.yaml" "$D/$r/graph.img" >/dev/null \
+  nc_build_workload "$ROOT" "$D/$r/graph.yaml" "$D/$r/node.img" >/dev/null \
     || fail "the $r graph did not build"
 done
 
@@ -283,7 +283,7 @@ SEAL="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 run_plane() {
   env -C "$D/plane" FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_SEAL_KEY="$SEAL" \
     FLUXOR_VAULT_DIR="$D/plane/vault" RUST_LOG="${NC_LOG:-info}" \
-    "$FLUXOR_RUNTIME" --image "$D/plane/graph.img" \
+    "$FLUXOR_RUNTIME" --image "$D/plane/node.img" \
     >> "$D/plane/run.log" 2>&1 < /dev/null &
   PLANE_PID=$!
 }
@@ -295,7 +295,7 @@ if [ -n "$NODE_HOST" ]; then
   # The capability is read at run time, where the node runs.
   ssh -o BatchMode=yes "$NODE_HOST" "mkdir -p $D/node-a/vault $D/node-a/lattice $D/mnt $D/pki" \
     && scp -q -o BatchMode=yes "$FLUXOR_RUNTIME" "$NODE_HOST:$NODE_RUNTIME" \
-    && scp -q -o BatchMode=yes "$D/node-a/graph.img" "$NODE_HOST:$D/node-a/" \
+    && scp -q -o BatchMode=yes "$D/node-a/node.img" "$NODE_HOST:$D/node-a/" \
     && scp -q -o BatchMode=yes "$D/pki/node.cap" "$NODE_HOST:$D/pki/" \
     || fail "node-a's runtime and graph did not reach $NODE_HOST"
 fi
@@ -306,7 +306,7 @@ run_node() {
     FLUXOR_VAULT_DIR=$D/node-a/vault FLUXOR_MOUNT_ROOT=$D/mnt \
     SECTOR_PROC_ALLOW='blkid mkfs fsck nbd-client blockdev' \
     PATH=/usr/sbin:/sbin:/usr/bin:/bin RUST_LOG=${NC_LOG:-info} \
-    $NODE_RUNTIME --image $D/node-a/graph.img \
+    $NODE_RUNTIME --image $D/node-a/node.img \
     >> $D/node-a/run.log 2>&1 < /dev/null" < /dev/null &
   NODE_PID=$!
 }

@@ -1,4 +1,4 @@
-# Workload source manifest for the route-validator bundle. postinst emits it and
+# Workload source manifest for the route-validator package. postinst emits it and
 # publishes it into the node's OCI store, so `route-validator:1.0.0` resolves offline.
 # Portless — the validation drives the store provider via provider_call, not a
 # socket. The graph (linux.yaml, staged beside this file) runs a Chronicle

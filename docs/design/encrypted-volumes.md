@@ -7,7 +7,7 @@ away again. It also changes who may attach it, rotates its key, snapshots and
 restores it, recovers it through the recovery authority, and erases it. Each of these is a Chronicle pipeline over one store record, with
 every side effect a typed request and a typed answer. Chronicle carries phases,
 identifiers, fence tokens and deadlines. It never carries block data, key
-material, share envelopes or attachment bundles.
+material, share envelopes or attachment share sets.
 
 | Source | Holds |
 |---|---|
@@ -143,7 +143,7 @@ abandoned with `reason=exhausted:<phase>`.
 | `p_bind` | `PV_BIND` | the PersistentVolume, bound to the claim |
 
 No step creates a durable recipient envelope. A node receives the key only as
-a fresh two-share bundle, once per attachment. If a later step fails while the
+a fresh two-share set, once per attachment. If a later step fails while the
 provisioning vault still holds the key, `p_vekdrop` runs first, retried until
 it answers. The record then goes to `failed` with its reason.
 
@@ -161,9 +161,9 @@ grant names, it is refused `shared_key_device` before anything is acquired.
 | `leasing` | `LEASE_ACQUIRE` | `fence`, `lease_exp`. Another holder answers `held`. |
 | `instantiating` | `GRAPH_START` | `inst`: loam_volume under that fence, and crypt_block with `attach = 1` (`format = 1` only when `fresh`), in a quiesced graph that nothing consumes yet |
 | `recipient` | `RECIPIENT` | crypt_block announced its fresh FXRK recipient key |
-| `releasing` | `KAGI_RELEASE` | Kagi's attachment release, against the node's proof over recipient, volume, fence and nonce; `exp` is the handle expiry. The FXSB bundle stays with the effector. |
-| `unlocking` | `BUNDLE_DELIVER` | the bundle on crypt_block's `bundle` port; `ready` once it rebuilt its key. A bundle for another recipient or volume is `eacces`; one for an epoch the container has already retired is `stale`. |
-| `e_recipient` · `e_releasing` · `e_unlocking` | `CB_RECIPIENT` · `KAGI_RELEASE` · `CB_BUNDLE` | only with `next` set (`volume_attach_epoch.plan`): the second epoch's recipient, release and bundle, so the container holds every key its units use before anything is published |
+| `releasing` | `KAGI_RELEASE` | Kagi's attachment release, against the node's proof over recipient, volume, fence and nonce; `exp` is the handle expiry. The FXSB share set stays with the effector. |
+| `unlocking` | `BUNDLE_DELIVER` | the share set on crypt_block's `shares` port; `ready` once it rebuilt its key. A share set for another recipient or volume is `eacces`; one for an epoch the container has already retired is `stale`. |
+| `e_recipient` · `e_releasing` · `e_unlocking` | `CB_RECIPIENT` · `KAGI_RELEASE` · `CB_BUNDLE` | only with `next` set (`volume_attach_epoch.plan`): the second epoch's recipient, release and share set, so the container holds every key its units use before anything is published |
 | `publishing` | `NBD_START` | nbd_serve over crypt_block, attached as `dev` |
 | `claiming` | `CLAIM_PUT` | `device=<dev>;fs=<fs>[;mkfs=1]` |
 | `mounting` | the mount effect | `mounted`; any failed state becomes `reason=mount:<state>` |
@@ -225,13 +225,13 @@ attaches it again.
 ## Grant rotation and device replacement
 
 `volume_grant.plan`. None of these rewrites data: the key stays, and only
-which device may be issued a fresh bundle changes.
+which device may be issued a fresh share set changes.
 
 | op | Steps |
 |---|---|
 | rotate | `g_rotate` `KAGI_ROTATE_GRANT`: same device, new policy (Kagi op 8). The attachment carries on; its next renewal is decided under the new policy. |
 | replace | `g_wait` until the scheduler no longer asks for the old device; `g_detach` `ATT_DETACH` (`device_replaced`) only if attached there; `g_quiesce` until nothing is attached; `g_replace` `KAGI_REPLACE` (op 7); `g_grant` `ATT_GRANT`, so attach does not move it back |
-| revoke | `g_revoke` `KAGI_REVOKE` first (op 6: no bundle or renewal from here); `g_detach` (`grant_revoked`, final); `g_quiesce` |
+| revoke | `g_revoke` `KAGI_REVOKE` first (op 6: no share set or renewal from here); `g_detach` (`grant_revoked`, final); `g_quiesce` |
 | `evict=1` | then `g_evict` `ROTATION_REQUEST`: a device that may have kept key material is evicted only by a new key |
 
 Revocation cannot reach back into a node that already holds a handle, so it
@@ -386,7 +386,7 @@ The effector has four obligations:
   partial work.
 - It runs one effect per claim at a time. A later request for a claim
   supersedes an unanswered one, which the effector abandons and undoes.
-- The recipient key and the bundle never leave it.
+- The recipient key and the share set never leave it.
 
 ## Graph shape
 
@@ -462,9 +462,9 @@ projects, and what does not exist there yet:
 | Filesystem freeze before a snapshot | the mount actuator | none; snapshots are crash-consistent |
 
 Provided by Fluxor `crypt_block` (fluxor 60d8256, 82f2a2c): attach-mode
-rotation (FXRT announces the next epoch's recipient; its FXSB bundle on
-`bundle`), and the FXST status record on the `status` output that
+rotation (FXRT announces the next epoch's recipient; its FXSB share set on
+`shares`), and the FXST status record on the `status` output that
 `CB_STATUS` reads — state, rotation state, epoch, previous epoch, the
-epoch a bundle is awaited for, and the last errno. A bundle for an epoch
+epoch a share set is awaited for, and the last errno. A share set for an epoch
 the container no longer needs is refused without failing the mount; the
 awaited epoch names the one to offer.

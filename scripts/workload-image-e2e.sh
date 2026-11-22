@@ -156,8 +156,8 @@ echo "== 3. render the node: the plane + the kubelet's graph-pod slice + its ima
 nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"
 sed -i 's|announce_path: "/authn-keys/sa"|announce_path: "/authn-keys/node"|' "$D/graph.yaml"
 wn_splice "$D/graph.yaml" node-1 "$D/blobs" "localhost:$REG_PORT" || fail "the splice did not apply"
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/graph.img"
-python3 - "$D/graph.img" <<'PY' || fail "the node's image holds program_probe: the test would prove nothing"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
+python3 - "$D/node.img" <<'PY' || fail "the node's image holds program_probe: the test would prove nothing"
 import struct, sys
 b = open(sys.argv[1], "rb").read()
 # The image header records where the module table starts (u32 at 16).
@@ -173,7 +173,7 @@ echo "   the node's image does not hold program_probe"
 
 echo "== 4. run it; wait for the API over TLS =="
 env -C "$STORE" FLUXOR_OWNER_ROOT="$D/owners" RUST_LOG=info "$FLUXOR_RUNTIME" \
-  --image "$D/graph.img" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 for _ in $(seq 60); do

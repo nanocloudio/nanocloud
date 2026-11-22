@@ -79,7 +79,7 @@ PY
 }
 
 echo "== 1. build the config + module table from the graph (3 modules) =="
-nc_build_workload "$ROOT" "$GRAPH" "$D/graph.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
 
 echo "== 2. materialize bundles (echo → exit 0, false → exit 1) + a restart matrix =="
 # pod1: succeeds, no restart -> Succeeded (terminal)
@@ -95,7 +95,7 @@ store_put "/pod-specs/pod-slp" "cmd=/bin/sleep 30;desired=running"
 
 echo "== 3. run the pipeline (pod_lifecycle -> the sandbox runtime -> oci) =="
 FLUXOR_STORE_DIR="$D" RUST_LOG="${RUST_LOG:-warn}" timeout 4 "$FLUXOR_RUNTIME" \
-  --image "$D/graph.img" >"$D/run.log" 2>&1 || true
+  --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify the lifecycle + restart-policy decisions =="
 SB="$(store_last /sandbox-status/pod1)"
@@ -152,7 +152,7 @@ store_put "/sandbox-boot-of/pod-stale" "a-boot-before-this-one"
 # the same chain as pod-slp's, and a wait that covered only one left the
 # other to a race.
 FLUXOR_STORE_DIR="$D" RUST_LOG="${RUST_LOG:-warn}" timeout 120 "$FLUXOR_RUNTIME" \
-  --image "$D/graph.img" >"$D/run2.log" 2>&1 &
+  --image "$D/node.img" >"$D/run2.log" 2>&1 &
 RUN2=$!
 settled() { # every assertion step 6 makes, as a predicate
   local uid

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a nanocloud graph into a Pi 5 boot image for the rig.
+# Build a nanocloud graph into a Pi 5 firmware image for the rig.
 #
 # nanocloud has no kernel of its own: `fluxor build` packs a graph on top of a
 # firmware binary, and that firmware is fluxor's. Rather than duplicate the

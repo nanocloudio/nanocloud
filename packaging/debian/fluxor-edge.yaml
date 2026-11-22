@@ -44,7 +44,7 @@ modules:
   # The proxy anchor (transport.anchor.stream). Binds 443 (through tls),
   # relays matched requests to workload backends, serves the fixed surface
   # for everything else.
-  - name: http_edge
+  - name: http
     port: 443
     host_tcp: 1
     # Consume the compiled edge routes. Empty = feature off (default); set
@@ -78,7 +78,7 @@ wiring:
     to: linux_net.net_in
     buffer_bytes: 32768
   - from: tls.clear_out
-    to: http_edge.net_in
-  - from: http_edge.net_out
+    to: http.net_in
+  - from: http.net_out
     to: tls.clear_in
     buffer_bytes: 32768

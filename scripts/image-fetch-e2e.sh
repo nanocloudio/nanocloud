@@ -246,11 +246,11 @@ run_until() { # run_until <image> "<name>…" <seconds>
 }
 
 echo "== 4. build config + module table; seed the image request =="
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/graph.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 wal_put "/image-requests/testapp+latest" "reg=;repo=testapp;tag=latest;pin="
 
 echo "== 5. run the graph until every layer is cached =="
-run_until "$D/graph.img" testapp+latest 20
+run_until "$D/node.img" testapp+latest 20
 
 echo "== 6. verify the settled state =="
 MD="$(cat "$D/reg/mdigest.txt")"
@@ -290,7 +290,7 @@ wal_put "/image-requests/testapp@$MD" "reg=;repo=testapp;tag=;pin=sha256:$MD"
 # Another registry than this node's: asked of THAT registry, by its name —
 # never of this one instead.
 wal_put "/image-requests/localhost+$OTHER_PORT~testapp+latest" "reg=localhost:$OTHER_PORT;repo=testapp;tag=latest;pin="
-run_until "$D/graph.img" "testapp+multi localhost+$OTHER_PORT~testapp+latest" 20
+run_until "$D/node.img" "testapp+multi localhost+$OTHER_PORT~testapp+latest" 20
 [ "$(wal_last /image-index/testapp+multi)" = "digest=sha256:$MD" ] || fail "index: '$(wal_last /image-index/testapp+multi)'"
 [ "$(dig_of testapp+multi)" = "$MD" ] || fail "multi resolved to '$(wal_last /image-digests/testapp+multi)'"
 [ "$(dig_of "testapp@$MD")" = "$MD" ] || fail "pinned digest: '$(wal_last "/image-digests/testapp@$MD")'"

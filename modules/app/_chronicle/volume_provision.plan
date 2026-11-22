@@ -33,7 +33,7 @@
 //     provisioned
 //
 // No durable recipient envelope is created for any device: an attachment's
-// key reaches a node only as a fresh two-share bundle, per attach
+// key reaches a node only as a fresh two-share set, per attach
 // (volume_attach.plan). No key material, share or envelope crosses this
 // record — it holds identifiers and policy only.
 //

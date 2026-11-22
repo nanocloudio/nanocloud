@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Encrypted volumes, end to end: the packaged graph
 # (packaging/debian/fluxor-volumes.yaml) against Loam's admin gate (loam's
-# published `loam-admin` bundle), under this node's capability,
+# published `loam-admin` package), under this node's capability,
 # with Kagi's storage-key service, its ledger and custodians in the graph.
 #
 #   provision  a PersistentVolumeClaim of class `encrypted`: the Loam volume
@@ -23,7 +23,7 @@
 #   ./scripts/volumes-e2e.sh     (KEEP=1 keeps the work directory)
 #
 # Needs passwordless sudo (mount, NBD), nbd-client, mkfs.ext4, the nbd kernel
-# module and loam's `loam-admin` bundle pinned (`fluxor update`). Without them
+# module and loam's `loam-admin` package pinned (`fluxor update`). Without them
 # it skips; NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
 set -euo pipefail
 

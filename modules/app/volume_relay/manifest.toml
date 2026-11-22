@@ -11,7 +11,7 @@ hardware_targets = ["bcm2712", "linux"]
 # the effects only the other side can answer are relayed through the store:
 #
 #   control plane -> node   the node-only effects (volume_host's: the
-#                           instance's lifecycle, recipient and bundle, NBD,
+#                           instance's lifecycle, recipient and share set, NBD,
 #                           flush, crypt_block control, Kagi release, renew
 #                           and recover under the node's device key) that
 #                           the control plane's chains issue — grant

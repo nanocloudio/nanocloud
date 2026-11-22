@@ -111,7 +111,7 @@ install -Dm644 "${SCRIPT_DIR}/fluxor-node.yaml" "${STAGING_ROOT}/etc/nanocloud.i
 install -Dm644 "${SCRIPT_DIR}/nanocloud.service" "${STAGING_ROOT}/lib/systemd/system/nanocloud.service"
 install -Dm644 "${SCRIPT_DIR}/nanocloud.default" "${STAGING_ROOT}/etc/default/nanocloud"
 
-# The `nanocloud` CLI applet bundle source (postinst runs `fluxor install`) + the
+# The `nanocloud` CLI applet package source (postinst runs `fluxor install`) + the
 # profile snippet that points interactive shells at the system applet registry.
 install -Dm644 "${SCRIPT_DIR}/fluxor-cli-app.fluxor.toml" "${STAGING_ROOT}/usr/share/nanocloud/fluxor/cli/app.fluxor.toml"
 # The applet's graph is a template (this node's replica): postinst renders
@@ -128,7 +128,7 @@ install -Dm755 "${SCRIPT_DIR}/assemble-image.sh"          "${STAGING_ROOT}/usr/l
 mkdir -p "${STAGING_ROOT}/usr/share/nanocloud"
 sh "${REPO_ROOT}/scripts/fluxor-abi.sh" "${REPO_ROOT}" >"${STAGING_ROOT}/usr/share/nanocloud/fluxor-abi"
 
-# Dataplane system-service bundle sources (dns/edge/sandbox/webhook/route/
+# Dataplane system-service package sources (dns/edge/sandbox/webhook/route/
 # netpolicy/proxy) — postinst publishes these into the node's OCI store so the
 # node can run them as fluxor workloads.
 for pair in dns edge endpoints sandbox webhook route netpolicy proxy; do

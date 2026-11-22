@@ -128,7 +128,7 @@ plan nanocloud.sandbox {
     a23: string = 23;      // `<server> <search>…`
     ctx: Ctx = 254;
   }
-  // A graph-backed sandbox (/metal-sandboxes/): the workload is the FLXA the
+  // A graph-backed sandbox (/metal-sandboxes/): the workload is the composed graph the
   // node was given at /graphs/<graph>, realised as modules of the node's own
   // image — or a pulled workload image (`pack`), whose modules it brings —
   // with no rootfs. Its environment (`env`) fills the params its graph binds
@@ -140,7 +140,7 @@ plan nanocloud.sandbox {
     key: string = 3;
     phase: string = 4;
     graph: string = 5;
-    pack: string = 6;      // a workload image's pack (absent: a Graph's FLXA)
+    pack: string = 6;      // a workload image's pack (absent: a Graph's composed graph)
     cpu: string = 7;       // limits: millicores
     mem: string = 8;       //         bytes
     eph: string = 9;       //         ephemeral-storage bytes

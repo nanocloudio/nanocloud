@@ -4,7 +4,7 @@
 // contract as volume_effect.plan: only a step MERGE the store accepted
 // issues the effect its phase names, the typed outcome comes back as
 // `out=<phase>:<code>[;<result>=<value>…]`, and no key material, ticket-bound
-// bundle or share crosses it. A recovery's lease and instance are held by the
+// share set or share crosses it. A recovery's lease and instance are held by the
 // owner `rc:<claim>` (a5 `recovery`), never under the attachment's own name.
 //
 // Effect request: 1 cid  2 op  3 key  4..8 a1..a5  9 n1  10 n2  254 carry

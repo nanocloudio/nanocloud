@@ -6,7 +6,7 @@
 # A Pod with `runtimeClassName: fluxor` is asked of its node as
 # `/pod-specs/<uid> = graph=<name>;…` (pod_specs); pod_project lands it on
 # `/metal-sandboxes/`; the sandbox chain's metal arm asks workload_effect to
-# CREATE it with the FLXA of the Graph object `/graphs.nanocloud.io/<name>`
+# CREATE it with the composed graph of the Graph object `/graphs.nanocloud.io/<name>`
 # (what `kubectl apply` of a Graph stores; seeded here); the kernel's
 # fmod-graph backend (the same one bcm2712 registers) stages it as an owned
 # subgraph. The kubelet graph runs here with `churn_probe` packed under
@@ -60,7 +60,7 @@ echo "== 1. the kubelet graph, with churn_probe packed for workloads =="
 GRAPH="$D/graph.yaml"
 cp "$ROOT/packaging/debian/fluxor-podlifecycle.yaml" "$GRAPH"
 printf '\nworkload_modules:\n  - churn_probe\n' >> "$GRAPH"
-nc_build_workload "$ROOT" "$GRAPH" "$D/graph.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
 
 echo "== 2. the graph the node is given, and two pods: one naming it, one not =="
 FLXA="$(python3 "$ROOT/scripts/support/flxa.py" churn_probe:1=0)"
@@ -70,7 +70,7 @@ store_put "/pod-specs/pm-none" "graph=absent;desired=running;restart=never;grace
 
 echo "== 3. run =="
 FLUXOR_STORE_DIR="$D" RUST_LOG="${RUST_LOG:-warn}" timeout 6 "$FLUXOR_RUNTIME" \
-  --image "$D/graph.img" >"$D/run.log" 2>&1 || true
+  --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify =="
 ms="$(store_last /metal-sandboxes/pm-ok)"

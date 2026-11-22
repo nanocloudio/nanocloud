@@ -64,10 +64,10 @@ wn_seed_identity
 nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"
 sed -i 's|announce_path: "/authn-keys/sa"|announce_path: "/authn-keys/node"|' "$D/graph.yaml"
 wn_splice "$D/graph.yaml" node-1 "$D/blobs" "localhost:$REG_PORT" || fail "the splice did not apply"
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/graph.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 boot() {
   env -C "$STORE" FLUXOR_OWNER_ROOT="$D/owners" RUST_LOG=info "$FLUXOR_RUNTIME" \
-    --image "$D/graph.img" >>"$D/run.log" 2>&1 &
+    --image "$D/node.img" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   nc_store_ready "$STORE" 60 || fail "the store never answered"
   local r=""
@@ -217,7 +217,7 @@ cut() {
   curl -s -m 2 "http://127.0.0.1:$HTTP_PORT/" >/dev/null && fail "still serving with the node down"
   return 0
 }
-# The image's layers, in manifest order (0: the FLXA, then each module).
+# The image's layers, in manifest order (0: the composed graph, then each module).
 LAYERS=($(python3 -c 'import json,sys; print(" ".join(l["digest"][7:] for l in json.load(open(sys.argv[1]))["layers"]))' "$D/reg/$APP/manifest.json"))
 [ "${#LAYERS[@]}" -ge 3 ] || fail "expected 3 layers, got ${#LAYERS[@]}"
 # spoil <how> <layer index> [down]: cut the power, spoil that cached layer,

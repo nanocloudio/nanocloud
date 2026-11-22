@@ -102,12 +102,12 @@ PY
 
 run_compiler() {
   FLUXOR_STORE_DIR="$D" RUST_LOG=warn \
-    timeout 2.5 "$FLUXOR_RUNTIME" --image "$D/graph.img" \
+    timeout 2.5 "$FLUXOR_RUNTIME" --image "$D/node.img" \
     >"$D/run.log" 2>&1 || true
 }
 
 echo "== 1. build the config + module table from the graph =="
-nc_build_workload "$ROOT" "$GRAPH" "$D/graph.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
 
 echo "== 2. project Routes + route-status + endpoints =="
 # A validated, multi-backend route.

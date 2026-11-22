@@ -35,7 +35,7 @@
 //                                probed every PROGRESS_MS and recorded
 //   r_recipient CB_RECIPIENT     (state `none`) a fresh recipient for `to` …
 //   r_release   KAGI_RELEASE     … Kagi's release of `to` against it …
-//   r_deliver   CB_BUNDLE        … and the bundle: crypt_block goes prepared,
+//   r_deliver   CB_BUNDLE        … and the share set: crypt_block goes prepared,
 //                                active (new writes under `to`), migrating
 //                                (old units re-sealed, cursor committed),
 //                                retiring (a scan proves no unit needs `from`)

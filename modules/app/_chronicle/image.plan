@@ -449,7 +449,7 @@ plan nanocloud.image {
             v1: "", v2: "", v3: "", v4: "", v5: "", v6: "", v7: "", v8: "", v9: "", v10: "", v11: "", v12: "",
             ctx: Ctx3 { rk: "", dig: "", q: a.ctx.q, pull: a.ctx.name, bad: "1", ok: "", st: 0, fails: a.ctx.fails + 1, now: a.ctx.now,
                         why: "the image config is larger than the node carries" } };
-    // A fluxor workload image (its FLXA, then a `.fmod` per module): marked,
+    // A fluxor workload image (its composed graph, then a `.fmod` per module): marked,
     // so it is staged as a pack rather than assembled into a rootfs.
     when a.status == 200 && a.ctx.kind == "m" && a.a0 != "" && a.sha.size() == 64
          && a.a6 == "application/vnd.nanocloud.fluxor.workload-image.v1" ->

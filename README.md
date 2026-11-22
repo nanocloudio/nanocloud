@@ -681,7 +681,7 @@ fluxor.toml / fluxor.lock       project shape and registry-pinned dependencies
 modules/app/<name>/             one module: mod.rs + manifest.toml
 modules/app/_shared/            include-only helpers (JSON, store ops, fields)
 modules/app/_chronicle/         controller rules compiled to Chronicle params
-packaging/debian/               the graphs and bundle sources the .deb ships
+packaging/debian/               the graphs and package sources the .deb ships
 scripts/*-e2e.sh                live graph E2Es — the behaviour gate
 ```
 

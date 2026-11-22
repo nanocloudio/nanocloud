@@ -12,14 +12,14 @@
 # and logs epoch=1; it is deleted and created again and logs epoch=2 — the
 # state lived in the volume between two lives of the Pod.
 #
-# Loam runs as its operators run it (loam's published `loam-admin` bundle,
+# Loam runs as its operators run it (loam's published `loam-admin` package,
 # scripts/support/loam-admin.sh); the volume is created with the operator's
 # applet (`fluxor exec loam -- volume create`), loam's published `loam`
 # applet. Needs both pinned (`fluxor update`); without them it skips, and
 # NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
 #
 # The Graph object carries this node's TLS material and capability chains
-# inline (the FLXA's extended entries), as volume_host stages a volume's
+# inline (the graph's params' extended entries), as volume_host stages a volume's
 # subgraph with: an E2E's shortcut. A node substituting its own identity into
 # a Graph that asks for it is not built yet (the next step of E3).
 set -euo pipefail
@@ -147,7 +147,9 @@ printf 'localhost' > "$D/hostname"
 # certificates); its DER material as extended entries. loam_volume: root,
 # path, lease, block size, the gate, this node's capability chains (an
 # extended entry: the subgraph has no files of its own to read them from).
-FLXA="$(python3 "$ROOT/scripts/support/flxa.py" \
+# The admin plane is a cycle (tls's clear side and loam_volume feed each
+# other), stepped in declaration order.
+FLXA="$(python3 "$ROOT/scripts/support/flxa.py" --accept-cycles \
   "tls:1=0,11=2,12=1,10=f:$D/node.der,11=f:$D/node.key.der,12=f:$D/ca.der,13=f:$D/hostname" \
   "loam_volume:1=s:nanocloud,2=s:/default/volumes/probe,3=u32:5000,4=u32:4096,8=s:127.0.0.1:$LOAM_PORT,20=f:$D/node.cap" \
   "stateful_probe" \
@@ -208,10 +210,10 @@ g = (mods.rstrip("\n") + "\n  # ── The pod plane: fluxor-podlifecycle.yaml, 
      + "\nworkload_modules:\n  - tls\n  - loam_volume\n  - stateful_probe\n")
 open(out, "w").write(g)
 PY2
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/graph.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 5. run; wait for the API over TLS =="
-env -C "$STORE" RUST_LOG=info "$FLUXOR_RUNTIME" --image "$D/graph.img" >"$D/run.log" 2>&1 &
+env -C "$STORE" RUST_LOG=info "$FLUXOR_RUNTIME" --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 api() { # api <method> <path> [json-body] -> "<status>|<body>"

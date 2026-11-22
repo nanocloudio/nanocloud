@@ -25,11 +25,12 @@
 #
 # Inputs (env):
 #   NC_FAULT_EVERY      one store step in N is busy (default 3; >= 2).
-#   NC_LATTICE_MODULES  a directory of lattice .fmod built from a checkout
-#                       whose kv_state_worker_store knows the knob; that one
-#                       module is overlaid on the project's module root (until the synced lattice
-#                       carries it, e.g. `fluxor modules build --target
-#                       bcm2712 --strict --out X` in lattice: X/aarch64/modules).
+#   NC_LATTICE_ROOT     a lattice checkout whose bcm2712 modules are built
+#                       (`fluxor modules build --target bcm2712 --strict`
+#                       there). Its modules are published into a scratch
+#                       store, linked from this one, and a scratch copy of
+#                       this project pins them there: the graph runs that
+#                       lattice build instead of the one fluxor.lock pins.
 #   NC_MODULE_ROOT      the nanocloud module root to run (default: this
 #                       project's target/fluxor/aarch64/modules).
 set -euo pipefail
@@ -52,11 +53,17 @@ STORE="$D/store"
 mkdir -p "$STORE"
 nc_lattice_prepare "$STORE"
 RUNTIME_PID=""
+OVERLAY_STORE=""
 cleanup() {
   # Waited for, not just signalled: a runtime still draining holds :7443, and
   # the next E2E to bind it finds no API.
   if [ -n "$RUNTIME_PID" ]; then kill "$RUNTIME_PID" 2>/dev/null || true; wait "$RUNTIME_PID" 2>/dev/null || true; fi
-  if [ -n "${KEEP:-}" ]; then echo "kept: $D"; else rm -rf "$D"; fi
+  if [ -n "${KEEP:-}" ]; then
+    echo "kept: $D ${OVERLAY_STORE}"
+  else
+    rm -rf "$D"
+    if [ -n "$OVERLAY_STORE" ]; then rm -rf "$OVERLAY_STORE"; fi
+  fi
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $1"; tail -30 "$D/run.log" 2>/dev/null || true; exit 1; }
@@ -83,35 +90,43 @@ echo "== 0. the module root: the project's, and a store that knows the fault kno
 case "$EVERY" in ''|*[!0-9]*) fail "NC_FAULT_EVERY must be a number >= 2" ;; esac
 [ "$EVERY" -ge 2 ] || fail "NC_FAULT_EVERY must be >= 2 (1 makes every step busy)"
 MODROOT="${NC_MODULE_ROOT:-$ROOT/target/fluxor/aarch64/modules}"
-[ -f "$MODROOT/kv_state_worker_store.fmod" ] || fail "no module root at $MODROOT (build the project's modules)"
-mkdir -p "$D/modroot"
-cp -a "$MODROOT/." "$D/modroot/"
+[ -d "$MODROOT" ] || fail "no module root at $MODROOT (build the project's modules)"
+# The store module the graph runs: the pinned one, synced beside the
+# project's own, or the lattice checkout's build.
+KVW="$MODROOT/kv_state_worker_store.fmod"
 BUILD_ROOT="$ROOT"
-if [ -n "${NC_LATTICE_MODULES:-}" ]; then
-  # fluxor.lock pins win over any module root, so the overlaid modules are
-  # built from a scratch project whose lock no longer pins them.
+if [ -n "${NC_LATTICE_ROOT:-}" ]; then
+  KVW="$NC_LATTICE_ROOT/target/fluxor/aarch64/modules/kv_state_worker_store.fmod"
+  [ -f "$KVW" ] || fail "no bcm2712 build in $NC_LATTICE_ROOT (run \`fluxor modules build --target bcm2712 --strict\` there)"
+  # A pin is the only way a dependency's module reaches a graph, so the
+  # lattice build is published into a scratch store and pinned there. The
+  # scratch store links the store's blobs and provenance (content-addressed,
+  # only ever replaced by rename, so a link never changes under the store)
+  # and copies its index and pin ledger; it lives on the store's filesystem.
+  SRC_STORE="${FLUXOR_STORE:-${XDG_DATA_HOME:-$HOME/.local/share}/fluxor/store}"
+  OVERLAY_STORE="$(mktemp -d "$ROOT/target/nc-read-wait-store-XXXXXX")"
+  { cp -al "$SRC_STORE/blobs" "$SRC_STORE/provenance" "$OVERLAY_STORE/" \
+      && cp -a "$SRC_STORE/pins" "$SRC_STORE/index.json" "$SRC_STORE/oci-layout" "$OVERLAY_STORE/" \
+      && mkdir -p "$OVERLAY_STORE/quarantine"; } \
+    || fail "the scratch store (it links $SRC_STORE, so it must share its filesystem)"
+  export FLUXOR_STORE="$OVERLAY_STORE"
+  fluxor publish --only fmod --project-root "$NC_LATTICE_ROOT" >"$D/publish.log" 2>&1 \
+    || { cat "$D/publish.log"; fail "publishing $NC_LATTICE_ROOT into the scratch store"; }
+  # A scratch copy of this project takes lattice's newest pins from that
+  # store; its own modules are this project's sources and module root.
   BUILD_ROOT="$D/proj"
-  mkdir -p "$BUILD_ROOT/target/fluxor"
-  cp "$ROOT/fluxor.toml" "$BUILD_ROOT/"
-  names=()
-  # Only the store: every other module is the pinned one, as shipped.
-  for f in "$NC_LATTICE_MODULES"/kv_state_worker_store.fmod; do
-    [ -f "$f" ] || fail "no kv_state_worker_store.fmod in $NC_LATTICE_MODULES"
-    cp "$f" "$D/modroot/"; names+=("$(basename "$f" .fmod)")
-  done
-  python3 - "$ROOT/fluxor.lock" "$BUILD_ROOT/fluxor.lock" "${names[@]}" <<'PY' || fail "the scratch lock"
-import re, sys
-src, dst, *names = sys.argv[1:]
-parts = re.split(r"(?m)^(?=\[\[artifact\]\])", open(src).read())
-keep = [p for p in parts if not any(re.search(rf'(?m)^name = "{re.escape(n)}"$', p) for n in names)]
-open(dst, "w").write("".join(keep))
-PY
-  echo "   kv_state_worker_store from $NC_LATTICE_MODULES, unpinned"
+  mkdir -p "$BUILD_ROOT"
+  cp "$ROOT/fluxor.toml" "$ROOT/fluxor.lock" "$BUILD_ROOT/"
+  ln -s "$ROOT/modules" "$BUILD_ROOT/modules"
+  fluxor update --project-root "$BUILD_ROOT" >"$D/update.log" 2>&1 \
+    || { cat "$D/update.log"; fail "pinning the lattice build in the scratch project"; }
+  echo "   lattice modules from $NC_LATTICE_ROOT, pinned in a scratch store"
 fi
-grep -aq fault_log_hold_steps "$D/modroot/kv_state_worker_store.fmod" \
-  || fail "this kv_state_worker_store has no fault_log_hold_steps (set NC_LATTICE_MODULES to a lattice build that has it)"
-# Every graph this test builds is built against that root.
-export FLUXOR_MODULE_ROOT="$D/modroot"
+[ -f "$KVW" ] || fail "no kv_state_worker_store at $KVW (fluxor sync)"
+grep -aq fault_log_hold_steps "$KVW" \
+  || fail "this kv_state_worker_store has no fault_log_hold_steps (set NC_LATTICE_ROOT to a lattice checkout that has it)"
+# Every graph this test builds takes the project's own modules from that root.
+export FLUXOR_MODULE_ROOT="$MODROOT"
 
 echo "== 1. seed the operator's identity: SA key, cluster-admin binding, a ready node =="
 python3 - "$D" <<'PY'
@@ -190,12 +205,12 @@ g = (mods.rstrip("\n") + "\n  # ── The pod plane: fluxor-podlifecycle.yaml, 
 open(out, "w").write(g)
 print(f"   spliced: {g.count(chr(10) + '  - name:')} modules")
 PY2
-nc_build_workload "$BUILD_ROOT" "$D/graph.yaml" "$D/graph.img"
-grep -aq "FAULT INJECTION ON" "$D/graph.img" || fail "the built graph does not carry the store that knows the fault knob"
+nc_build_workload "$BUILD_ROOT" "$D/graph.yaml" "$D/node.img"
+grep -aq "FAULT INJECTION ON" "$D/node.img" || fail "the built graph does not carry the store that knows the fault knob"
 
 echo "== 3. run it; wait for the API over TLS =="
 env -C "$STORE" RUST_LOG=warn "$FLUXOR_RUNTIME" \
-  --image "$D/graph.img" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 api() { # api <method> <path> [json-body] -> "<status>|<body>"

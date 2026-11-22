@@ -65,16 +65,17 @@ const CAPS_OP_LOOKUP: u32 = abi::contracts::workload::caps::LOOKUP;
 const CREATE_EEXIST_RETRIES: u8 = 8;
 const POSTURE_SHARED: u8 = 0;
 const POSTURE_ISOLATED: u8 = 1;
-/// A workload that is a module subgraph (an FLXA blob), realised by the
+/// A workload that is a module subgraph (a composed graph), realised by the
 /// kernel's fmod-graph backend from the node's own modules. A bare-metal
 /// node runs these and packs (`SOURCE_FMOD_PACK`), never a host process.
 const SOURCE_FMOD_GRAPH: u8 = 0;
 const SOURCE_HOST_PROCESS: u8 = 1;
 /// A workload that brings its own modules: a pulled workload image (its
-/// FLXA layer, and one `.fmod` layer per module), staged by the kernel as
+/// composed-graph layer, and one `.fmod` layer per module), staged by the kernel as
 /// the workload's code — each module admitted by its pin, the layer digest.
 const SOURCE_FMOD_PACK: u8 = 2;
-/// The pack reference ahead of the pins and the FLXA (`workload::pack_ref`).
+/// The pack reference ahead of the pins and the composed graph
+/// (`workload::pack_ref`).
 const PACK_REF: usize = abi::contracts::workload::pack_ref::SIZE;
 const PIN: usize = abi::contracts::workload::pack_ref::PIN_SIZE;
 /// FXMT, as `fluxor build` lays out a module table: its header and one entry
@@ -86,7 +87,7 @@ use abi::wire::fmod;
 const FXMT_MAGIC: u32 = 0x544D_5846;
 const FXMT_VERSION: u16 = 1;
 const CODE_ALIGN: usize = 4096;
-/// Layers of one workload image: its FLXA and up to 64 modules — one
+/// Layers of one workload image: its composed graph and up to 64 modules — one
 /// subgraph holds at most 64 (Fluxor's `MAX_ADD_MODULES`), and the image
 /// plane refuses a manifest past it with its count (image.plan `ans`).
 const MAX_LAYERS: usize = 65;
@@ -115,7 +116,7 @@ const FS_CLOSE: u32 = abi::registry::fs::CLOSE;
 /// the FD and the bytes it already has (`Asm::fd`, `Asm::got`).
 const EAGAIN: i32 = -11;
 const EINPROGRESS: i32 = -36;
-/// `storage.object`: the FLXA blob of a graph-backed workload is read from
+/// `storage.object`: the composed graph of a graph-backed workload is read from
 /// the Graph object (`graphs.nanocloud.io/v1`, `kubectl apply`'d to the
 /// plane and replicated to every node) at `/graphs.nanocloud.io/<name>`,
 /// whose `spec.flxa` carries it as hex.
@@ -272,7 +273,7 @@ struct Asm {
     n: u8,
     hex: [[u8; 64]; MAX_LAYERS],
     size: [u32; MAX_LAYERS],
-    /// Where each layer lands in `buf`: the FLXA at the end of the CREATE
+    /// Where each layer lands in `buf`: the composed graph at the end of the CREATE
     /// arg, each module at its place in the table.
     at: [u32; MAX_LAYERS],
     buf: *mut u8,
@@ -1228,7 +1229,7 @@ fn graph_options(req: &[u8], out: &mut [u8]) -> Option<usize> {
     Some(el + bl + rl + vl)
 }
 
-/// The FLXA bytes of graph `name`: the Graph object at
+/// The composed-graph bytes of graph `name`: the Graph object at
 /// `/graphs.nanocloud.io/<name>` read through `storage.object`, its
 /// `spec.flxa` decoded from hex into `out`. [`Got::Absent`] when the object
 /// is absent, carries no flxa, is not hex, or is larger than `out` — a graph
@@ -1621,7 +1622,7 @@ unsafe fn asm_begin(s: &mut State, req: &[u8], cid: i64, id: &[u8], name: &[u8])
         emit(s, cid, EV_STATUS, id, b"failed", -22, &[], Some(req));
         return;
     }
-    // Layer 0 is the FLXA, every other a module, in manifest order.
+    // Layer 0 is the composed graph, every other a module, in manifest order.
     let mut n = 0usize;
     let mut bad = false;
     for h in flat_field(rec, b"layers").split(|&c| c == b',') {
@@ -1651,7 +1652,7 @@ unsafe fn asm_begin(s: &mut State, req: &[u8], cid: i64, id: &[u8], name: &[u8])
         return;
     }
     let mods = n - 1;
-    // The CREATE arg: header, pack reference, a pin per module, the FLXA,
+    // The CREATE arg: header, pack reference, a pin per module, the graph,
     // then its options (its environment, volumes and resolver context),
     // measured here in `cbuf` — no CREATE holds it while a pack is begun —
     // and written in place once the pack is read.
@@ -2119,7 +2120,7 @@ unsafe fn op_create(s: &mut State, req: &[u8], cid: i64, id: &[u8]) {
     // its options are written there, after the source, directly.
     let st = s as *mut State;
     let opts = &mut (&mut (*st).cbuf)[WL_CREATE_HEADER + MAX_SRC..];
-    // A graph-backed workload: its source is the FLXA subgraph the node's
+    // A graph-backed workload: its source is the composed subgraph the node's
     // render seeded at `/graphs/<name>`, not a process; the kernel realises
     // it as modules of the node's own image. Its options: its environment,
     // its volumes and its resolver context.

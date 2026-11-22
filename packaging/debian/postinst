@@ -4,7 +4,7 @@ set -e
 
 setup_fluxor() {
     # Graph prerequisites: grant the runtime exactly the low-port capability,
-    # and publish the system-service bundles into the node's OCI store so
+    # and publish the system-service packages into the node's OCI store so
     # `dns:1.0.0` / `edge:1.0.0` resolve offline. Best-effort: a failure is
     # loud and leaves the rest of the install intact.
     FXROOT=/usr/lib/nanocloud/fluxor
@@ -17,25 +17,25 @@ setup_fluxor() {
     fi
 
     mkdir -p "$STORE"
-    # (dir:bundle) pairs — the bundle name is the app.fluxor.toml [workload]
+    # (dir:package) pairs — the package name is the app.fluxor.toml [workload]
     # name and drives both the store ref and the emitted target/fluxor/<name>
     # dir; it differs from the staging dir for the endpoints reconciler.
-    # Per-bundle skip-if-present (upgrade path); re-publish manually to refresh.
+    # Per-package skip-if-present (upgrade path); re-publish manually to refresh.
     NEED=""
     for pair in "dns:dns" "edge:edge" "endpoints:endpoints-reconciler" "sandbox:sandbox-runner" "webhook:webhook-validator" "route:route-validator" "netpolicy:netpolicy" "proxy:proxy"; do
-        SVC="${pair%%:*}"; BUNDLE="${pair##*:}"
-        if [ -f "/usr/share/nanocloud/fluxor/${SVC}/app.fluxor.toml" ]             && ! /usr/bin/fluxor store ls --store "$STORE" 2>/dev/null | grep -q "^${BUNDLE}:1.0.0 "; then
+        SVC="${pair%%:*}"; PACKAGE="${pair##*:}"
+        if [ -f "/usr/share/nanocloud/fluxor/${SVC}/app.fluxor.toml" ]             && ! /usr/bin/fluxor store ls --store "$STORE" 2>/dev/null | grep -q "^${PACKAGE}:1.0.0 "; then
             NEED="$NEED $pair"
         fi
     done
     [ -n "$NEED" ] || return 0
     export FLUXOR_PROJECT_ROOT="$FXROOT"
-    # Module blobs are shared by every bundle; tolerate a re-publish error on
+    # Module blobs are shared by every package; tolerate a re-publish error on
     # upgrades (blobs already present).
     /usr/bin/fluxor modules publish --store "$STORE" --target bcm2712         --project-root "$FXROOT" >/dev/null 2>&1         || echo "nanocloud: fluxor modules publish reported an error (may already be published)" >&2
     for pair in $NEED; do
-        SVC="${pair%%:*}"; BUNDLE="${pair##*:}"
-        ( /usr/bin/fluxor build "/usr/share/nanocloud/fluxor/${SVC}/app.fluxor.toml" >/dev/null             && /usr/bin/fluxor bundle publish "$FXROOT/target/fluxor/${BUNDLE}/linux"                 --store "$STORE" >/dev/null )             || echo "nanocloud: ${BUNDLE} bundle publish failed; the ${SVC} graph will report ErrImageNeverPull until published manually" >&2
+        SVC="${pair%%:*}"; PACKAGE="${pair##*:}"
+        ( /usr/bin/fluxor build "/usr/share/nanocloud/fluxor/${SVC}/app.fluxor.toml" >/dev/null             && /usr/bin/fluxor publish package "$FXROOT/target/fluxor/${PACKAGE}/linux"                 --store "$STORE" >/dev/null )             || echo "nanocloud: ${PACKAGE} package publish failed; the ${SVC} graph will report ErrImageNeverPull until published manually" >&2
     done
 }
 

@@ -12,8 +12,8 @@
 //
 // so the record always says which step is in flight, which one answered, and
 // how. Chronicle carries phases, identifiers, fence tokens and deadlines only:
-// no block payload, no key material and no attachment bundle ever crosses this
-// seam — the FXRK recipient and the FXSB bundle stay inside the effector,
+// no block payload, no key material and no attachment share set ever crosses this
+// seam — the FXRK recipient and the FXSB share set stay inside the effector,
 // between Kagi and the `crypt_block` instance.
 //
 // Effect request (`act`'s output, one record per effect):
@@ -56,7 +56,7 @@
 //   (i64, monotonic ms)   7 exp (i64, the attachment's handle expiry)   8 inst
 //   9 dev   10 vol   11 set   12 grant   254 the carry (claim, phase, …)
 // Codes: ok · ready · held (lease held elsewhere) · lost (lease passed on) ·
-// refused (a Kagi refusal) · eacces (a bundle not for this recipient/volume) ·
+// refused (a Kagi refusal) · eacces (a share set not for this recipient/volume) ·
 // failed · unavailable. An effect that fails holds nothing new: the effector
 // undoes its own partial work before answering.
 //

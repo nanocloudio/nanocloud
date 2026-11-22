@@ -39,8 +39,8 @@
 //   recipient     RECIPIENT      crypt_block announced its FXRK recipient
 //   releasing     KAGI_RELEASE   Kagi's attachment release against a device
 //                                proof over recipient, volume and fence; the
-//                                FXSB bundle stays with the effector
-//   unlocking     BUNDLE_DELIVER the bundle on crypt_block's `bundle` port;
+//                                FXSB share set stays with the effector
+//   unlocking     BUNDLE_DELIVER the share set on crypt_block's `shares` port;
 //                                `ready` once it reconstructed its key
 //   publishing    NBD_START      nbd_serve over crypt_block, attached as a device
 //   claiming      CLAIM_PUT      `/volumes/<claim>` device=<dev>;fs=<fs>

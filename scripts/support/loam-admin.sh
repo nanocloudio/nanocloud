@@ -1,11 +1,11 @@
 # Loam's admin plane for an E2E, as its operators run it: loam's published
-# `loam-admin` service bundle, run by name under `fluxor run` with its values
+# `loam-admin` workload package, run by name under `fluxor run` with its values
 # as params, and the mesh capabilities its gate admits sessions under. The
-# bundle is a reference of this project's (`fluxor.toml` `[uses]`), so
+# package is a reference of this project's (`fluxor.toml` `[uses]`), so
 # `fluxor update` pins it from loam's published index.
 #
 # Source after setting nothing; the caller gets:
-#   nc_loam_present        true when this project pins the bundle
+#   nc_loam_present        true when this project pins the package
 #   nc_loam_mesh <dir>     a mesh root's seed at <dir>/root.seed; echoes its key
 #   nc_loam_mint <seed> <--scope s|--object hex> <perms> [<not-before> <not-after>]
 #                          one chain, by default valid from a minute ago for a day

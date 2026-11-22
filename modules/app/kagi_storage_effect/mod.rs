@@ -57,7 +57,7 @@ const REC: usize = 8192;
 const OUT: usize = 3 + 5 + svc::MAX_REQUEST;
 /// A custodian's answer, read into the buffer sized for the largest
 /// storage-key frame.
-const REPLY: usize = 3 + 8 + 3 * 2 + sk::MAX_RECORD + sk::BUNDLE_LEN + 64;
+const REPLY: usize = 3 + 8 + 3 * 2 + sk::MAX_RECORD + sk::SHARE_SET_LEN + 64;
 const MAX_LABEL: usize = 64;
 const DEFAULT_ACTOR: &[u8] = b"nanocloud";
 const DEFAULT_LABEL: &[u8] = b"nanocloud/storage-grant";

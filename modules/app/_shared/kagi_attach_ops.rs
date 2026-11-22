@@ -6,8 +6,8 @@
 //
 // | Job | Kagi | What the node holds after |
 // |---|---|---|
-// | Attach (KAGI_RELEASE) | 1 challenge, 5 attach | the release (the renewal chain's head) and the `FXSB` bundle |
-// | Recover (KAGI_RECOVER) | 1 challenge, 12 recover, naming the ticket | the release and the bundle |
+// | Attach (KAGI_RELEASE) | 1 challenge, 5 attach | the release (the renewal chain's head) and the `FXSB` share set |
+// | Recover (KAGI_RECOVER) | 1 challenge, 12 recover, naming the ticket | the release and the share set |
 // | Renew (KAGI_RENEW) | 1 challenge, 13 renew, naming the attachment and the record renewed | the renewal (the chain's new head) |
 //
 // A request is the storage-key REQUEST payload, `[op][resource kind]
@@ -15,7 +15,7 @@
 // REPLY payload. Each is one exchange, and its exchange id is the
 // correlation: the includer matches an answer to the request it sent. The
 // recipient is `crypt_block`'s `FXRK` announcement: the proof binds it, the
-// bundle is sealed to it, and only that instance's vault opens the bundle. A renewal carries the same recipient, fence and epoch as
+// share set is sealed to it, and only that instance's vault opens the share set. A renewal carries the same recipient, fence and epoch as
 // the attachment it extends.
 
 /// How a job ended, as the pipelines name it.
@@ -104,9 +104,9 @@ pub struct KagiAttach {
     /// The release or renewal Kagi answered: the chain's head.
     record: [u8; sk::MAX_RECORD],
     record_len: u16,
-    /// An attach's or recovery's bundle, for `crypt_block`.
-    bundle: [u8; sk::BUNDLE_LEN],
-    bundle_len: u16,
+    /// An attach's or recovery's share set, for `crypt_block`.
+    share_set: [u8; sk::SHARE_SET_LEN],
+    share_set_len: u16,
     /// The attachment's expiry, Unix ms.
     pub expiry_ms: u64,
 }
@@ -134,8 +134,8 @@ impl KagiAttach {
             refusal: 0,
             record: [0; sk::MAX_RECORD],
             record_len: 0,
-            bundle: [0; sk::BUNDLE_LEN],
-            bundle_len: 0,
+            share_set: [0; sk::SHARE_SET_LEN],
+            share_set_len: 0,
             expiry_ms: 0,
         }
     }
@@ -172,9 +172,9 @@ impl KagiAttach {
         &self.record[..self.record_len as usize]
     }
 
-    /// The bundle an attach or recovery was answered with.
-    pub fn bundle(&self) -> &[u8] {
-        &self.bundle[..self.bundle_len as usize]
+    /// The share set an attach or recovery was answered with.
+    pub fn share_set(&self) -> &[u8] {
+        &self.share_set[..self.share_set_len as usize]
     }
 
     /// Start `job` for `f`: the challenge request goes first.
@@ -183,7 +183,7 @@ impl KagiAttach {
         self.stage = A_IDLE;
         self.refusal = 0;
         self.record_len = 0;
-        self.bundle_len = 0;
+        self.share_set_len = 0;
         self.expiry_ms = 0;
         if self.device_len == 0 || f.recipient.len() != sk::RECIPIENT_LEN {
             return AttachNext::Done(AttachCode::Failed);
@@ -355,11 +355,11 @@ impl KagiAttach {
             return AttachCode::Failed;
         }
         if self.job != AttachJob::Renew {
-            if r.bundle.len() != sk::BUNDLE_LEN {
+            if r.share_set.len() != sk::SHARE_SET_LEN {
                 return AttachCode::Failed;
             }
-            self.bundle.copy_from_slice(r.bundle);
-            self.bundle_len = sk::BUNDLE_LEN as u16;
+            self.share_set.copy_from_slice(r.share_set);
+            self.share_set_len = sk::SHARE_SET_LEN as u16;
             // The handle's life runs from the release, a recovery's as an
             // attachment's.
             self.expiry_ms = b
