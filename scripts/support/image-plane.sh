@@ -93,13 +93,16 @@ PY
 # it just pushed. Every assembly fails, `fails` climbs, and nothing says why.
 # So the port is claimed before the stub is started, and the stub is confirmed
 # to be ours and alive: a collision is named here instead of being diagnosed
-# twenty minutes later as a backoff bug.
+# twenty minutes later as a backoff bug. The claim takes SO_REUSEADDR as the
+# stub does, so only a listener refuses it: the closed connections an earlier
+# script's registry left on the port (TIME_WAIT) serve nothing.
 IP_PIDS=""
 ip_registry() {
   local port="$1" log="$2"; shift 2
   python3 -c "
 import socket, sys
 s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 try:
     s.bind(('127.0.0.1', $port))
 except OSError:
@@ -249,14 +252,14 @@ open(out, "w").write(g)
 PY
 }
 
-# ip_run <seconds> [sudo]: the node image built at $D/node.img, on
-# the store in $D, for that long.
+# ip_boot: the node image built at $D/node.img (its store in $D:
+# nc_build_workload's store dir), in the background.
 ip_boot() {
   if [ "${IP_SUDO:-0}" = 1 ]; then
-    sudo -n env FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+    sudo -n env RUST_LOG=warn "$FLUXOR_RUNTIME" \
       --image "$D/node.img" >>"$D/run.log" 2>&1 &
   else
-    env FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+    env RUST_LOG=warn "$FLUXOR_RUNTIME" \
       --image "$D/node.img" >>"$D/run.log" 2>&1 &
   fi
   IP_RUNTIME=$!

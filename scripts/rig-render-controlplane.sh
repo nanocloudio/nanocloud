@@ -222,26 +222,35 @@ lease = (m.group(1).replace("__NODE_NAME__", node).replace("__NODE_FACTS__", fac
 disk = ("  # ── Metal: the board's disk under the store and the log ──────────────\n"
         "  - name: nvme\n    bind: m2_primary\n    namespace: 1\n    queue_depth: 32\n"
         "  - name: fat32\n    path: /\n    init_free_hint: 20000\n    clear_free_region: 4096\n")
-# The vault's records (the authority's key, the API's, the link ends'): a
-# vault_store over a file on that FAT32, two 16 KiB slots. Not over
-# nvme.blocks: fat32 holds that channel, and a storage.block source answers
-# on one channel only (a second edge from it composes as a tee, which carries
-# no requests). `seal: hardware` seals under the board's OTP device key and,
-# on a board without one, persists nothing (a new authority every boot, as
-# before); NANOCLOUD_RIG_VAULT_SEAL=none keeps the keys readable on the disk
+# The vault's records (the authority's key, the API's, the link ends'): the
+# template's key_vault over its vault_disk, a file on that FAT32 (the
+# board's default `fs`, not the host's `platform`), two 16 KiB slots. Not
+# over nvme.blocks: fat32 holds that channel, and a storage.block source
+# answers on one channel only (a second edge from it composes as a tee,
+# which carries no requests). `seal: hardware` seals under the board's OTP
+# device key (a board without one refuses to construct the vault over a
+# disk); NANOCLOUD_RIG_VAULT_SEAL=none keeps the keys readable on the disk
 # instead, for a development board.
 vault_seal = os.environ.get("NANOCLOUD_RIG_VAULT_SEAL", "hardware")
 if vault_seal not in ("hardware", "none"):
     sys.exit(f"render: NANOCLOUD_RIG_VAULT_SEAL must be hardware or none, not {vault_seal!r}")
-disk += ("  - name: vault_file\n    type: file_block\n    path: /vault.img\n"
-         "    block_size: 512\n    blocks: 64\n"
-         f"  - name: vault_store\n    image: 16384\n    seal: {vault_seal}\n")
+VAULT_TPL = ("  - name: key_vault\n    image: 8192\n    slots: 32\n    persisted: 32\n"
+             "  - name: vault_disk\n    type: file_block\n    path: \"vault.img\"\n"
+             "    # The host's file system, as the node reaches it.\n    volume: platform\n"
+             "    blocks: 32\n")
+if g.count(VAULT_TPL) != 1:
+    sys.exit("render: the template's key_vault/vault_disk block is not the one this render adapts")
+g = g.replace(VAULT_TPL,
+              f"  - name: key_vault\n    image: 16384\n    slots: 32\n    persisted: 32\n    seal: {vault_seal}\n"
+              "  - name: vault_disk\n    type: file_block\n    path: /vault.img\n"
+              "    block_size: 512\n    blocks: 64\n")
 # The node's IP stack, declared here so it takes the params below (the net
 # stack's own `ip` would carry its defaults only; the stack keeps its
 # rp1_gem -> conn_guard -> ip wiring for a module of this name). Its
 # defaults otherwise: DHCP, no static address.
-#   lanes          workload lanes (networked Pods), stated to the kernel at
-#                  NET_PROVIDE; ip's address table holds 1 + lanes + max_held
+#   lanes          workload lanes (networked Pods): the lane capacity ip
+#                  declares (its manifest's `[lanes] capacity_param`); ip's
+#                  address table holds 1 + lanes + max_held
 #   lane_endpoints datagram endpoints per lane: lanes x this stays inside the
 #                  wire's 256 (a u8 endpoint id)
 #   max_peers      the other nodes of the group (its declared slots), for the
@@ -299,8 +308,8 @@ kube = open(f"{root}/packaging/debian/fluxor-podlifecycle.yaml").read()
 kube_mods = kube[kube.index("modules:\n") + len("modules:\n"):kube.index("\nwiring:")]
 kube_wire = kube[kube.index("wiring:\n") + len("wiring:\n"):]
 KEEP_PREFIX = ("pj_", "pl_", "pr_") + (("pi_",) if images else ())
-KEEP = {"wl", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused",
-        "sb_ev", "sb_evout"}
+KEEP = {"wl", "owner_fs", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause",
+        "sb_paused", "sb_ev", "sb_evout"}
 def kept(name):
     return name in KEEP or name.startswith(KEEP_PREFIX)
 blocks = re.split(r"(?m)^(?=  - name: )", kube_mods)
@@ -353,6 +362,12 @@ if podplane:
             f'    cluster_cidr: "{cluster_cidr}"\n    graph_pods: "1"\n')
     if images:
         pod = pod.replace('    blobs: "/var/lib/nanocloud.io/image/blobs"\n', '    blobs: "/blobs"\n')
+    # The workloads' roots, on the board's FAT32 beneath owner_fs.
+    pod = pod.replace('    root: "/var/lib/nanocloud.io/owners"\n', '    root: "/owners"\n')
+    # `wl` gives each graph-backed Pod its address through ip, the board's
+    # net provider, as it does through linux_net on a Linux node.
+    kube_edges += ("  - from: wl.addr_ctl_out\n    to: ip.addr_ctl\n"
+                   "  - from: ip.addr_evt\n    to: wl.addr_evt_in\n")
     extra.append(pod)
 else:
     kube_edges = ""
@@ -383,7 +398,6 @@ if images:
 
 edges = [kube_edges,
          "  - from: nvme.blocks\n    to: fat32.blocks\n",
-         "  - from: vault_file.blocks\n    to: vault_store.blocks\n",
          "  - from: sntp.net_out\n    to: ip.net_in\n",
          "  - from: ip.net_out\n    to: sntp.net_in\n"]
 for name, *_ in seeds:

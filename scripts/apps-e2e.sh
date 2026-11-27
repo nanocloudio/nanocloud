@@ -81,7 +81,7 @@ NANOCLOUD_REGISTRY_CA="$NANOCLOUD_APPS_REGISTRY_CA" APPS_TAG=e2e APPS_KV_PORT="$
   || fail "the images did not reach $REAL_REGISTRY"
 else
 echo "== 1. the apps as workload images, served as a registry would =="
-sed "s/listen_port: 6379/listen_port: $KV_PORT/" "$ROOT/packaging/apps/lattice-kv.yaml" >"$D/lattice-kv.yaml"
+sed "s/port: 6379/port: $KV_PORT/" "$ROOT/packaging/apps/lattice-kv.yaml" >"$D/lattice-kv.yaml"
 sed "s/port: 8080/port: $HTTP_PORT/" "$ROOT/packaging/apps/chronicle-http.yaml" >"$D/chronicle-http.yaml"
 has_app lattice-kv && wn_publish lattice-kv "$D/lattice-kv.yaml"
 has_app chronicle-http && wn_publish chronicle-http "$D/chronicle-http.yaml"
@@ -90,7 +90,7 @@ has_app chronicle-http && wn_publish chronicle-http "$D/chronicle-http.yaml"
 if has_app quantum-mqtt; then
 mkdir -p "$QROOT/target/nanocloud-apps"
 python3 -B "$ROOT/scripts/support/to-workload.py" "$QROOT/examples/linux/minimal.yaml" \
-  "$QROOT/target/nanocloud-apps/quantum-mqtt.yaml" --drop operations --drop http \
+  "$QROOT/target/nanocloud-apps/quantum-mqtt.yaml" --drop operations --drop http --endpoint tcp/"$MQTT_PORT" \
   "$QROOT/modules" "$QROOT/../clustor/modules" "$QROOT/../wave/modules" 2>"$D/to-workload.log" \
   || { cat "$D/to-workload.log"; fail "quantum's graph did not convert"; }
 wn_publish quantum-mqtt "$QROOT/target/nanocloud-apps/quantum-mqtt.yaml" "$QROOT"
@@ -109,7 +109,7 @@ else
 fi
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 boot() {
-  env -C "$STORE" FLUXOR_OWNER_ROOT="$D/owners" RUST_LOG=info "$FLUXOR_RUNTIME" \
+  env -C "$STORE" RUST_LOG=info "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   nc_store_ready "$STORE" 60 || fail "the store never answered"

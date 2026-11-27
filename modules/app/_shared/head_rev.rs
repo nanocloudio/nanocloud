@@ -66,6 +66,21 @@ fn not_yet(rc: i32) -> bool {
         || rc == abi::kernel_abi::errno::EBUSY
 }
 
+/// A write's answer as the write paths branch on it. `EINPROGRESS` is a
+/// write taken and not yet decided; `EBUSY` is a store whose write slot an
+/// earlier write still holds, which took nothing. Both are asked again on a
+/// later step with byte-identical arguments, so both are
+/// [`WriteAnswer::Pending`](abi::contracts::storage::object::WriteAnswer).
+fn busy_pending(
+    answer: abi::contracts::storage::object::WriteAnswer,
+) -> abi::contracts::storage::object::WriteAnswer {
+    use abi::contracts::storage::object::WriteAnswer;
+    match answer {
+        WriteAnswer::Decided(abi::kernel_abi::errno::EBUSY) => WriteAnswer::Pending,
+        a => a,
+    }
+}
+
 /// What a refused read means. Only the contract's absence — `ENXIO` (an
 /// absent key, as storage.object answers it) or `ENOENT` (a file-backed
 /// provider) — is absence; the contract's "not yet" ([`not_yet`]) is asked

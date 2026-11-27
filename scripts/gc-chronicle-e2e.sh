@@ -179,8 +179,8 @@ wiring:
 YAML
 
 echo "== 3. run =="
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
-FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
+RUST_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 sleep 5
@@ -236,7 +236,7 @@ echo "== 7. the cascade: delete the Deployment, and both tiers below it go =="
 # Pods on the next — B wakes on /deployments.apps/, A wakes on /replicasets.apps/.
 store_put "/pods/default/api-1-0" '{"metadata":{"name":"api-1-0","namespace":"default","ownerReferences":[{"kind":"ReplicaSet","name":"api-1"}]},"spec":{}}'
 store_del "/deployments.apps/default/api"
-FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+RUST_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >>"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 sleep 5

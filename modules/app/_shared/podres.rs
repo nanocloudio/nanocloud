@@ -2608,7 +2608,8 @@ fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut [u8]
     // to bind into).
     let mut has_resolv = false;
     // The same context as the runtime's resolver context for the workload
-    // (`dns=<server> <search>…`, workload_effect's `net`/`resolver` option):
+    // (`dns=<server> <search>…`, which workload_effect gives the node's net
+    // provider as the owner's `OWNER_RESOLVER` context):
     // where a runtime resolves for its workloads (bare metal), the same
     // server and search list the file names.
     let mut resolver = [0u8; 512];
@@ -2866,6 +2867,49 @@ fn pr_image_env<W: PrWorld>(
 /// `rootfs=pack:<manifest>`); the record names the pack it was checked
 /// against (`envok=pack:<manifest>`), and its node makes no sandbox for a
 /// pack the plane has not checked (pod_project.plan `mtl`).
+/// Why a Graph's `spec.endpoints` (`eps`, its raw member) cannot be stated,
+/// or None when it can (or is absent): a list of at most 8 entries
+/// `{protocol: TCP|UDP, port: 1..=65535, name?}`, each once — what the
+/// node's workload_effect grants as `net`/`endpoint` options.
+fn pr_graph_endpoints_refusal(eps: Option<&[u8]>) -> Option<&'static [u8]> {
+    let eps = eps?;
+    if eps.first() != Some(&b'[') {
+        return Some(b"is not a list");
+    }
+    let mut seen = [(0u8, 0u16); 8];
+    let mut n = 0usize;
+    while let Some(e) = pr_at(eps, n) {
+        if n == seen.len() {
+            return Some(b"lists more than 8");
+        }
+        if e.first() != Some(&b'{') {
+            return Some(b"lists an entry that is not an object");
+        }
+        let p = pr_ms(e, b"protocol");
+        let proto = if p.is_empty() || p.eq_ignore_ascii_case(b"tcp") {
+            6
+        } else if p.eq_ignore_ascii_case(b"udp") {
+            17
+        } else {
+            return Some(b"names a protocol other than TCP or UDP");
+        };
+        let port = pr_ms(e, b"port");
+        if port.is_empty() || port.len() > 5 || !port.iter().all(u8::is_ascii_digit) {
+            return Some(b"names a port outside 1..65535");
+        }
+        let v = port.iter().fold(0u32, |a, &c| a * 10 + u32::from(c - b'0'));
+        if v == 0 || v > 65535 {
+            return Some(b"names a port outside 1..65535");
+        }
+        if seen[..n].contains(&(proto, v as u16)) {
+            return Some(b"names a port twice");
+        }
+        seen[n] = (proto, v as u16);
+        n += 1;
+    }
+    None
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the transcription's world, scratch, Pod, container, error and output, as pr_spec holds them"
@@ -2903,6 +2947,14 @@ fn pr_graph<W: PrWorld>(
             PrLook::Absent => 0,
         };
         let g = x.obj.get(..n).unwrap_or(&[]);
+        // The ports it listens on, which every replica's CREATE grants:
+        // one the node cannot state is a config error, said before the
+        // CREATE refuses it.
+        if let Some(why) =
+            pr_graph_endpoints_refusal(pr_m(pr_m(g, b"spec").unwrap_or(b"{}"), b"endpoints"))
+        {
+            err.set(&[b"the graph \"", image, b"\": spec.endpoints ", why]);
+        }
         let binds = pr_m(pr_m(g, b"spec").unwrap_or(b"{}"), b"env").unwrap_or(b"[]");
         let mut k = 0usize;
         while let Some(b) = pr_at(binds, k) {

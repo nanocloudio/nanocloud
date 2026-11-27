@@ -26,6 +26,10 @@ platform:
   net: {}
 
 modules:
+  # The vault tls deposits the edge's identity key in, from its key file at
+  # each start: nothing is kept across a restart.
+  - name: key_vault
+    seal: none
   # TLS 1.3 termination (transport.anchor.stream.secure). Server TLS
   # (verify_peer=0) so ordinary HTTPS clients reach the edge; certs are
   # provisioned by the package (postinst generates a self-signed node cert

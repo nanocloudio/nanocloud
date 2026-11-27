@@ -38,12 +38,12 @@ publish() { # publish <app> <graph.yaml> <project-dir>
   echo "   $1 -> $REGISTRY/nanocloud/$1:$TAG"
 }
 
-sed "s/listen_port: 6379/listen_port: ${APPS_KV_PORT:-6379}/" "$ROOT/packaging/apps/lattice-kv.yaml" >"$W/lattice-kv.yaml"
+sed "s/port: 6379/port: ${APPS_KV_PORT:-6379}/" "$ROOT/packaging/apps/lattice-kv.yaml" >"$W/lattice-kv.yaml"
 sed "s/port: 8080/port: ${APPS_HTTP_PORT:-8080}/" "$ROOT/packaging/apps/chronicle-http.yaml" >"$W/chronicle-http.yaml"
 publish lattice-kv "$W/lattice-kv.yaml" "$ROOT"
 publish chronicle-http "$W/chronicle-http.yaml" "$ROOT"
 mkdir -p "$QROOT/target/nanocloud-apps"
 python3 -B "$ROOT/scripts/support/to-workload.py" "$QROOT/examples/linux/minimal.yaml" \
-  "$QROOT/target/nanocloud-apps/quantum-mqtt.yaml" --drop operations --drop http \
+  "$QROOT/target/nanocloud-apps/quantum-mqtt.yaml" --drop operations --drop http --endpoint tcp/9090 \
   "$QROOT/modules" "$QROOT/../clustor/modules" "$QROOT/../wave/modules" 2>/dev/null
 publish quantum-mqtt "$QROOT/target/nanocloud-apps/quantum-mqtt.yaml" "$QROOT"

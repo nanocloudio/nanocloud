@@ -198,7 +198,7 @@ start() { # start <replica>: as root in its node's domain, a host of its own
   local seal="SEAL_$1"
   mkdir -p "$D/$1/vault"
   sudo -n ip netns exec "${NS[$1]}" sh -c 'd="$1"; shift; echo $$ > "$d/pid"; cd "$d"; exec env "$@"' sh "$D/$1" \
-    FLUXOR_SEAL_KEY="${!seal}" FLUXOR_VAULT_DIR="$D/$1/vault" \
+    FLUXOR_SEAL_KEY="${!seal}" \
     FLUXOR_STATE_DIR="$D/$1/state" FLUXOR_RUN_DIR="$D/$1/run" \
     RUST_LOG="${NC_LOG:-warn}" "$FLUXOR_RUNTIME" --image "$D/$1/node.img" \
     >>"$D/$1/run.log" 2>&1 &

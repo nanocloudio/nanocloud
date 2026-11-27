@@ -122,7 +122,9 @@ struct State {
     services: (u32, u8),
     mtu: u16,
 
+    /// The provider's CAPS once it has answered ([`provider_caps`]).
     caps: u32,
+    caps_known: bool,
     /// The node as last read: its segment's CIDR (len 0: none yet), its
     /// address, whether it is ready.
     cidr: (u32, u8),
@@ -145,6 +147,10 @@ struct State {
     held_hash: u64,
     held_set: bool,
     held_rc: i32,
+    /// `RESYNC_END` was answered: the provider was told this start's push
+    /// is whole, and removed what an earlier start left that was not pushed
+    /// again.
+    resynced: bool,
     held_n: u16,
     held_addr: [u32; MAX_HELD],
     held_armed: [u8; MAX_HELD],
@@ -1395,11 +1401,38 @@ unsafe fn status(s: &mut State, sys: &SyscallTable) -> bool {
     false
 }
 
-/// One pass: the node, its segment and routes, the held addresses, the
-/// requests to release.
-unsafe fn pass(s: &mut State) -> Pass {
-    let sys = &*s.syscalls;
-    let store = Store::plain(sys, &s.nag);
+/// Once this start has pushed every table (the segment once the node has a
+/// podCIDR, the peer routes and the held addresses, each answered 0), tell
+/// the provider the push is whole (`RESYNC_END`): a provider that kept host
+/// state from an earlier start (the Linux host provider) holds it until then
+/// and then removes whatever was not pushed again. Asked again each pass
+/// until it answers 0.
+unsafe fn resync_end(s: &mut State, sys: &SyscallTable) {
+    let seg_done = s.cidr.1 == 0 || (s.seg_set && s.seg_rc == 0);
+    let pushed = seg_done && s.route_set && s.route_rc == 0 && s.held_set && s.held_rc == 0;
+    if s.resynced || !pushed {
+        return;
+    }
+    let rc = (sys.provider_call)(
+        -1,
+        wire::RESYNC_END,
+        core::ptr::null_mut(),
+        0,
+        core::ptr::null_mut(),
+        0,
+    );
+    s.resynced = rc == 0;
+}
+
+/// The provider's CAPS, asked until it answers and then kept: false while
+/// it has not answered (`EAGAIN`) or holds another call of this module's
+/// (`EBUSY`) — a host provider answers on a later step, and takes one call
+/// of a contract from a caller at a time. A provider that refuses CAPS
+/// realizes nothing: 0.
+unsafe fn provider_caps(s: &mut State, sys: &SyscallTable) -> bool {
+    if s.caps_known {
+        return true;
+    }
     let mut caps = [0u8; 4];
     let rc = (sys.provider_call)(
         -1,
@@ -1409,7 +1442,24 @@ unsafe fn pass(s: &mut State) -> Pass {
         core::ptr::null_mut(),
         0,
     );
+    if not_yet(rc) {
+        return false;
+    }
     s.caps = if rc == 0 { u32::from_le_bytes(caps) } else { 0 };
+    s.caps_known = true;
+    true
+}
+
+/// One pass: the node, its segment and routes, the held addresses, the
+/// requests to release.
+unsafe fn pass(s: &mut State) -> Pass {
+    let sys = &*s.syscalls;
+    let store = Store::plain(sys, &s.nag);
+    // What the provider realizes decides every table below: nothing is
+    // pushed until it has said.
+    if !provider_caps(s, sys) {
+        return Pass::Again;
+    }
     let me_len = s.node_len as usize;
     let mut k = [0u8; MAX_KEY];
     let kl = cat(&mut k, &[NODES, s.node.get(..me_len).unwrap_or(&[])]);
@@ -1437,6 +1487,7 @@ unsafe fn pass(s: &mut State) -> Pass {
         other => return other,
     }
     apply_held(s, sys);
+    resync_end(s, sys);
     match request_pass(s, &store) {
         Pass::Idle => {}
         other => return other,
@@ -1537,6 +1588,7 @@ pub unsafe extern "C" fn module_new(
         s.mtu_len = 0;
         s.gp_len = 0;
         s.caps = 0;
+        s.caps_known = false;
         s.cidr = (0, 0);
         s.own_addr = 0;
         s.ready = false;
@@ -1551,6 +1603,7 @@ pub unsafe extern "C" fn module_new(
         s.held_set = false;
         s.held_rc = 0;
         s.held_n = 0;
+        s.resynced = false;
         s.want_n = 0;
         s.want_over = false;
         s.net_said = false;

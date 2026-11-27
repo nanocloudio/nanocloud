@@ -50,11 +50,8 @@ while IFS= read -r kv; do
   ENVV+=("$k=$v")
 done < <(sed -n 's#^Environment=##p' "$UNIT")
 printf '   %s\n' "WorkingDirectory=$WD" "${ENVV[@]}"
-VAULT=""
-for kv in "${ENVV[@]}"; do [ "${kv%%=*}" = FLUXOR_VAULT_DIR ] && VAULT="${kv#*=}"; done
-[ -n "$VAULT" ] || fail "the unit names no FLUXOR_VAULT_DIR: the vault would have no home without FLUXOR_STORE_DIR"
 # ExecStartPre: the directories the unit makes.
-mkdir -p "$STORE/lattice" "$VAULT"
+mkdir -p "$STORE/lattice"
 chmod 0700 "$STORE" "$STORE/lattice"
 
 echo "== 2. an upgraded node: its host store.log holds an object =="
@@ -74,6 +71,9 @@ grep -q '^ExecStart=/usr/bin/fluxor run /run/nanocloud/graph.yaml$' "$UNIT" \
 # This node as postinst provisions it: the control plane, replica 0 of a
 # one-voter group, its peer PKI; and a reader for the test.
 nc_controlplane_graph "$STORE" "$D/controlplane.yaml" || fail "the control plane did not render"
+# The vault keeps its records in the directory the graph runs in.
+grep -q '^    path: "vault.img"$' "$D/controlplane.yaml" \
+  || fail "the vault's records are not in the unit's WorkingDirectory"
 
 EXTRA=()   # more environment for a start (step 6: a private host registry)
 start() { # start <log>: `fluxor run` as ExecStart, in the unit's environment
@@ -125,18 +125,20 @@ echo "== 6. the instance: a state directory of its own, reclaimed after stop =="
 # by FLUXOR_STATE_DIR): the instance lock lives there and the instance's
 # tag is a digest of it, so a restart is the same instance. And once the
 # runtime is gone, ExecStopPost collects what it left on the host,
-# privileged (`+`), through the runtime the package links into /usr/bin.
+# privileged (`+`), through the net provider the package links into /usr/bin
+# (it made what is collected).
 SD="$(unit_val StateDirectory)"
 SDIR=""
 for kv in "${ENVV[@]}"; do [ "${kv%%=*}" = FLUXOR_STATE_DIR ] && SDIR="${kv#*=}"; done
 [ -n "$SD" ] || fail "the unit has no StateDirectory="
 [ "$SDIR" = "$(map "/var/lib/$SD")" ] || fail "FLUXOR_STATE_DIR ($SDIR) is not the unit's StateDirectory ($SD)"
 [ -f "$SDIR/instance.lock" ] || fail "the runtime did not hold its instance lock in $SDIR"
-grep -qx 'ExecStopPost=-+/usr/bin/fluxor-linux reclaim' "$UNIT" \
+grep -qx 'ExecStopPost=-+/usr/bin/fluxor-provider-net reclaim' "$UNIT" \
   || fail "the unit does not reclaim its instance, privileged, after stop"
-grep -q '"${STAGING_ROOT}/usr/bin/fluxor-linux"' "$ROOT/packaging/debian/build.sh" \
-  || fail "the package does not install /usr/bin/fluxor-linux, which ExecStopPost runs"
-RT="$(nc_fluxor_runtime "$ROOT")" || fail "no runtime to reclaim with"
+grep -q '"${STAGING_ROOT}/usr/bin/fluxor-provider-net"' "$ROOT/packaging/debian/build.sh" \
+  || fail "the package does not install /usr/bin/fluxor-provider-net, which ExecStopPost runs"
+RT="$(dirname "$(nc_fluxor_runtime "$ROOT")")/fluxor-provider-net"
+[ -x "$RT" ] || fail "no net provider to reclaim with: $RT"
 reclaim() { # reclaim [privileged]: the unit's ExecStopPost, in its environment
   local pre=()
   # Privileged as `+` runs it, in a throwaway network namespace: the host's

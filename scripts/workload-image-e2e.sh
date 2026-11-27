@@ -69,14 +69,16 @@ workloads:
         type: program_probe
 YAML
 wn_publish probe "$D/probe.yaml"
-# A Pod that serves: the anchor answers PING itself, over a lane of its own.
+# A Pod that serves: the anchor answers PING itself, over a lane of its own,
+# on the endpoint its image asks for (its owner listens nowhere else).
 cat >"$D/front.yaml" <<YAML
 target: linux
 tick_us: 1000
 modules: []
 wiring: []
 workloads:
-  - modules:
+  - endpoints: [{protocol: tcp, port: $SERVE_PORT}]
+    modules:
       - name: anchor
         type: redis_edge_anchor
         listen_port: $SERVE_PORT
@@ -87,6 +89,12 @@ workloads:
         to: linux_net.net_in
 YAML
 wn_publish front "$D/front.yaml"
+python3 - "$D/reg/front" "$SERVE_PORT" <<'PY' || fail "the front image's config does not ask for its endpoint"
+import json, os, sys
+reg, port = sys.argv[1], int(sys.argv[2])
+cfg = json.load(open(os.path.join(reg, json.load(open(os.path.join(reg, "manifest.json")))["config"]["digest"][7:])))
+assert cfg.get("endpoints") == [{"protocol": "tcp", "port": port}], cfg
+PY
 # At the layer bound: a graph of one program_probe, and 63 more modules in
 # its pack (the pack may carry more than its graph runs; each pinned by its
 # layer digest) — 65 layers, the most a workload image has. One more: 66.
@@ -172,7 +180,7 @@ PY
 echo "   the node's image does not hold program_probe"
 
 echo "== 4. run it; wait for the API over TLS =="
-env -C "$STORE" FLUXOR_OWNER_ROOT="$D/owners" RUST_LOG=info "$FLUXOR_RUNTIME" \
+env -C "$STORE" RUST_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"

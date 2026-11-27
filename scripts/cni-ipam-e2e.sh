@@ -79,14 +79,14 @@ PY
 }
 
 echo "== 1. build the config + module table from the graph =="
-nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 ip_u32() { python3 -c "import sys;a=[int(x) for x in sys.argv[1].split('.')];print((a[0]<<24)|(a[1]<<16)|(a[2]<<8)|a[3])" "$1"; }
 
 RUNTIME_PID=""
 trap 'kill $RUNTIME_PID 2>/dev/null || true; rm -rf "$D"' EXIT
 start() {
-  FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  RUST_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
 }

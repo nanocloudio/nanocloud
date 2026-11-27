@@ -85,8 +85,8 @@ PY
 }
 
 run_runtime() { # run_runtime — boot the runtime over the seeded log for one window
-  nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
-  FLUXOR_STORE_DIR="$D" RUST_LOG="${RUST_LOG:-warn}" timeout 3 "$FLUXOR_RUNTIME" \
+  nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
+  RUST_LOG="${RUST_LOG:-warn}" timeout 3 "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 || true
 }
 present() { [ -n "$(store_last "$1")" ]; }

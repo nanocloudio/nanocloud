@@ -233,7 +233,7 @@ settle() { # settle <rk> <seconds> — resolved, every layer cached and marked
   return 1
 }
 run_until() { # run_until <image> "<name>…" <seconds>
-  FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" --image "$1" >>"$D/run.log" 2>&1 &
+  RUST_LOG=warn "$FLUXOR_RUNTIME" --image "$1" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   local n
   for n in $2; do
@@ -246,7 +246,7 @@ run_until() { # run_until <image> "<name>…" <seconds>
 }
 
 echo "== 4. build config + module table; seed the image request =="
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
 wal_put "/image-requests/testapp+latest" "reg=;repo=testapp;tag=latest;pin="
 
 echo "== 5. run the graph until every layer is cached =="
@@ -325,7 +325,7 @@ echo "   index -> sha256:${MD:0:12}…; layers shared, fetched once; queue drain
 echo "== 8. chunked-Range pass (chunk_bytes=4096 — the constrained-bearer posture) =="
 rm -f "$D/store.log" "$D/blobcache/"*
 sed 's/chunk_bytes: 0/chunk_bytes: 4096/' "$D/graph.yaml" >"$D/graph2.yaml"
-nc_build_workload "$ROOT" "$D/graph2.yaml" "$D/graph2.img"
+nc_build_workload "$ROOT" "$D/graph2.yaml" "$D/graph2.img" "$D"
 wal_put "/image-requests/testapp+latest" "reg=;repo=testapp;tag=latest;pin="
 run_until "$D/graph2.img" testapp+latest 30
 for dg in "$D1" "$D2"; do
@@ -427,7 +427,7 @@ rm -f "$D/store.log" "$D/blobcache/"*
 sed -e "s#localhost:$PORT#localhost:$AUTH_PORT#" \
     -e 's#credentials: "/registry-auth/registry.nanocloud.io"#credentials: "/registry-auth/stub"#' "$D/graph2.yaml" >"$D/graph3.yaml"
 grep -q 'credentials: "/registry-auth/stub"' "$D/graph3.yaml" || fail "the credentials splice did not apply"
-nc_build_workload "$ROOT" "$D/graph3.yaml" "$D/graph3.img"
+nc_build_workload "$ROOT" "$D/graph3.yaml" "$D/graph3.img" "$D"
 wal_put "/registry-auth/stub" "puller:s3cret"
 wal_put "/image-requests/testapp+latest" "reg=;repo=testapp;tag=latest;pin="
 run_until "$D/graph3.img" testapp+latest 60

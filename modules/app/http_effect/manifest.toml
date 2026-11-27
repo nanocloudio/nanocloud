@@ -43,6 +43,12 @@ hardware_targets = ["bcm2712", "linux"]
 # exchange is never attached to this request's carry. Every request is
 # answered; a call the provider loses to `LINK DOWN` is sent again after its
 # `LINK UP`.
+#
+# Param `unavailable_retry_ms` (default 0, off): a request the endpoint
+# answers `503` is asked again that long after, up to 64 times, before the
+# 503 is its answer — for an in-graph endpoint that answers 503 while it is
+# not ready yet (kagi's `certificate_endpoint` until its labelled key has
+# opened in the key vault, which answers "not yet" while its image loads).
 timer_class = "agnostic"
 
 [[ports]]

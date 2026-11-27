@@ -133,9 +133,9 @@ wal_op 1 "/dataplane/edge/default/web" \
 wal_op 1 "/dataplane/edge-listeners/${DYN_PORT}" "proto=tcp;tls=0"
 
 echo "== 4. build config + module table, start the edge =="
-nc_build_workload "$ROOT" "$D/edge.yaml" "$D/node.img"
+nc_build_workload "$ROOT" "$D/edge.yaml" "$D/node.img" "$D"
 start_edge() {
-  FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  RUST_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
 }

@@ -69,6 +69,9 @@ PY
 nc_node_pki "$D" || fail "no node PKI"
 mkdir -p "$D/lattice"
 nc_render_graph "$D" "$D/workload-template.yaml" "$D/workload.yaml" || fail "the workload graph did not render"
+# The node's vault, as the packaged node graphs compose it: the replica's
+# peer TLS keeps its identity key there.
+nc_vault_graph "$D/workload.yaml" "$D" "$D/workload.yaml" || fail "the workload graph's vault did not compose"
 nc_build_workload "$ROOT" "$D/workload.yaml" "$D/node.img"
 
 echo "== 2. rollout v1: Deployment web (replicas=2, image=nginx) =="

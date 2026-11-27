@@ -7,10 +7,16 @@
 //   loam_volume admin plane <-> tls clear <-> network (loam's admin_gate)
 //   nbd_serve net     <-> network
 //   crypt_block recipient, status -> the host; the host -> crypt_block shares
+//   key_vault: the vault tls deposits the node's identity key in (unsealed,
+//   nothing persisted: the key is handed over again at every attach)
 //
-// Two network lanes (`Net` keys) and three lanes of the host's own
-// (`Caller` keys): the kernel opens every channel, and the host reads its
-// lanes back, one per key, with `workload::LANE`.
+// Two network lanes (`Lane` keys, served by the node's `linux_net`) and three
+// lanes of the host's own (`Caller` keys): the kernel opens every channel,
+// and the host reads its lanes back, one per key, with `workload::LANE`.
+//
+// Linux only: `loam_volume` and `crypt_block` borrow lent buffers and
+// `key_vault` holds a conditional grant, so none may run inside a gated
+// metal workload, which refuses the CREATE (`EACCES`).
 //
 // The graph is composed by Fluxor's composer (`fluxor_contracts::graph::plan`:
 // fans, mailbox groups, rings, stepping order) and encoded by its one codec
@@ -20,7 +26,7 @@
 // config builder lays them.
 
 use fluxor_contracts::core_map;
-use fluxor_contracts::graph::plan::{self, FrameKind, PlanModule, PlanPort, RingPlatform};
+use fluxor_contracts::graph::plan::{self, PlanModule, PlanPort, RingPlatform};
 use fluxor_contracts::graph::{
     self as cgraph, EdgeClass, EdgeRecord, Endpoint, FaultPolicy, GraphSpec, ModuleRecord,
 };
@@ -31,11 +37,28 @@ pub const M_TLS: u16 = 0;
 pub const M_VOLUME: u16 = 1;
 pub const M_CRYPT: u16 = 2;
 pub const M_NBD: u16 = 3;
-const MODULES: usize = 4;
+pub const M_VAULT: u16 = 4;
+const MODULES: usize = 5;
 
 /// Network lanes: the Loam admin connection, and the NBD listener.
 pub const NET_LOAM: u8 = 0;
 pub const NET_NBD: u8 = 1;
+/// The node module that serves the network lanes: `linux_net`.
+const LANE_TARGET: u32 = cgraph::name_hash(b"linux_net");
+/// `key_vault`'s `seal`: none (records kept readable; nothing persists here).
+const SEAL_NONE: u8 = 1;
+/// The params tag of an instance's heap cap (`heap.arena_bytes`, u32 LE),
+/// which the kernel reads before it sizes the module's heap.
+const HEAP_CAP_TAG: u8 = 0xEF;
+/// The params tag saying the module uses its heap whole (`heap.raw_arena`,
+/// one byte): the kernel commits the cap at instantiation.
+const HEAP_RAW_ARENA_TAG: u8 = 0xEE;
+/// `key_vault`'s heap at its default params, as its `[capacities]
+/// heap_per_param` sizes it: the base, 8 slots of 176 bytes, 8 persisted
+/// records of 200, 2 sign jobs of 448 and 32 anti-replay ids of 16. Its type
+/// declares only the base, so a graph that gives no cap is refused; it uses
+/// its heap whole (`raw_arena`), as `fluxor build` marks it.
+const VAULT_HEAP: u32 = 256 + 8 * 176 + 8 * 200 + 2 * 448 + 32 * 16;
 /// The host's lanes: crypt_block's recipient announcement and status record
 /// to the host, and the host's share sets and control records to
 /// crypt_block's `shares` input.
@@ -292,6 +315,16 @@ fn write_params(g: &VolumeGraph<'_>, buf: &mut [u8]) -> Option<[(usize, usize); 
     }
     at[M_NBD as usize].1 = o.n;
 
+    at[M_VAULT as usize].0 = o.n;
+    {
+        let mut p = Params::begin(&mut o);
+        p.u8(6, SEAL_NONE); // seal
+        p.u32(HEAP_CAP_TAG, VAULT_HEAP);
+        p.u8(HEAP_RAW_ARENA_TAG, 1);
+        p.end();
+    }
+    at[M_VAULT as usize].1 = o.n;
+
     if o.ok {
         Some(at)
     } else {
@@ -309,46 +342,42 @@ const EDGES: usize = 11;
 
 /// The ports each module's manifest declares that the graph wires, as the
 /// composer reads them (aarch64, the volume host's target). None carries
-/// records: `NetProto` moves as network-protocol records, every other port
-/// as bytes.
-const fn port(
-    direction: u8,
-    index: u8,
-    buffer_size: u32,
-    max_record: u32,
-    frame: FrameKind,
-) -> PlanPort {
+/// mailbox records: every content type here is streamed and no port is
+/// declared framed, so every edge is a ring.
+const fn port(direction: u8, index: u8, buffer_size: u32, max_record: u32) -> PlanPort {
     PlanPort {
         direction,
         index,
         buffer_size,
         max_record,
-        frame,
+        mailbox: false,
     }
 }
 const TLS_PORTS: [PlanPort; 4] = [
-    port(plan::DIR_IN, 0, 0, 0, FrameKind::Net), // cipher_in
-    port(plan::DIR_IN, 1, 0, 0, FrameKind::Net), // clear_in
-    port(plan::DIR_OUT, 0, 16384, 8195, FrameKind::Net), // cipher_out
-    port(plan::DIR_OUT, 1, 0, 1483, FrameKind::Net), // clear_out
+    port(plan::DIR_IN, 0, 0, 0),         // cipher_in
+    port(plan::DIR_IN, 1, 0, 0),         // clear_in
+    port(plan::DIR_OUT, 0, 16384, 8195), // cipher_out
+    port(plan::DIR_OUT, 1, 0, 1483),     // clear_out
 ];
 const VOLUME_PORTS: [PlanPort; 3] = [
-    port(plan::DIR_IN, 0, ADMIN_BYTES, 0, FrameKind::Stream), // admin_in
-    port(plan::DIR_OUT, 0, 0, 0, FrameKind::Stream),          // blocks
-    port(plan::DIR_OUT, 1, ADMIN_BYTES, 0, FrameKind::Stream), // admin_out
+    port(plan::DIR_IN, 0, ADMIN_BYTES, 0),  // admin_in
+    port(plan::DIR_OUT, 0, 0, 0),           // blocks
+    port(plan::DIR_OUT, 1, ADMIN_BYTES, 0), // admin_out
 ];
 const CRYPT_PORTS: [PlanPort; 5] = [
-    port(plan::DIR_IN, 0, 0, 0, FrameKind::Stream), // lower
-    port(plan::DIR_OUT, 0, 0, 0, FrameKind::Stream), // blocks
-    port(plan::DIR_OUT, 1, 128, 0, FrameKind::Stream), // recipient
-    port(plan::DIR_OUT, 2, 128, 0, FrameKind::Stream), // status
-    port(plan::DIR_CTRL, 0, CONTROL_BYTES, 0, FrameKind::Stream), // shares
+    port(plan::DIR_IN, 0, 0, 0),               // lower
+    port(plan::DIR_OUT, 0, 0, 0),              // blocks
+    port(plan::DIR_OUT, 1, 128, 0),            // recipient
+    port(plan::DIR_OUT, 2, 128, 0),            // status
+    port(plan::DIR_CTRL, 0, CONTROL_BYTES, 0), // shares
 ];
 const NBD_PORTS: [PlanPort; 3] = [
-    port(plan::DIR_IN, 0, 0, 0, FrameKind::Stream), // blocks
-    port(plan::DIR_IN, 1, 65536, 0, FrameKind::Net), // net_in
-    port(plan::DIR_OUT, 0, 65536, 4101, FrameKind::Net), // net_out
+    port(plan::DIR_IN, 0, 0, 0),         // blocks
+    port(plan::DIR_IN, 1, 65536, 0),     // net_in
+    port(plan::DIR_OUT, 0, 65536, 4101), // net_out
 ];
+/// The vault's `blocks` input is left unwired: nothing persists.
+const VAULT_PORTS: [PlanPort; 0] = [];
 
 /// The kernel's mailbox groups: the span every kernel has, whatever its
 /// edge capacity.
@@ -373,10 +402,10 @@ fn edge(from: Endpoint, from_port: u8, to: Endpoint, to_port: u8, buffer_bytes: 
 /// Bytes of params scratch [`encode`] needs at most, for credentials of
 /// `cred_bytes` together and capability text of `capability_bytes`.
 pub const fn params_room(cred_bytes: usize, capability_bytes: usize) -> usize {
-    // Four TLV heads and end markers, a 255-byte string entry each for the
+    // Five TLV heads and end markers, a 255-byte string entry each for the
     // hostname, root, path, holder, fence, authority and export, the scalar
     // entries, and the extended entries' heads.
-    4 * 6 + 7 * 257 + 128 + 4 * 4 + cred_bytes + capability_bytes
+    5 * 6 + 7 * 257 + 128 + 4 * 4 + cred_bytes + capability_bytes
 }
 
 /// Compose `g` and encode it into `out`, its params laid out in `scratch`
@@ -388,10 +417,14 @@ pub fn encode(g: &VolumeGraph<'_>, scratch: &mut [u8], out: &mut [u8]) -> Option
     let params = |m: u16| &scratch[at[m as usize].0..at[m as usize].1];
 
     let new = Endpoint::New;
+    let lane = |key: u8| Endpoint::Lane {
+        key,
+        target: LANE_TARGET,
+    };
     let mut edges = [EdgeRecord::default(); EDGES];
     // tls: cipher_in in0, clear_in in1; cipher_out out0, clear_out out1.
-    edges[0] = edge(new(M_TLS), 0, Endpoint::Net(NET_LOAM), 0, 0);
-    edges[1] = edge(Endpoint::Net(NET_LOAM), 0, new(M_TLS), 0, 0);
+    edges[0] = edge(new(M_TLS), 0, lane(NET_LOAM), 0, 0);
+    edges[1] = edge(lane(NET_LOAM), 0, new(M_TLS), 0, 0);
     // loam_volume: admin_in in0; blocks out0, admin_out out1 — net_proto
     // to and from tls's clear side.
     edges[2] = edge(new(M_TLS), 1, new(M_VOLUME), 0, ADMIN_BYTES);
@@ -413,8 +446,8 @@ pub fn encode(g: &VolumeGraph<'_>, scratch: &mut [u8], out: &mut [u8]) -> Option
     };
     // nbd_serve: blocks in0, net_in in1; net_out out0.
     edges[8] = edge(new(M_CRYPT), 0, new(M_NBD), 0, 0);
-    edges[9] = edge(new(M_NBD), 0, Endpoint::Net(NET_NBD), 0, 0);
-    edges[10] = edge(Endpoint::Net(NET_NBD), 0, new(M_NBD), 1, 0);
+    edges[9] = edge(new(M_NBD), 0, lane(NET_NBD), 0, 0);
+    edges[10] = edge(lane(NET_NBD), 0, new(M_NBD), 1, 0);
 
     let module = |ports: &'static [PlanPort]| PlanModule {
         ports,
@@ -428,6 +461,7 @@ pub fn encode(g: &VolumeGraph<'_>, scratch: &mut [u8], out: &mut [u8]) -> Option
         module(&VOLUME_PORTS),
         module(&CRYPT_PORTS),
         module(&NBD_PORTS),
+        module(&VAULT_PORTS),
     ];
     // No port carries more than one edge, so the composer inserts no fan; a
     // fan would need room this graph does not give it, and is refused.
@@ -465,6 +499,7 @@ pub fn encode(g: &VolumeGraph<'_>, scratch: &mut [u8], out: &mut [u8]) -> Option
         record(M_VOLUME, b"loam_volume"),
         record(M_CRYPT, b"crypt_block"),
         record(M_NBD, b"nbd_serve"),
+        record(M_VAULT, b"key_vault"),
     ];
     let spec = GraphSpec {
         creator_authority: false,

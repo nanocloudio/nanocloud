@@ -79,8 +79,6 @@ hardware_targets = ["bcm2712", "linux"]
 # One effect in flight; one unanswered for `timeout_ms` is `unavailable`, and
 # its exchange is aborted.
 timer_class = "wall_clock"
-# GENERATE, SHARE_SPLIT and DESTROY of the volume's storage key.
-grants = ["key_vault"]
 
 [[ports]]
 name = "request_in"
@@ -143,6 +141,11 @@ direction = "output"
 index = 3
 content_type = "OctetStream"
 buffer_size = 512
+
+# GENERATE, SHARE_SPLIT and DESTROY of the volume's storage key.
+[[resources]]
+requires_contract = "key_vault"
+access = "write"
 
 [observability]
 exempt = "connector — every decision it carries is Kagi's, audited in its ledger; each outcome is a record in the store"

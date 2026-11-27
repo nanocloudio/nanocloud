@@ -5397,14 +5397,14 @@ unsafe fn delete_value(sys: &SyscallTable, key: &[u8]) -> WriteAnswer {
     let Some(n) = delete::encode_request(&mut arg, &req) else {
         return WriteAnswer::Decided(-22);
     };
-    write_answer((sys.provider_call)(
+    busy_pending(write_answer((sys.provider_call)(
         -1,
         OBJ_DELETE,
         arg.as_mut_ptr(),
         n,
         core::ptr::null_mut(),
         0,
-    ))
+    )))
 }
 
 /// Append `part` at `*at` in `out`; false when it does not fit. Sequential

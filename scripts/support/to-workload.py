@@ -7,7 +7,7 @@ to it a lane of its own (fluxor `--emit=workload`) — so this moves the graph's
 modules and wiring under `workloads:` as they are, but for what a workload
 cannot hold:
 
-    to-workload.py <graph.yaml> <out.yaml> [--variant <module>=<variant>]... [--drop <module>]... [--param <module>.<key>=<value>]... <module-dir>...
+    to-workload.py <graph.yaml> <out.yaml> [--variant <module>=<variant>]... [--drop <module>]... [--param <module>.<key>=<value>]... [--endpoint <tcp|udp>/<port>]... <module-dir>...
 
 The platform's own entry (`linux_net` / `ip`, when the graph declares one) is
 left out: the node's network is not a workload module.
@@ -20,6 +20,9 @@ kernel refuses in a workload — or does not need.
 `--param` sets one of a module's params (an integer when it reads as one) —
 what a variant asks of its peers: clustor's volatile durability is paired
 with consensus `durability_mode: 2` (relaxed) and `persist_meta: 0`.
+`--endpoint` names a port the workload listens on (its `endpoints:`): a
+workload's owner listens only where it is granted, and its image asks the
+node for exactly these.
 `module_search_paths` stays (the build resolves modules by it); the
 graph-level keys a workload has no place for (platform, scheduler,
 continuity) are dropped, and say so on stderr.
@@ -66,6 +69,14 @@ def main():
         mk, v = args[i + 1].split("=", 1)
         m, k = mk.split(".", 1)
         params.append((m, k, int(v) if v.lstrip("-").isdigit() else v))
+        del args[i:i + 2]
+    endpoints = []
+    while "--endpoint" in args:
+        i = args.index("--endpoint")
+        proto, port = args[i + 1].split("/", 1)
+        if proto not in ("tcp", "udp") or not port.isdigit() or not 0 < int(port) < 65536:
+            sys.exit(f"to-workload: --endpoint {args[i + 1]!r} is not <tcp|udp>/<port>")
+        endpoints.append({"protocol": proto, "port": int(port)})
         del args[i:i + 2]
     drops = set()
     while "--drop" in args:
@@ -115,7 +126,8 @@ def main():
     if "module_search_paths" in g:
         doc["module_search_paths"] = g["module_search_paths"]
     doc.update({"modules": [], "wiring": [],
-           "workloads": [{"modules": work, "wiring": wiring}]})
+           "workloads": [dict(({"endpoints": endpoints} if endpoints else {}),
+                              modules=work, wiring=wiring)]})
     with open(out, "w") as f:
         f.write(f"# Derived from {os.path.basename(src)} by scripts/support/to-workload.py;"
                 f" lanes: {', '.join(lanes)}\n")

@@ -49,11 +49,11 @@ vctx() { awk '/^voluntary_ctxt_switches:/{print $2}' "/proc/$1/status" 2>/dev/nu
 measure_idle() {
   local graph="$1"
   local D; D="$(mktemp -d /tmp/nc-cadence-XXXXXX)"
-  if ! nc_build_workload "$ROOT" "$graph" "$D/node.img" >"$D/build.log" 2>&1; then
+  if ! nc_build_workload "$ROOT" "$graph" "$D/node.img" "$D" >"$D/build.log" 2>&1; then
     echo "FAIL: fluxor build failed for $graph" >&2; tail -20 "$D/build.log" >&2; rm -rf "$D"; return 1
   fi
   : > "$D/store.log"   # empty store => scheduler idles after cold-start
-  FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  RUST_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   local pid=$!
   sleep "$WARMUP"

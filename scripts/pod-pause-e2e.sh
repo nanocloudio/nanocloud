@@ -118,7 +118,7 @@ PY
 }
 
 run_graph() { # run_graph <seconds> <logname>
-  FLUXOR_STORE_DIR="$D" RUST_LOG="${RUST_LOG:-warn}" timeout "$1" "$FLUXOR_RUNTIME" \
+  RUST_LOG="${RUST_LOG:-warn}" timeout "$1" "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/$2" 2>&1 || true
 }
 
@@ -129,7 +129,7 @@ if [ -z "$NO_FREEZE" ]; then
 fi
 
 echo "== 1. build the config + module table from the graph (3 modules) =="
-nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 echo "== 2. a long-running pod with a resource envelope (tasks= → cgroup) =="
 mkdir -p "$D/pz"

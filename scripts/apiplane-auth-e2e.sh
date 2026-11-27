@@ -217,13 +217,13 @@ wiring:
 YAML
 
 echo "== 3. build =="
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
 
 # One request per boot, as in the read-path E2E: an `app: true` route services
 # exactly one request per run there too. A fresh instance per case keeps each
 # assertion unambiguous.
 drive() { # drive <auth-header-or-empty> -> "<code>|<body>"
-  FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  RUST_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   for _ in $(seq 80); do
@@ -280,9 +280,9 @@ echo "== 8. a token the LIVE issuer mints (sa_token chain -> kagi token_mint) is
 # stores its announced key at /authn-keys/sa (replacing the one seeded above)
 # and answers a /token-req/. The API graph, restarted, loads that key.
 store_put "/token-req/live" "$(printf 'ns=team;sa=deployer' | xxd -p | tr -d '\n')"
-nc_build_workload "$ROOT" "$ROOT/packaging/debian/fluxor-sa-token.yaml" "$D/sat-node.img"
+nc_build_workload "$ROOT" "$ROOT/packaging/debian/fluxor-sa-token.yaml" "$D/sat-node.img" "$D"
 SEAL="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
-FLUXOR_SEAL_KEY="$SEAL" FLUXOR_STORE_DIR="$D" RUST_LOG=warn timeout 4 "$FLUXOR_RUNTIME" \
+FLUXOR_SEAL_KEY="$SEAL" RUST_LOG=warn timeout 4 "$FLUXOR_RUNTIME" \
   --image "$D/sat-node.img" >>"$D/run.log" 2>&1 || true
 LIVE="$(python3 - "$D/store.log" <<'PY'
 import struct, sys

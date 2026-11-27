@@ -49,6 +49,7 @@ const POLL_STEPS: u32 = 100;
 const MAX_PREFIXES: usize = 2;
 const MAX_NODE_NAME: usize = 64;
 const EAGAIN: i32 = -11;
+const EBUSY: i32 = -16;
 
 #[repr(C)]
 struct State {
@@ -92,6 +93,9 @@ struct State {
     /// Steps to the next read of its state while it is not in force (0: in
     /// force, or nothing applied).
     poll: u32,
+    /// The provider's CAPS once it has answered ([`provider_caps`]).
+    caps: u32,
+    caps_known: u8,
 
     applied: u32,
     refused: u32,
@@ -642,12 +646,20 @@ enum Applied {
     /// asked again after `RETRY_STEPS` — the change that rang is still owed
     /// an apply, and its ring is not repeated.
     Failed,
-    /// The provider answered `EAGAIN`: asked again next step.
+    /// The provider has not answered yet (`EAGAIN`), or still holds an
+    /// earlier call of this module's (`EBUSY`): asked again next step.
     Again,
 }
 
-/// The provider's CAPS (0 when it does not answer).
-unsafe fn provider_caps(sys: &SyscallTable) -> u32 {
+/// The provider's CAPS, asked until it answers and then kept: `None` while
+/// it has not answered (`EAGAIN`) or holds another call of this module's
+/// (`EBUSY`) — a host provider answers on a later step, and takes one call
+/// of a contract from a caller at a time. A provider that refuses CAPS
+/// enforces nothing: 0.
+unsafe fn provider_caps(s: &mut State, sys: &SyscallTable) -> Option<u32> {
+    if s.caps_known != 0 {
+        return Some(s.caps);
+    }
     let mut caps = [0u8; 4];
     let rc = (sys.provider_call)(
         -1,
@@ -657,11 +669,12 @@ unsafe fn provider_caps(sys: &SyscallTable) -> u32 {
         core::ptr::null_mut(),
         0,
     );
-    if rc == 0 {
-        u32::from_le_bytes(caps)
-    } else {
-        0
+    if rc == EAGAIN || rc == EBUSY {
+        return None;
     }
+    s.caps = if rc == 0 { u32::from_le_bytes(caps) } else { 0 };
+    s.caps_known = 1;
+    Some(s.caps)
 }
 
 /// This module's table's state flags (`wire::state::*`), read back from the
@@ -696,7 +709,7 @@ unsafe fn table_flags(s: &State, sys: &SyscallTable) -> Option<u32> {
 /// it). Arms the poll while it is not in force.
 unsafe fn say_applied(s: &mut State, sys: &SyscallTable) {
     let flags = table_flags(s, sys);
-    let caps = provider_caps(sys);
+    let caps = provider_caps(s, sys).unwrap_or(0);
     let word: &[u8] = match flags {
         Some(f) if f & wire::state::ENFORCED != 0 => b"enforced=1;rules=",
         Some(f) if f & wire::state::BOUND != 0 => b"enforced=pending;rules=",
@@ -735,9 +748,13 @@ unsafe fn apply(s: &mut State, sys: &SyscallTable) -> Applied {
         rules: 0,
         full: false,
     };
+    // What the provider enforces shapes the rules: asked first, and nothing
+    // is replaced until it has answered.
+    let Some(caps) = provider_caps(s, sys) else {
+        return Applied::Again;
+    };
     let store = Store::plain(sys, &s.nag);
     let mut skipped = 0u32;
-    let caps = provider_caps(sys);
     let nl = (s.node_name_len as usize).min(MAX_NODE_NAME);
     let mut name = [0u8; MAX_NODE_NAME];
     for (d, &c) in name.iter_mut().zip(s.node_name[..nl].iter()) {
@@ -834,9 +851,10 @@ unsafe fn apply(s: &mut State, sys: &SyscallTable) -> Applied {
     let gen = u64::from_le_bytes([
         arg[0], arg[1], arg[2], arg[3], arg[4], arg[5], arg[6], arg[7],
     ]);
-    if r == EAGAIN {
-        // Another writer kept the tables moving for every bounded retry:
-        // nothing was replaced, and it is asked again next step.
+    if r == EAGAIN || r == EBUSY {
+        // Not answered yet, or the provider still holds this module's earlier
+        // call (one of a contract at a time; it lets go of one nobody asks
+        // again): asked again next step, with the table as it then is.
         return Applied::Again;
     }
     if r != 0 {
@@ -911,6 +929,8 @@ pub unsafe extern "C" fn module_new(
         s.last_gen = 0;
         s.last_notes = 0;
         s.poll = 0;
+        s.caps = 0;
+        s.caps_known = 0;
         s.applied = 0;
         s.refused = 0;
         s.skipped = 0;

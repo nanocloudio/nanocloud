@@ -77,8 +77,12 @@ const CAP_TEXT_MAX: usize = 8 * (1375 + 1);
 /// the three credentials and the capability text are the bulk of it.
 const PARAMS_CAP: usize = params_room(3 * MAX_CRED, CAP_TEXT_MAX);
 /// The CREATE arg: its header, then the composed graph — its params and the
-/// records, order and edges around them.
-const SPEC_CAP: usize = wl::CREATE_HEADER_SIZE + PARAMS_CAP + 1024;
+/// records, order and edges around them — then its NBD endpoint option.
+const SPEC_CAP: usize = wl::CREATE_HEADER_SIZE + PARAMS_CAP + 1024 + NBD_EP_OPT;
+/// The volume graph's one `net`/`endpoint` CREATE option, whole: the NBD
+/// port its server listens on (`wl::opt` entry framing).
+const NBD_EP_OPT: usize =
+    1 + wl::endpoint::NS.len() + 1 + wl::endpoint::KEY.len() + 3 + wl::endpoint::LEN;
 /// A credential file as read, before its PEM is decoded: a `MAX_CRED` DER
 /// as PEM (base64, 64-column lines, its armour) with room to spare.
 const CRED_RAW_MAX: usize = 2 * MAX_CRED;
@@ -1315,24 +1319,61 @@ unsafe fn start_graph(s: &mut State, sys: &SyscallTable, rec: &[u8]) {
         nbd_port: (s.nbd_port_base as u16).wrapping_add(slot as u16),
         export: &[],
     };
-    // [header][composed graph]
+    // [header][composed graph][options]
     let hdr = wl::CREATE_HEADER_SIZE;
-    let Some(n) = encode(&graph, &mut s.graph_params, &mut s.spec[hdr..]) else {
+    let nbd_port = graph.nbd_port;
+    let Some(n) = encode(
+        &graph,
+        &mut s.graph_params,
+        &mut s.spec[hdr..SPEC_CAP - NBD_EP_OPT],
+    ) else {
         answer(s, sys, Outcome::Failed);
         return;
     };
-    let h = &mut s.spec[..hdr];
-    h.fill(0);
-    h[0..16].copy_from_slice(&owner);
-    h[16] = wl::POSTURE_SHARED;
-    h[17] = wl::SOURCE_FMOD_GRAPH;
-    h[18] = wl::NET_ISO_SHARED;
-    h[40..42].copy_from_slice(&(n as u16).to_le_bytes());
+    let Ok(source_ref_len) = u16::try_from(n) else {
+        answer(s, sys, Outcome::Failed);
+        return;
+    };
+    // The NBD port its server listens on, granted the volume graph's owner
+    // by this CREATE (the node's authority) and held by no other while it
+    // lives: a required `net`/`endpoint` option.
+    let p = nbd_port.to_le_bytes();
+    let ep = [abi::contracts::net::net_proto::grant::PROTO_TCP, p[0], p[1]];
+    let opt = wl::opt::Entry {
+        ns: wl::endpoint::NS,
+        key: wl::endpoint::KEY,
+        flags: wl::opt::OPT_REQUIRED,
+        val: &ep,
+    };
+    let Some(end) = (if nbd_port == 0 {
+        None
+    } else {
+        wl::opt::put(&mut s.spec, hdr + n, &opt)
+    }) else {
+        answer(s, sys, Outcome::Failed);
+        return;
+    };
+    let header = wl::CreateHeader {
+        identity: owner,
+        posture: wl::POSTURE_SHARED,
+        source_kind: wl::SOURCE_FMOD_GRAPH,
+        storage: wl::STORAGE_OWN_ROOT,
+        compute_milli: 0,
+        memory_bytes: 0,
+        max_tasks: 0,
+        io_weight: 0,
+        source_ref_len,
+        options_len: (end - hdr - n) as u32,
+        storage_bytes: 0,
+    };
+    let mut h = [0u8; wl::CREATE_HEADER_SIZE];
+    header.write(&mut h);
+    s.spec[..hdr].copy_from_slice(&h);
     // The spec stands in `spec` until the CREATE decides; each step asks it
     // once (`W_CREATE`).
     s.c_slot = slot as u8;
     s.c_gen = gen;
-    s.c_len = (hdr + n) as u32;
+    s.c_len = end as u32;
     s.c_destroyed = false;
     s.wait = W_CREATE;
     create_step(s, sys);

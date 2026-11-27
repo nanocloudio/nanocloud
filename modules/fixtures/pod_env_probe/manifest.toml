@@ -14,7 +14,7 @@ hardware_targets = ["bcm2712", "linux"]
 #   [envp] pod=<pod> node=<node> cell=<cell> token=<token>
 #   [envp] secret=<the first bytes of `secret_file`>       (or error=<errno>)
 #   [envp] ro_write=<errno>       creating a file beside `secret_file` (a
-#                                 read-only volume: -13)
+#                                 read-only volume: -30)
 #   [envp] state=<n>              `state_file`'s count, one more than it
 #                                 held (absent: 1), written back and fenced
 #

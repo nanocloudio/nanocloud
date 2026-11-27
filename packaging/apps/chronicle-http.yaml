@@ -14,7 +14,9 @@ tick_us: 1000
 modules: []
 wiring: []
 workloads:
-  - modules:
+  # The port `http` listens on: the endpoint its owner is granted.
+  - endpoints: [{protocol: tcp, port: 8080}]
+    modules:
       - name: http
         type: http
         port: 8080

@@ -31,7 +31,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 NODE_ONLY = re.compile(r"(va_.*|vc_.*|mount_effect|volume_host|kagi_client|kagi_client_tls)")
-BOTH = re.compile(r"(loam_effect|loam_tls|vw_.*)")
+# Each side keeps its own keys in a vault of its own (`vault.img` where it runs).
+BOTH = re.compile(r"(loam_effect|loam_tls|vw_.*|key_vault|vault_disk)")
 # What each side's effector answers: the ops the other side's relay carries.
 HOST_OPS = "10,11,12,13,14,15,16,22,23,67,68,69,72,79"
 KAGI_OPS = "20,21,24,25,31,32,60,61,65,71,78,80,81"

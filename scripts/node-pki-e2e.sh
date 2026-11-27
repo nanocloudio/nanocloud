@@ -120,6 +120,24 @@ for leftover in ("cert_file", "key_file", "trust.pem", "_key:"):
         sys.exit(f"the graph still renders key material ({leftover})")
 PY
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" >/dev/null || fail "graph did not build"
+# A node that cannot keep keys: the same graph, its vault on no disk (a
+# vault with no record store keeps its keys for as long as it runs).
+python3 - "$D/graph.yaml" "$D/volatile.yaml" <<'PY' || fail "the volatile graph did not render"
+import sys
+src, out = sys.argv[1:]
+g = open(src).read()
+disk = ('  - name: vault_disk\n    type: file_block\n    path: "vault.img"\n'
+        '    # The host\'s file system, as the node reaches it.\n    volume: platform\n    blocks: 32\n')
+wire = "  - from: vault_disk.blocks\n    to: key_vault.blocks\n"
+if g.count(disk) != 1 or g.count(wire) != 1:
+    sys.exit("no vault disk in the graph")
+vault = "  - name: key_vault\n    image: 8192\n"
+if g.count(vault) != 1:
+    sys.exit("no vault image in the graph")
+open(out, "w").write(g.replace(disk, "").replace(wire, "").replace(vault, "  - name: key_vault\n"))
+PY
+mkdir -p "$D/volatile"
+nc_build_workload "$ROOT" "$D/volatile.yaml" "$D/volatile/node.img" >/dev/null || fail "the volatile graph did not build"
 
 # This host's device key, as the deb's unit supplies it: the vault seals the
 # authority's and the API's keys under it and keeps them across restarts.
@@ -129,10 +147,11 @@ SEAL="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 mkdir -p "$D/vault"
 boot() { # boot [volatile]: without the device key, as a board with no OTP key
   : >"$D/run.log"
-  local keys=(FLUXOR_SEAL_KEY="$SEAL" FLUXOR_VAULT_DIR="$D/vault")
-  [ "${1:-}" = volatile ] && keys=()
+  local keys=(FLUXOR_SEAL_KEY="$SEAL") img="$D/node.img"
+  # A host with no sealing key keeps nothing: its vault runs on no disk.
+  [ "${1:-}" = volatile ] && keys=(-u FLUXOR_SEAL_KEY) img="$D/volatile/node.img"
   env -C "$STORE" "${keys[@]}" RUST_LOG=warn "$FLUXOR_RUNTIME" \
-    --image "$D/node.img" >>"$D/run.log" 2>&1 &
+    --image "$img" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   JOIN=""
   for _ in $(seq 240); do
@@ -250,7 +269,7 @@ grep -q "^  - name: certificate_endpoint$" "$D/cli.yaml" || fail "the CLI carrie
 ! grep -q "^  - name: node_pki$" "$D/cli.yaml" || fail "the CLI mints a join"
 nc_build_workload "$ROOT" "$D/cli.yaml" "$D/cli-node.img" >/dev/null || fail "the CLI did not build"
 rc=0
-env -C "$STORE" FLUXOR_SEAL_KEY="$SEAL" FLUXOR_VAULT_DIR="$D/vault" RUST_LOG=warn timeout 60 "$FLUXOR_RUNTIME" \
+env -C "$STORE" FLUXOR_SEAL_KEY="$SEAL" RUST_LOG=warn timeout 60 "$FLUXOR_RUNTIME" \
   --image "$D/cli-node.img" -- get namespaces >"$D/cli.out" 2>"$D/cli.err" || rc=$?
 [ "$rc" = 0 ] || { tail -5 "$D/cli.err"; fail "nanocloud get namespaces exited $rc"; }
 grep -qx "kube-system" "$D/cli.out" || fail "the CLI read no namespaces: $(cat "$D/cli.out")"

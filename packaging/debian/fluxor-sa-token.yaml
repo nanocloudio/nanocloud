@@ -12,6 +12,20 @@ scheduler:
   accept_cycles: true
 
 modules:
+  # The node's key vault: the keys this graph keeps live here, their
+  # records sealed under the node's sealing key (FLUXOR_SEAL_KEY) in
+  # `vault.img`, a disk image in the node's state directory. First among the
+  # modules: those that hold keys ask it as they construct.
+  - name: key_vault
+    image: 8192
+    slots: 32
+    persisted: 32
+  - name: vault_disk
+    type: file_block
+    path: "vault.img"
+    # The host's file system, as the node reaches it.
+    volume: platform
+    blocks: 32
   - name: tk_req
     type: store_source
     prefix: "/token-req/"
@@ -37,6 +51,8 @@ modules:
     key_prefix: "/token-resp/"
 
 wiring:
+  - from: vault_disk.blocks
+    to: key_vault.blocks
   - from: tk_req.record_out
     to: tk_dec.record_in
   - from: tk_dec.result_out

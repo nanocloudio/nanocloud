@@ -288,6 +288,27 @@ plan nanocloud.podreport {
                v9: ";lwhy=", v10: r.lwhy, v11: ";ltr=", v12: r.ltrw,
                v13: ";ltf=", v14: r.ltfw, v15: ";t0=", v16: r.t0w,
                v17: ";trdy=", v18: r.trdyw, v19: ";digest=", v20: r.digest };
+    // The runtime refused the CREATE because a port the Pod's Graph declares
+    // (spec.endpoints) is held by another workload on the node's shared
+    // addresses (-98, EADDRINUSE): a replica with no address of its own
+    // shares the node's, where a port is one workload's. It is retried as
+    // any refused CREATE is, and runs once the port is free.
+    when r.phase == "Restarting" && r.code == "-98" && (r.ltr != "" || r.rs != "") ->
+      pr.St { cid: r.seq, op: PUT, key: "podstatus/", k2: r.key,
+               v1: "phase=", v2: "Running", v3: ";pod=", v4: r.pod,
+               v5: ";rst=", v6: int("0" + r.rst), v7: ";ready=false;started=false;cr=False;crr=ContainersNotReady;st=waiting;why=CreateContainerError;msg=a port its Graph declares (spec.endpoints) is held by another workload on the shared addresses of this node (error ", v8: r.code,
+               v9: ");code=;tr=;tf=;lcode=", v10: r.lcode, v11: ";lwhy=", v12: r.lwhy,
+               v13: ";ltr=", v14: r.ltrw, v15: ";ltf=", v16: r.ltfw,
+               v17: ";t0=", v18: r.t0w, v19: ";trdy=", v20: r.trdyw,
+               v21: ";digest=", v22: r.digest };
+    when r.phase == "Restarting" && r.code == "-98" ->
+      pr.St { cid: r.seq, op: PUT, key: "podstatus/", k2: r.key,
+               v1: "phase=", v2: "Pending", v3: ";pod=", v4: r.pod,
+               v5: ";rst=", v6: int("0" + r.rst), v7: ";ready=false;started=false;cr=False;crr=ContainersNotReady;st=waiting;why=CreateContainerError;msg=a port its Graph declares (spec.endpoints) is held by another workload on the shared addresses of this node (error ", v8: r.code,
+               v9: ");code=;tr=;tf=;lcode=", v10: r.lcode, v11: ";lwhy=", v12: r.lwhy,
+               v13: ";ltr=", v14: r.ltrw, v15: ";ltf=", v16: r.ltfw,
+               v17: ";t0=", v18: r.t0w, v19: ";trdy=", v20: r.trdyw,
+               v21: ";digest=", v22: r.digest };
     // The runtime refused the CREATE (a negative errno: -22 for a field past
     // its record, the `%00` overflow).
     when r.phase == "Restarting" && r.code.startsWith("-") && (r.ltr != "" || r.rs != "") ->

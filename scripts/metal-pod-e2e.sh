@@ -60,7 +60,7 @@ echo "== 1. the kubelet graph, with churn_probe packed for workloads =="
 GRAPH="$D/graph.yaml"
 cp "$ROOT/packaging/debian/fluxor-podlifecycle.yaml" "$GRAPH"
 printf '\nworkload_modules:\n  - churn_probe\n' >> "$GRAPH"
-nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 echo "== 2. the graph the node is given, and two pods: one naming it, one not =="
 FLXA="$(python3 "$ROOT/scripts/support/flxa.py" churn_probe:1=0)"
@@ -69,7 +69,7 @@ store_put "/pod-specs/pm-ok"   "graph=probe;desired=running;restart=never;grace=
 store_put "/pod-specs/pm-none" "graph=absent;desired=running;restart=never;grace=0"
 
 echo "== 3. run =="
-FLUXOR_STORE_DIR="$D" RUST_LOG="${RUST_LOG:-warn}" timeout 6 "$FLUXOR_RUNTIME" \
+RUST_LOG="${RUST_LOG:-warn}" timeout 6 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify =="

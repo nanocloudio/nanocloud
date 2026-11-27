@@ -72,7 +72,7 @@ PY
 }
 
 echo "== 1. build the config + module table from the packaged graph =="
-nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 echo "== 2. project 2 ready nodes, 1 not-ready node, 4 unbound + 1 pre-bound pod =="
 store_put "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
@@ -85,7 +85,7 @@ store_put "/pods/default/pod-d" '{"metadata":{"name":"pod-d"},"spec":{"container
 store_put "/pods/default/pod-z" '{"metadata":{"name":"pod-z"},"spec":{"nodeName":"node-3","containers":[{"image":"x"}]}}'  # already bound
 
 echo "== 3. run the scheduler =="
-FLUXOR_STORE_DIR="$D" RUST_LOG=warn timeout 2.5 "$FLUXOR_RUNTIME" \
+RUST_LOG=warn timeout 2.5 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify the least-loaded spread (byte-ordered ties → lower node) =="

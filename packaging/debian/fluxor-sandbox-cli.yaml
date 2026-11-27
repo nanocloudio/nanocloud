@@ -21,6 +21,9 @@ scheduler:
   accept_cycles: true
 platform:
   cli: {}
+  # The node's net provider: a sandbox's own address and its name-service
+  # context are given to it (`addr_ctl`).
+  net: {}
 modules:
   # (the runtime block of packaging/debian/fluxor-sandbox.yaml — kept identical; scripts/support/sandbox-block.py)
   # ── sandbox ────────────────────────────────────────────────────────────
@@ -28,6 +31,12 @@ modules:
     type: workload_effect
     # A pulled workload image's layers (http_fetch's `dir`).
     blobs: "/var/lib/nanocloud.io/image/blobs"
+  # The node's workload `fs` layer: each workload's files beneath a root of
+  # its own (`<root>/<uid hex>/files/`), kept across restarts and removed
+  # when its owner is released, and the volumes `wl` lends a graph-backed
+  # one (its `fs_ctl`).
+  - name: owner_fs
+    root: "/var/lib/nanocloud.io/owners"
   - name: sb_spec
     type: store_source
     prefix: "/sandboxes/"
@@ -177,6 +186,14 @@ modules:
   - name: nanocloud_cli
 wiring:
   # ── sandbox ────────────────────────────────────────────────────────────
+  # `wl` is the one writer of the net provider's address control: each
+  # workload's address and name-service context, given before it starts.
+  - from: wl.addr_ctl_out
+    to: linux_net.addr_ctl
+  - from: linux_net.addr_evt
+    to: wl.addr_evt_in
+  - from: wl.fs_ctl
+    to: owner_fs.ctl
   - from: sb_spec.record_out
     to: sb_specd.record_in
   - from: sb_specd.result_out

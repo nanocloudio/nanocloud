@@ -30,6 +30,22 @@ scheduler:
   accept_cycles: true
 
 modules:
+  # The node's key vault: every module that keeps a key (the API's and the
+  # peers' TLS identities, the node's signing keys) keeps it here. Labelled
+  # keys persist as records sealed under the node's sealing key
+  # (FLUXOR_SEAL_KEY, generated once by postinst) in `vault.img`, a disk
+  # image in the node's state directory (the unit's WorkingDirectory). First
+  # among the modules: those that hold keys ask it as they construct.
+  - name: key_vault
+    image: 8192
+    slots: 32
+    persisted: 32
+  - name: vault_disk
+    type: file_block
+    path: "vault.img"
+    # The host's file system, as the node reaches it.
+    volume: platform
+    blocks: 32
 __REPLICA_MODULES__
 __KUBELET_MODULES__
   - name: nl_self
@@ -61,6 +77,8 @@ __KUBELET_MODULES__
     key_prefix: "/nodes/"
 
 wiring:
+  - from: vault_disk.blocks
+    to: key_vault.blocks
   - from: nl_self.record_out
     to: nl_renew.request_in
 __REPLICA_WIRING__

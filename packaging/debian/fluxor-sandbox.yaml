@@ -1,6 +1,6 @@
 # The container runtime as Chronicle params (sandbox.plan, volume.plan) over
-# the `workload_effect` connector, which performs the workload ops (0x1A/0x1B),
-# holds the live handles and reports what it observes. Desired sandboxes are
+# the `workload_effect` connector, which performs the workload and
+# host-process ops, holds the live handles and reports what it observes. Desired sandboxes are
 # /sandboxes/<id> (projected by the pod chain); what happened lands in
 # /sandbox-status/, /sandbox-logs/, /sandbox-exec-result/ and /tty/. A pod's
 # volumes (/pod-specs/<uid> volumes=) become workload binds.
@@ -13,12 +13,23 @@ tick_us: 1000
 scheduler:
   accept_cycles: true
 
+# The node's net provider: a sandbox's own address and its name-service
+# context are given to it (`addr_ctl`).
+platform:
+  net: {}
+
 modules:
   # ── sandbox ────────────────────────────────────────────────────────────
   - name: wl
     type: workload_effect
     # A pulled workload image's layers (http_fetch's `dir`).
     blobs: "/var/lib/nanocloud.io/image/blobs"
+  # The node's workload `fs` layer: each workload's files beneath a root of
+  # its own (`<root>/<uid hex>/files/`), kept across restarts and removed
+  # when its owner is released, and the volumes `wl` lends a graph-backed
+  # one (its `fs_ctl`).
+  - name: owner_fs
+    root: "/var/lib/nanocloud.io/owners"
   - name: sb_spec
     type: store_source
     prefix: "/sandboxes/"
@@ -168,6 +179,14 @@ modules:
 
 wiring:
   # ── sandbox ────────────────────────────────────────────────────────────
+  # `wl` is the one writer of the net provider's address control: each
+  # workload's address and name-service context, given before it starts.
+  - from: wl.addr_ctl_out
+    to: linux_net.addr_ctl
+  - from: linux_net.addr_evt
+    to: wl.addr_evt_in
+  - from: wl.fs_ctl
+    to: owner_fs.ctl
   - from: sb_spec.record_out
     to: sb_specd.record_in
   - from: sb_specd.result_out

@@ -48,11 +48,19 @@ hardware_targets = ["bcm2712", "linux"]
 #                 module subgraph of the node's own image; cmd/rootfs are
 #                 then unused. A bare-metal node runs these and pulled
 #                 workload images (13), never a host process. A subgraph's
-#                 (12 or 13) env (14) is its `env`/`var` entries, each
-#                 `NAME=VALUE` REQUIRED — the params its graph binds by
-#                 name — and its binds (10) its `mount`/`bind` entries,
-#                 REQUIRED: a backend that cannot give either refuses the
-#                 CREATE (-38) rather than run it without
+#                 (12 or 13) env (14) is bound into the params its graph
+#                 binds by name (Fluxor's `graph::env_bind`) before its
+#                 CREATE: a required name the env does not give fails it
+#                 -22. Its binds (10) are lent through the node's workload
+#                 `fs` layer (`fs_ctl`, owner_fs `ctl` ADD records keyed by
+#                 the workload's uid, written before the CREATE and removed
+#                 when it is destroyed): with no layer wired the CREATE
+#                 fails -38 rather than run it without
+#                 The endpoints its Graph declares (spec.endpoints:
+#                 [{protocol: TCP|UDP, port, name?}], at most 8, each
+#                 once) are the CREATE's `net`/`endpoint` options, each
+#                 required, on every replica; endpoints that cannot be
+#                 stated fail it -22
 #                 13 pack: the workload is a PULLED WORKLOAD IMAGE, named
 #                 as its /image-manifests/<pack> record (`kind=workload`;
 #                 layers and sizes, the composed graph first, then one `.fmod` per
@@ -65,11 +73,34 @@ hardware_targets = ["bcm2712", "linux"]
 #                 -2 a layer or the manifest the node does not hold, -7 past
 #                 the kernel's 16 MiB pack pool (-12 when the elastic region
 #                 cannot grant the buffer it is assembled in), -74 a cached layer that is not its
-#                 digest, -22 a manifest that is not a workload image
-#                 7 tasks (decimal, the pids envelope)  8 addr (IPv4, own
-#                 netns when set)  9 prefix (decimal)  10 binds
+#                 digest, -22 a manifest that is not a workload image.
+#                 The endpoints its config lists (/image-config/<pack>,
+#                 `protocols=` / `ports=`) are the CREATE's `net`/`endpoint`
+#                 options, each required: the workload's owner listens on
+#                 those and nowhere else. A config the node does not hold
+#                 fails -2, endpoints that cannot be stated -22.
+#                 A graph or image workload given an address of its own (8)
+#                 is also created with `net`/`own_address`: its endpoints are
+#                 leased on that address alone, so replicas each with their
+#                 own address share a port. One sharing the node's addresses
+#                 holds its endpoints alone among those that do: a second
+#                 workload naming one fails -98 (EADDRINUSE)
+#                 7 tasks (decimal, the pids envelope)  8 addr (IPv4: a
+#                 host process gets a network namespace of its own, and so
+#                 runs isolated as with 6)  9 prefix (decimal)  22 segment
+#                 (decimal)  23 dns
+#                 (`<server> <search>…`)  10 binds
 #                 (`<src>:<dst>[:ro]`, `,`-separated — the workload `mount`/
-#                 `bind` option)  → status created | failed(errno). An id
+#                 `bind` option of a host process)  → status created |
+#                 failed(errno). An address and a name-service context are
+#                 given to the node's net provider once the workload is
+#                 created and before it is reported created:
+#                 `OWNER_RESOLVER` and `ADDR_ADD` (with its owner slot, read
+#                 from `workload::OWNERS`, and its segment) on
+#                 `addr_ctl_out`, then `MSG_ADDR_ADDED` awaited on
+#                 `addr_evt_in`; refused it fails -99, unanswered in 10 s
+#                 -110, an address with no provider wired -38, and the
+#                 workload is destroyed. `ADDR_DEL` when it is destroyed. An id
 #                 already live is not created twice: its status is re-reported
 #                 A CREATE the kernel stages over several calls
 #                 (EINPROGRESS) is asked again each step with the same spec
@@ -171,6 +202,37 @@ content_type = "OctetStream"
 buffer_size = 65536
 max_record = 8192
 
+# The node's net provider's address events (`linux_net.addr_evt` on Linux,
+# `ip.addr_evt` on metal): the answers to this module's `ADDR_ADD`s.
+[[ports]]
+name = "addr_evt_in"
+direction = "input"
+index = 6
+content_type = "NetProto"
+buffer_size = 4096
+accepts_record = 265
+
+# The volumes lent to graph workloads, into the node's workload `fs` layer
+# (`owner_fs.ctl`): one record per change.
+[[ports]]
+name = "fs_ctl"
+direction = "output"
+index = 1
+content_type = "OctetStream"
+buffer_size = 4096
+max_record = 260
+
+# Workloads' addresses and name-service contexts, into the node's net
+# provider (`linux_net.addr_ctl` on Linux, `ip.addr_ctl` on metal): this
+# module is its one writer on a node that creates workloads.
+[[ports]]
+name = "addr_ctl_out"
+direction = "output"
+index = 2
+content_type = "NetProto"
+buffer_size = 4096
+max_record = 265
+
 [[resources]]
 requires_contract = "workload"
 access = "write"
@@ -182,10 +244,24 @@ requires_contract = "storage.object"
 access = "read"
 
 # A pulled workload image's layers, in the blob cache (`blobs` param, the
-# directory http_fetch lands them in).
+# directory http_fetch lands them in). Without `blobs` a pulled image is
+# refused before any file is opened.
 [[resources]]
 requires_contract = "fs"
 access = "read"
+active_when_params = ["blobs"]
+
+# The owners' keys: a workload graph's `key_vault` kept under its owner's key
+# (`seal: owner`) takes it from this module over the lane the composer wires
+# to its `seal_in` (`Caller(k)`), written once the CREATE answers and before
+# START. The key is the HMAC-SHA256 tag of the node vault's persisted
+# `nanocloud/owner-key` over the owner's uid. With no vault beside this
+# module such a CREATE fails -38; a graph whose owner-sealed vault has no
+# such lane fails -22. A workload with no such vault never calls it.
+[[resources]]
+requires_contract = "key_vault"
+access = "write"
+optional = true
 
 [observability]
 exempt = "control-plane connector — discrete op/event records, not a sustained byte data path"

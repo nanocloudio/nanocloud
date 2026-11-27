@@ -561,7 +561,14 @@ impl KagiStorage {
         let refusal = r.refusal;
         self.refusal = refusal;
         let is = |x: sk::Refusal| refusal == x.code();
-        if is(sk::Refusal::LedgerUnavailable) || is(sk::Refusal::Busy) {
+        // Not yet, never no: the ledger or the service is busy, or the
+        // service's issuer key has not opened in the key vault yet (it
+        // answers "not yet" while its image loads and until a key it made is
+        // durable). The chain asks again.
+        if is(sk::Refusal::LedgerUnavailable)
+            || is(sk::Refusal::Busy)
+            || is(sk::Refusal::NoIssuerKey)
+        {
             return Next::Done(Code::Unavailable);
         }
         let device = self.device;

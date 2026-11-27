@@ -19,6 +19,8 @@ composed graph the kernel admits, in the layout fluxor's one codec
     edge    from_kind u8  from_port u8  from_idx u16  to_kind u8  to_port u8
             to_idx u16  class u8 = 0  buffer_group u8 = 0  rate_class u8 = 0
             flags u8 (0x04: the consumer's control input)  buffer_bytes u32
+            lane_target u32 (the FNV-1a of the type serving the edge's lane
+            end, 0 when it has none)
 
 The composition is fluxor's (`fluxor_contracts::graph::plan`) for the graphs
 this writes: no port carries more than one edge (no fan) and none carries
@@ -37,7 +39,9 @@ u32 (`3=u32:30000`), or an extended entry past the end marker read from a file
 (`10=f:cert.der` — `[tag][0x00][len BE][bytes]`, what `tls` takes its DER
 credentials as). An edge endpoint is `kind:index:port` (kind 0 = a module of
 this graph, 3 = a network lane, 4 = the caller's lane); a consumer port
-`c<n>` is the module's control input n.
+`c<n>` is the module's control input n. A network lane is served by the
+node's `linux_net`, or by the type named after `@` (`3:0:0@ip`, a metal
+node's stack); an edge has at most one lane end.
 
 A type resolves only against the module table packed into the image: list it
 under the graph's `workload_modules:`.
@@ -51,6 +55,8 @@ MODULE_HEAD_LEN = 20
 EDGE_FLAG_TO_CTRL = 0x04
 MAX_PORT_INDEX = 15
 KIND_NEW = 0
+KIND_LANE = 3
+LANE_TARGET = "linux_net"
 
 
 def name_hash(name: str) -> int:
@@ -102,7 +108,8 @@ def module(spec: str) -> bytes:
 
 
 def endpoint(s: str, consumer: bool):
-    """(kind, index, port, ctrl)"""
+    """(kind, index, port, ctrl, lane_target)"""
+    s, _, target = s.partition("@")
     k, i, port = s.split(":")
     ctrl = port.startswith("c")
     if ctrl and not consumer:
@@ -110,7 +117,11 @@ def endpoint(s: str, consumer: bool):
     port = int(port[1:] if ctrl else port)
     if port > MAX_PORT_INDEX:
         raise SystemExit(f"flxa: `{s}`: port index past {MAX_PORT_INDEX}")
-    return int(k), int(i), port, ctrl
+    kind = int(k)
+    if target and kind != KIND_LANE:
+        raise SystemExit(f"flxa: `{s}@{target}`: only a lane end names its target")
+    lane = name_hash(target or LANE_TARGET) if kind == KIND_LANE else 0
+    return kind, int(i), port, ctrl, lane
 
 
 def order(n: int, edges, accept_cycles: bool):
@@ -146,6 +157,8 @@ def encode(modules, edges=(), accept_cycles=False) -> bytes:
         for end in (f, t):
             if end[0] == KIND_NEW and end[1] >= n:
                 raise SystemExit(f"flxa: an edge names module {end[1]} of {n}")
+        if f[4] and t[4]:
+            raise SystemExit("flxa: an edge has at most one lane end")
     seen = set()
     for f, t, _ in edges:
         for key in ((f[0], f[1], "out", f[2]), (t[0], t[1], "in", t[2], t[3])):
@@ -158,8 +171,8 @@ def encode(modules, edges=(), accept_cycles=False) -> bytes:
     hdr = MAGIC + struct.pack("<HHHH", 0, n, len(edges), 0) + bytes(16) + struct.pack("<II", 0, 0)
     body = pad4(b"".join(struct.pack("<H", m) for m in order(n, edges, accept_cycles)))
     recs = b"".join(
-        struct.pack("<BBHBBHBBBBI", f[0], f[2], f[1], t[0], t[2], t[1], 0, 0, 0,
-                    EDGE_FLAG_TO_CTRL if t[3] else 0, nbytes)
+        struct.pack("<BBHBBHBBBBII", f[0], f[2], f[1], t[0], t[2], t[1], 0, 0, 0,
+                    EDGE_FLAG_TO_CTRL if t[3] else 0, nbytes, f[4] or t[4])
         for f, t, nbytes in edges
     )
     return hdr + body + b"".join(modules) + recs

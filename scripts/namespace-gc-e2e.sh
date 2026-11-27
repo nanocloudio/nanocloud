@@ -77,7 +77,7 @@ present() { [ -n "$(store_last "$1")" ]; }
 absent()  { [ -z "$(store_last "$1")" ]; }
 
 echo "== 1. build the config + module table from the packaged graph =="
-nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 echo "== 2. two namespaces; 'doomed' is Terminating with objects, 'default' Active =="
 store_put "/namespaces/default" '{"metadata":{"name":"default"},"status":{"phase":"Active"}}'
@@ -97,7 +97,7 @@ store_put "/pods/default/keep1"             "image=y"
 store_put "/configmaps/default/keep2"       "k=w"
 
 echo "== 3. run the namespace GC =="
-FLUXOR_STORE_DIR="$D" RUST_LOG="${RUST_LOG:-warn}" timeout 2.5 "$FLUXOR_RUNTIME" \
+RUST_LOG="${RUST_LOG:-warn}" timeout 2.5 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify the doomed namespace was swept + finalized =="

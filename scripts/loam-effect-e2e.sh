@@ -130,6 +130,9 @@ modules:
     port: $REQ_PORT
     require_peer: 0
     channels: "${TABLE%;}"
+  # The vault each tls deposits the node's key in (from its key file).
+  - name: key_vault
+    seal: none
 EOF
   while IFS=: read -r name cap root; do
     cat <<EOF

@@ -138,7 +138,10 @@ case "$r" in 200\|*'"name":"graphs"'*'"kind":"Graph"'*) echo "   /apis/nanocloud
 
 echo "== 5. POST a Graph, as kubectl apply does =="
 FLXA="$(python3 "$ROOT/scripts/support/flxa.py" churn_probe:1=0)"
-GRAPH="{\"apiVersion\":\"nanocloud.io/v1\",\"kind\":\"Graph\",\"metadata\":{\"name\":\"probe\"},\"spec\":{\"flxa\":\"$FLXA\"}}"
+# With the ports it listens on (spec.endpoints): what every replica's CREATE
+# grants, so they must reach the nodes as written.
+EPS='[{"name":"http","protocol":"TCP","port":8080},{"protocol":"UDP","port":5353}]'
+GRAPH="{\"apiVersion\":\"nanocloud.io/v1\",\"kind\":\"Graph\",\"metadata\":{\"name\":\"probe\"},\"spec\":{\"flxa\":\"$FLXA\",\"endpoints\":$EPS}}"
 for _ in $(seq 90); do
   r="$(api POST /apis/nanocloud.io/v1/graphs "$GRAPH")"
   case "$r" in 503\|*|403\|*) sleep 1 ;; *) break ;; esac
@@ -147,8 +150,17 @@ case "$r" in 20[01]\|*) echo "   POST -> ${r%%|*}" ;; *) fail "POST graph: ${r:0
 STORED="$(nc_store_get "$STORE" /graphs.nanocloud.io/probe)"
 case "$STORED" in *"\"flxa\":\"$FLXA\""*) echo "   stored at /graphs.nanocloud.io/probe with its flxa" ;;
   *) fail "the Graph is not under the key the nodes read: '${STORED:0:200}'" ;; esac
+# The endpoints as the nodes read them: parsed, not matched as text.
+eps_of() { python3 -c 'import json,sys; o=json.loads(sys.stdin.read()); print(json.dumps(o["spec"].get("endpoints"),sort_keys=True))'; }
+WANT="$(printf '%s' "{\"spec\":{\"endpoints\":$EPS}}" | eps_of)"
+GOT="$(printf '%s' "$STORED" | eps_of)" || fail "the stored Graph does not parse: '${STORED:0:200}'"
+[ "$GOT" = "$WANT" ] || fail "spec.endpoints stored as $GOT, applied as $WANT"
+echo "   stored with its spec.endpoints: $GOT"
 r="$(api GET /apis/nanocloud.io/v1/graphs/probe)"
 case "$r" in 200\|*'"name":"probe"'*"$FLXA"*) echo "   GET graphs/probe -> 200, flxa intact" ;; *) fail "GET graph: ${r:0:200}" ;; esac
+GOT="$(printf '%s' "${r#*|}" | eps_of)" || fail "GET graph does not parse: ${r:0:200}"
+[ "$GOT" = "$WANT" ] || fail "GET graphs/probe: spec.endpoints $GOT, applied as $WANT"
+echo "   GET graphs/probe: spec.endpoints intact"
 r="$(api GET /apis/nanocloud.io/v1/graphs)"
 case "$r" in 200\|*'"name":"probe"'*) echo "   LIST graphs -> probe" ;; *) fail "LIST graphs: ${r:0:200}" ;; esac
 

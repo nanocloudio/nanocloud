@@ -76,12 +76,17 @@ cleanup() {
 }
 trap cleanup EXIT
 in_ns() { local n="$1"; shift; sudo -n ip netns exec "$n" "$@"; }
+# A node's nftables tables are named per start of its net provider,
+# fx_<tag>_<incarnation>_<table>: the live one is looked up.
+table_of() { # table_of <ns> <tag> <table>
+  in_ns "$1" nft list tables ip 2>/dev/null | sed -n "s/^table ip \(fx_${2}_[0-9a-f]\{8\}_$3\)$/\1/p" | head -1
+}
 fail() {
   echo "FAIL: $1"
   local n t
   for n in "$NA:$TAGA" "$NB:$TAGB"; do
     for t in proxy netpolicy; do
-      echo "--- ${n%%:*} fx_${n#*:}_$t"; in_ns "${n%%:*}" nft list table ip "fx_${n#*:}_$t" 2>&1 | head -40 || true
+      echo "--- ${n%%:*} $t"; in_ns "${n%%:*}" nft list table ip "$(table_of "${n%%:*}" "${n#*:}" "$t")" 2>&1 | head -40 || true
     done
   done
   for d in "$DA" "$DB"; do echo "--- $d/run.log"; grep -av "MON_\|DEBUG" "$d/run.log" 2>/dev/null | tail -${NC_LOG_LINES:-15} || true; done
@@ -130,11 +135,12 @@ def write(path, mods, edges, net):
     # so: an empty `wiring:` is not a list.
     open(path, "w").write(h + "\n".join(mods) + ("\n\nwiring:\n" + w if w else "\n\nwiring: []\n"))
 write(out_a, A, EA, True)
-write(out_b, B, EB, False)
+# B too: its policy tables are the node net provider's (`linux_net`).
+write(out_b, B, EB, True)
 print("   A: %d modules; B: %d (%s)" % (len(A), len(B), ", ".join(name(b) for b in B)))
 PY
-nc_build_workload "$ROOT" "$D/a.yaml" "$DA/node.img" >/dev/null || fail "A's graph did not build"
-nc_build_workload "$ROOT" "$D/b.yaml" "$DB/node.img" >/dev/null || fail "B's graph did not build"
+nc_build_workload "$ROOT" "$D/a.yaml" "$DA/node.img" "$DA" >/dev/null || fail "A's graph did not build"
+nc_build_workload "$ROOT" "$D/b.yaml" "$DB/node.img" "$DB" >/dev/null || fail "B's graph did not build"
 
 echo "== 1. the network: a link, two nodes, four Pods routed by the test =="
 for n in "$LAN" "$NA" "$NB" "$NC"; do sudo -n ip netns add "$n"; in_ns "$n" ip link set lo up; done
@@ -221,7 +227,7 @@ on "$DA" seed
 
 # start <dir> <ns> <tag>: the node's runtime, as root in its namespace.
 start() {
-  in_ns "$2" env FLUXOR_INSTANCE="$3" FLUXOR_RUN_DIR="$D/run" FLUXOR_STORE_DIR="$1" RUST_LOG="${NC_RUST_LOG:-warn}" \
+  in_ns "$2" env FLUXOR_INSTANCE="$3" FLUXOR_RUN_DIR="$D/run" RUST_LOG="${NC_RUST_LOG:-warn}" \
     "$FLUXOR_RUNTIME" --image "$1/node.img" >>"$1/run.log" 2>&1 &
 }
 stop() { # stop <dir>
@@ -240,7 +246,7 @@ enforced() { # enforced <dir> <table>
 # grep reads nft's listing whole (no -q): under pipefail a grep that quits at
 # its first match leaves nft writing into a closed pipe, and the SIGPIPE fails
 # the check once the table outgrows the pipe's buffer.
-rule() { in_ns "$1" nft list table ip "fx_${2}_proxy" 2>/dev/null | grep -F "$3" >/dev/null; }
+rule() { in_ns "$1" nft list table ip "$(table_of "$1" "$2" proxy)" 2>/dev/null | grep -F "$3" >/dev/null; }
 
 start "$DA" "$NA" "$TAGA"
 wait_for 60 "A's proxy table was never enforced: '$(on "$DA" np_last /np-status/proxy)'" enforced "$DA" proxy
@@ -315,7 +321,7 @@ wait_for 60 "A never computed b1's isolation: $(on "$DA" np_keys /np-rows/netpol
 sleep 2
 replicate
 wait_for 60 "B's netpolicy table was never enforced: '$(on "$DB" np_last /np-status/netpolicy)'" enforced "$DB" netpolicy
-in_ns "$NB" nft list table ip "fx_${TAGB}_netpolicy" | grep -F "ip daddr 10.244.2.2 drop" >/dev/null || fail "B's kernel holds no isolation for b1"
+in_ns "$NB" nft list table ip "$(table_of "$NB" "$TAGB" netpolicy)" | grep -F "ip daddr 10.244.2.2 drop" >/dev/null || fail "B's kernel holds no isolation for b1"
 R="$(get "${P}b2" http://10.244.2.2:8080/)"
 [ -z "$R" ] || fail "b2 -> b1 answered under deny-b1: '$R'"
 R="$(get "${P}b1" http://10.244.2.3:8080/)"

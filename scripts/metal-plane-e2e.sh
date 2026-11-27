@@ -107,7 +107,7 @@ kube = open(f"{root}/packaging/debian/fluxor-podlifecycle.yaml").read()
 kube_mods = kube[kube.index("modules:\n") + len("modules:\n"):kube.index("\nwiring:")]
 kube_wire = kube[kube.index("wiring:\n") + len("wiring:\n"):]
 KEEP_PREFIX = ("pj_", "pl_", "pr_")
-KEEP = {"wl", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
+KEEP = {"wl", "owner_fs", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
 def kept(name): return name in KEEP or name.startswith(KEEP_PREFIX)
 blocks = re.split(r"(?m)^(?=  - name: )", kube_mods)
 kept_mods = "".join(b for b in blocks if b.startswith("  - name: ") and kept(b.split()[2]))
@@ -117,7 +117,10 @@ for line in kube_wire.splitlines():
     if m: frm = m.group(1); continue
     m = re.match(r"    to: (\S+)$", line)
     if m and frm: pairs.append((frm, m.group(1))); frm = None
-edges = "".join(f"  - from: {a}\n    to: {b}\n" for a, b in pairs if kept(a.split(".")[0]) and kept(b.split(".")[0]))
+edges = "".join(f"  - from: {a}\n    to: {b}\n" for a, b in pairs
+                if (kept(a.split(".")[0]) and kept(b.split(".")[0]))
+                # `wl`'s address control, with the node graph's own net provider.
+                or {a.split(".")[0], b.split(".")[0]} == {"wl", "linux_net"})
 # The node keeps its own lease, as the render gives a node that runs Pods
 # (fluxor-worker.yaml `nl_self`/`nl_renew`). Without it the plane takes the
 # node out of service 30 s after it last saw the Node change, and nothing
@@ -315,4 +318,40 @@ bigwait v2 || { printf '%s\n' "${PJ#*|}" | head -c 600; echo; fail "the large De
 H2="$(printf '%s' "${RJ#*|}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["labels"]["pod-template-hash"])')"
 [ "$H1" != "$H2" ] || fail "the template changed and the hash did not ($H1)"
 echo "   rolled: hash $H1 -> $H2, 2 Pods Running on the v2 template"
-echo "== E2E green: on one node-scoped store, the plane's Pod became the node's subgraph and its phase came back, and a Deployment's Pods ran the same way — a real-sized template too, labelled, rolled =="
+
+echo "== 8. a Graph that declares a port: two replicas on the node's shared addresses, one runs, the other is refused =="
+# spec.endpoints are granted to every replica's owner. This node gives a
+# graph Pod no address of its own, so its replicas listen on the node's
+# shared addresses, where a port is one workload's: the first holds tcp/8080
+# and the second's CREATE is refused EADDRINUSE, said on its status. (A
+# node that gives each replica its own address leases the port there, and
+# both run.)
+LFLXA="$(python3 "$ROOT/scripts/support/flxa.py" churn_probe:1=0)"
+LGRAPH="{\"apiVersion\":\"nanocloud.io/v1\",\"kind\":\"Graph\",\"metadata\":{\"name\":\"listener\"},\"spec\":{\"flxa\":\"$LFLXA\",\"endpoints\":[{\"name\":\"http\",\"protocol\":\"TCP\",\"port\":8080}]}}"
+r="$(api POST /apis/nanocloud.io/v1/graphs "$LGRAPH")"
+case "$r" in 20[01]\|*) echo "   POST graphs/listener (tcp/8080) -> ${r%%|*}" ;; *) fail "POST graph listener: ${r:0:200}" ;; esac
+LDEP='{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"listeners","namespace":"default"},"spec":{"replicas":2,"selector":{"matchLabels":{"app":"listeners"}},"template":{"metadata":{"labels":{"app":"listeners"}},"spec":{"runtimeClassName":"fluxor","containers":[{"name":"listener","image":"listener","ports":[{"containerPort":8080}]}]}}}}'
+r="$(api POST /apis/apps/v1/namespaces/default/deployments "$LDEP")"
+case "$r" in 20[01]\|*) echo "   POST deployments/listeners -> ${r%%|*}" ;; *) fail "POST deployment listeners: ${r:0:200}" ;; esac
+ok=""
+for _ in $(seq 120); do
+  r="$(api GET '/api/v1/namespaces/default/pods?labelSelector=app%3Dlisteners')"
+  if printf '%s' "${r#*|}" | python3 -c '
+import json, sys
+pods = json.load(sys.stdin)["items"]
+assert len(pods) == 2
+run = [p for p in pods if p.get("status", {}).get("phase") == "Running"
+       and all(c.get("state", {}).get("running") for c in p["status"].get("containerStatuses", []))]
+held = []
+for p in pods:
+    for c in p.get("status", {}).get("containerStatuses", []):
+        w = c.get("state", {}).get("waiting") or {}
+        if w.get("reason") == "CreateContainerError" and "spec.endpoints" in w.get("message", "") and "-98" in w.get("message", ""):
+            held.append(w["message"])
+assert len(run) == 1 and len(held) == 1, (len(run), held)
+print("   1 Running; the other waiting CreateContainerError:", held[0])
+' 2>/dev/null; then ok=1; break; fi
+  sleep 1
+done
+[ -n "$ok" ] || { printf '%s\n' "${r#*|}" | head -c 900; echo; fail "two replicas sharing the node's addresses: expected one Running and one refused for its port"; }
+echo "== E2E green: on one node-scoped store, the plane's Pod became the node's subgraph and its phase came back, and a Deployment's Pods ran the same way — a real-sized template too, labelled, rolled — and a Graph's declared port is one replica's on the node's shared addresses =="

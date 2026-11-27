@@ -164,8 +164,8 @@ YAML
 }
 run() { # run <with-node> <seconds>
   graph "$1"
-  nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" >/dev/null
-  FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D" >/dev/null
+  RUST_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   sleep "$2"

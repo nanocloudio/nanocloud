@@ -27,8 +27,9 @@ hardware_targets = ["bcm2712", "linux"]
 # the Graph object's name or the pulled workload image's reference (then
 # `image` too), its environment resolved as a container's is (`envFrom`,
 # `env`, `valueFrom` ConfigMap/Secret keys and the downward API; no Service
-# links), which its node hands the subgraph as `env`/`var` entries, and its
-# volumes, lent as `mount`/`bind` entries. A name the Graph binds a param
+# links), which its node binds into the params its subgraph binds by name,
+# and its volumes, lent through the node's workload `fs` layer. A name the
+# Graph binds a param
 # to (its `spec.env`) that the container does not set is `cfgerr`, and the
 # node refuses the sandbox with why. So is a required name of a pulled
 # image's bindings (its config blob, which the node's pull records at

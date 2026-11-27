@@ -33,7 +33,7 @@ settle() { rbac_settle "$FLUXOR_RUNTIME" "$D/node.img" "$D" "$@"; }
 has() { rbac_keys "$L" | grep -qxF "$1"; }
 
 echo "== 1. build the extracted RBAC graph =="
-nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 echo "== 2. seed: two ClusterRoles, a namespaced Role, three bindings =="
 rbac_clusterrole "$L" admin "*" "*"

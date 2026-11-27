@@ -77,7 +77,7 @@ free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",
 run_node() { # run_node <as: root|user> <port>
   graph "$2" "$D/node-$1.yaml"
   local env=(FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_MOUNT_ROOT="$D/mnt"
-             SECTOR_PROC_ALLOW="blkid mkfs fsck" PATH="/usr/sbin:/sbin:$PATH" HOME="$HOME")
+             FLUXOR_PROC_ALLOW="blkid mkfs fsck" PATH="/usr/sbin:/sbin:$PATH" HOME="$HOME")
   if [ "$1" = root ]; then
     sudo -n env "${env[@]}" "$(command -v fluxor)" run "$D/node-$1.yaml" > "$D/node.log" 2>&1 < /dev/null &
   else

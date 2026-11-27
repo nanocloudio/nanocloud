@@ -22,6 +22,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/fluxor-env.sh"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 
 command -v fluxor >/dev/null || { echo "FAIL: fluxor CLI not on PATH"; exit 1; }
@@ -105,7 +106,9 @@ assert len(mods) == 4 and wires.count("from:") == 3, (len(mods), wires)
 g = open(out).read().replace("__CHAIN_MODULES__\n", chain).replace("__CHAIN_WIRING__\n", wires)
 open(out, "w").write(g)
 EXTRACT
-FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_STORE_DIR="$D" fluxor run "$D/node.yaml" > "$D/node.log" 2>&1 < /dev/null &
+# The graph's store, durable on the log seeded above.
+nc_store_graph "$D/node.yaml" "$D" "$D/node.store.yaml" || fail "the store did not compose"
+FLUXOR_PROJECT_ROOT="$ROOT" fluxor run "$D/node.store.yaml" > "$D/node.log" 2>&1 < /dev/null &
 NODE_PID=$!
 
 PYTHONPATH="$ROOT/scripts/support" python3 -B - "$P" "$VOL" <<'PY' || fail "an outcome was wrong"

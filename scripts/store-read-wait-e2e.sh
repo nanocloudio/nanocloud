@@ -187,7 +187,7 @@ kube = open(f"{root}/packaging/debian/fluxor-podlifecycle.yaml").read()
 kube_mods = kube[kube.index("modules:\n") + len("modules:\n"):kube.index("\nwiring:")]
 kube_wire = kube[kube.index("wiring:\n") + len("wiring:\n"):]
 KEEP_PREFIX = ("pj_", "pl_", "pr_")
-KEEP = {"wl", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
+KEEP = {"wl", "owner_fs", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
 def kept(name): return name in KEEP or name.startswith(KEEP_PREFIX)
 blocks = re.split(r"(?m)^(?=  - name: )", kube_mods)
 kept_mods = "".join(b for b in blocks if b.startswith("  - name: ") and kept(b.split()[2]))
@@ -197,7 +197,10 @@ for line in kube_wire.splitlines():
     if m: frm = m.group(1); continue
     m = re.match(r"    to: (\S+)$", line)
     if m and frm: pairs.append((frm, m.group(1))); frm = None
-edges = "".join(f"  - from: {a}\n    to: {b}\n" for a, b in pairs if kept(a.split(".")[0]) and kept(b.split(".")[0]))
+edges = "".join(f"  - from: {a}\n    to: {b}\n" for a, b in pairs
+                if (kept(a.split(".")[0]) and kept(b.split(".")[0]))
+                # `wl`'s address control, with the node graph's own net provider.
+                or {a.split(".")[0], b.split(".")[0]} == {"wl", "linux_net"})
 mods, wiring = g.split("\nwiring:\n", 1)
 g = (mods.rstrip("\n") + "\n  # ── The pod plane: fluxor-podlifecycle.yaml, its graph-pod slice ──\n"
      + kept_mods.rstrip("\n") + "\n\nwiring:\n" + wiring.rstrip("\n") + "\n" + edges

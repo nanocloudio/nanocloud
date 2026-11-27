@@ -15,6 +15,11 @@ tick_us: 1000
 scheduler:
   accept_cycles: true
 
+# The node's net provider holds the policy tables (`net_policy`) this graph
+# writes; spliced into a node's graph, the graph's own serves it.
+platform:
+  net: {}
+
 modules:
   - name: np_selsrc
     type: store_scan

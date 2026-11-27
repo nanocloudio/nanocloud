@@ -21,10 +21,26 @@ scheduler:
   accept_cycles: true
 
 modules:
+  # The node's key vault, as the service's graph keeps it: `vault.img` in the
+  # store's state directory the applet runs in, sealed under the node's
+  # sealing key (FLUXOR_SEAL_KEY). Under authority trust the replica's link
+  # ends sign with keys the service made there.
+  - name: key_vault
+    image: 8192
+    slots: 32
+    persisted: 32
+  - name: vault_disk
+    type: file_block
+    path: "vault.img"
+    # The host's file system, as the node reaches it.
+    volume: platform
+    blocks: 32
   - name: nanocloud_cli
 __REPLICA_MODULES__
 
 wiring:
+  - from: vault_disk.blocks
+    to: key_vault.blocks
   - from: cli_in.args_out
     to: nanocloud_cli.args
   - from: cli_in.stdin_out

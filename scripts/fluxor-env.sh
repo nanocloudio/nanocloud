@@ -37,7 +37,7 @@ nc_fluxor_runtime() {
   printf '%s\n' "$rt"
 }
 
-# nc_build_workload <project-root> <graph.yaml> <node.img-out>
+# nc_build_workload <project-root> <graph.yaml> <node.img-out> [<store-dir>]
 #   Assemble the graph's runnable blobs through the production package
 #   path: write a minimal workload source manifest referencing the
 #   graph, run `fluxor build` on it (which emits the committed package —
@@ -46,8 +46,17 @@ nc_fluxor_runtime() {
 #   where the caller wants it. The throwaway
 #   package directory is removed afterwards so parallel e2e runs never
 #   collide under target/fluxor/.
+#
+#   With <store-dir> (absolute, at most 96 bytes), the graph's store is
+#   fluxor's `store` module, composed in front of its modules (nc_store_graph)
+#   and durable on <store-dir>/store.log — the log an e2e seeds and reads
+#   back. A packaged graph names no store of its own: the node it is a part
+#   of composes one.
+#
+#   A node's own paths are the image's directory's (nc_node_paths): the
+#   workloads' roots (owner_fs `root`) and the vault's disk image.
 nc_build_workload() {
-  local root="$1" graph="$2" image_out="$3"
+  local root="$1" graph="$2" image_out="$3" store="${4:-}"
   local stem base mdir name
   base="$(basename "$graph")"
   stem="${base%.*}"
@@ -58,6 +67,13 @@ nc_build_workload() {
     /*) ;;
     *) graph="$(cd "$(dirname "$graph")" && pwd)/$base" ;;
   esac
+  if [ -n "$store" ]; then
+    nc_store_graph "$graph" "$store" "$mdir/store-$base" || { rm -rf "$mdir"; return 1; }
+    graph="$mdir/store-$base"
+  fi
+  nc_node_paths "$graph" "$(cd "$(dirname "$image_out")" && pwd)" "$mdir/$base" \
+    || { rm -rf "$mdir"; return 1; }
+  graph="$mdir/$base"
   cat >"$mdir/app.fluxor.toml" <<EOF
 [workload]
 name = "$name"
@@ -81,6 +97,86 @@ EOF
   rm -rf "$root/target/fluxor/$name"
   return $rc
 }
+
+# nc_store_graph <graph.yaml> <store-dir> <out.yaml>
+#   <graph.yaml> with fluxor's `store` module first among its modules,
+#   durable on <store-dir> (its `store.log`; the store also keeps transient
+#   `store.bak`/`store.cpy` there while it rewrites the log at open), sized
+#   for a control plane's keyspace. First: the modules that call it as they
+#   construct find it there.
+nc_store_graph() {
+  local graph="$1" store="$2" out="$3"
+  case "$store" in
+    /*) ;;
+    *) store="$(cd "$store" && pwd)" ;;
+  esac
+  [ "${#store}" -le 96 ] || { echo "FAIL: store dir past 96 bytes: $store" >&2; return 1; }
+  python3 - "$graph" "$store" "$out" <<'PY'
+import sys
+src, store, out = sys.argv[1:]
+g = open(src).read()
+head, sep, rest = g.partition("\nmodules:\n")
+if not sep:
+    sys.exit(f"nc_store_graph: no modules: in {src}")
+mod = (
+    "  # The graph's store (nc_store_graph): durable on the e2e's directory.\n"
+    "  - name: store\n"
+    f"    dir: \"{store}\"\n"
+    "    durable: on\n"
+    "    objects: 16384\n"
+    "    value_bytes: 33554432\n"
+    "    history: 32768\n"
+    "    stage_max: 4194304\n"
+    "    reads: 64\n"
+    "    writes: 8\n"
+    "    grants: 16\n"
+)
+open(out, "w").write(head + sep + mod + rest)
+PY
+}
+
+# nc_node_paths <graph.yaml> <dir> <out.yaml>
+#   <graph.yaml> with a node's own paths under <dir>, as a test's node keeps
+#   them: the workloads' roots (owner_fs `root`, /var/lib/nanocloud.io/owners
+#   on a node) at <dir>/owners, and the vault's disk image (`vault.img`, in
+#   the node's state directory) at <dir>/vault.img.
+nc_node_paths() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import sys
+src, d, out = sys.argv[1:]
+g = open(src).read()
+g = g.replace('    root: "/var/lib/nanocloud.io/owners"\n', f'    root: "{d}/owners"\n')
+g = g.replace('    path: "vault.img"\n', f'    path: "{d}/vault.img"\n')
+open(out, "w").write(g)
+PY
+}
+
+# nc_vault_graph <graph.yaml> <dir> <out.yaml>
+#   <graph.yaml> with a node's key vault first among its modules, its records
+#   in <dir>/vault.img sealed under FLUXOR_SEAL_KEY, as the packaged node
+#   graphs compose it (fluxor-controlplane.yaml): for a test graph whose
+#   modules keep keys across its runs.
+nc_vault_graph() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import sys
+src, d, out = sys.argv[1:]
+g = open(src).read()
+head, sep, rest = g.partition("\nmodules:\n")
+mods, wsep, wires = rest.partition("\nwiring:\n")
+if not sep or not wsep:
+    sys.exit(f"nc_vault_graph: no modules:/wiring: in {src}")
+vault = ("  - name: key_vault\n    image: 8192\n    slots: 32\n    persisted: 32\n"
+         "  - name: vault_disk\n    type: file_block\n"
+         f"    path: \"{d}/vault.img\"\n    volume: platform\n    blocks: 32\n")
+wire = "  - from: vault_disk.blocks\n    to: key_vault.blocks\n"
+open(out, "w").write(head + sep + vault + mods + wsep + wire + wires)
+PY
+}
+
+# The node's sealing key, as postinst gives a node one (FLUXOR_SEAL_KEY, 64
+# hex digits): the key the graph's vault seals its records under. A script
+# that tests a key of its own sets it on the runtime's command line.
+export FLUXOR_SEAL_KEY="${FLUXOR_SEAL_KEY:-$(printf '%064x' 7)}"
 
 # ── The lattice store ─────────────────────────────────────────────────
 #
@@ -229,6 +325,9 @@ scheduler:
 platform:
   net: {}
 modules:
+  # The vault the replica's link ends deposit their keys in: nothing kept.
+  - name: key_vault
+    seal: none
 __REPLICA_MODULES__
   - name: redis_edge_anchor
     params:

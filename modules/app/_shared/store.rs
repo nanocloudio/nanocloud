@@ -1796,14 +1796,14 @@ unsafe fn write_live(
         let Some(n) = put::encode(&mut arg, &req) else {
             return WriteAnswer::Decided(-22);
         };
-        write_answer((sys.provider_call)(
+        busy_pending(write_answer((sys.provider_call)(
             -1,
             OBJ_PUT,
             arg.as_mut_ptr(),
             n,
             value.as_ptr() as *mut u8,
             value.len(),
-        ))
+        )))
     } else {
         let req = delete::Request {
             key,
@@ -1813,14 +1813,14 @@ unsafe fn write_live(
         let Some(n) = delete::encode_request(&mut arg, &req) else {
             return WriteAnswer::Decided(-22);
         };
-        write_answer((sys.provider_call)(
+        busy_pending(write_answer((sys.provider_call)(
             -1,
             OBJ_DELETE,
             arg.as_mut_ptr(),
             n,
             core::ptr::null_mut(),
             0,
-        ))
+        )))
     }
 }
 

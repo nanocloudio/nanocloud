@@ -191,16 +191,17 @@ no `add-node`. `scripts/node-join-e2e.sh` runs the whole of it on one host;
 
 The CLI applet is this node's replica run offline (the service stopped).
 Under authority it carries the node's authority itself — the same vault key
-certifies the same principals — so give it the service's vault, as root:
+certifies the same principals — so give it the service's vault (its
+`vault.img` in the store's directory, which the applet's graph names) and the
+seal key, as root:
 
 ```bash
-sudo sh -c '. /etc/nanocloud.io/seal.env; export FLUXOR_SEAL_KEY \
-  FLUXOR_VAULT_DIR=/var/lib/nanocloud.io/control-plane/store/vault; \
+sudo sh -c '. /etc/nanocloud.io/seal.env; export FLUXOR_SEAL_KEY; \
   cd /var/lib/nanocloud.io/control-plane/store && nanocloud get namespaces'
 ```
 
-Without the seal key its keys are its own and unsealed for the run: fine
-for a single-voter plane, refused by the peers of a larger one.
+Without the seal key the vault refuses to open the service's records, and
+the applet does not start.
 
 ## A managed cell
 
@@ -411,15 +412,14 @@ and what is not yet:
   pulled workload image requires (its config blob's `env`, which the node's
   pull records and the plane checks the Pod against before its node makes
   the sandbox) that the container does not set holds the Pod in
-  CreateContainerConfigError, as a missing ConfigMap or Secret does. A graph
-  Pod that keeps its OWN keys names its vault in its env:
-  `FLUXOR_VAULT_DIR` (a path at or beneath one of its writable
-  `volumeMounts`) and `FLUXOR_VAULT_KEY` (the 32-byte seal key as 64 hex
-  digits, typically `valueFrom.secretKeyRef`): the keys its modules persist
-  are sealed under that key in that directory — they follow the volume and
-  the Secret, not the node — and neither name reaches the graph as env. One
-  without the other, or a key that is not 64 hex digits, is refused
-  (CreateContainerError), never run with its keys in the node's store.
+  CreateContainerConfigError, as a missing ConfigMap or Secret does.
+  A graph Pod that keeps its OWN keys composes a `key_vault` with
+  `seal: owner`: the keys its modules persist are sealed under its owner's
+  key, which the node gives that vault over the lane the composer wires to
+  its `seal_in`, before the workload starts — the HMAC tag of the node
+  vault's `nanocloud/owner-key` over the Pod's owner uid, so the same Pod
+  opens the same records on that node across restarts. A graph whose
+  owner-sealed vault has no such lane is refused (CreateContainerError).
 - A command, an env, a working directory or a user too long for the record it
   crosses is refused and the Pod Fails — never run cut short.
 - **Probes**: `readinessProbe` gates the Pod's Ready condition (and so its

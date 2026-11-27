@@ -119,6 +119,9 @@ root, d = sys.argv[1], sys.argv[2]
 # and then this would be testing the copy.
 g = open(f"{root}/packaging/debian/fluxor-apiplane.yaml").read()
 g = g.replace("modules:\n  - name: http", f"""modules:
+  # The vault tls deposits the server's key in (from its key file).
+  - name: key_vault
+    seal: none
   - name: tls
     mode: 1
     verify_peer: 1

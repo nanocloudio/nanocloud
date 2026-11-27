@@ -237,8 +237,8 @@ put_text "/pods/default/clk" '{"apiVersion":"v1","kind":"Pod","metadata":{"name"
 
 echo "== 6. boot it, its clock unset =="
 T_BOOT="$(date +%s)"
-sudo -n env -C "$STORE" LD_PRELOAD="$D/clk.so" NC_CLOCK_FILE="$D/clock" FLUXOR_SEAL_KEY=0123456789abcdef \
-  FLUXOR_OWNER_ROOT="$D/owners" RUST_LOG=info "$FLUXOR_RUNTIME" \
+sudo -n env -C "$STORE" LD_PRELOAD="$D/clk.so" NC_CLOCK_FILE="$D/clock" FLUXOR_SEAL_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+  RUST_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 90 || fail "the store never answered"

@@ -41,29 +41,42 @@ mkdir -p "${DEBIAN_DIR}"
 FLUXOR_DIR="${FLUXOR_DIR:-${REPO_ROOT}/../fluxor}"
 FLUXOR_CLI="${FLUXOR_DIR}/target/${FLUXOR_TARGET}/release/fluxor"
 FLUXOR_RUNTIME="${REPO_ROOT}/target/${FLUXOR_TARGET}/release/fluxor-linux"
+# The host providers the runtime starts beside itself: the node's network
+# (`linux_net`: sockets, routes, policy, workload addresses) and its PKCS#11
+# token custody. Found beside the runtime.
+FLUXOR_PROVIDERS=(fluxor-provider-net fluxor-provider-hsm)
 NANO_MODULES="${REPO_ROOT}/target/fluxor/${MODULE_ABI}/modules"
 FLUXOR_MODULES="${NANO_MODULES}"
 
+for p in "${FLUXOR_PROVIDERS[@]}"; do
+    f="${REPO_ROOT}/target/${FLUXOR_TARGET}/release/$p"
+    [[ -e "$f" ]] || { echo "missing artifact: $f (run 'fluxor sync' here)" >&2; exit 1; }
+done
 for f in "${FLUXOR_CLI}" "${FLUXOR_RUNTIME}" "${FLUXOR_DIR}/fluxor.toml" \
          "${FLUXOR_DIR}/stacks" "${FLUXOR_DIR}/targets" "${NANO_MODULES}/store_effect.fmod"; do
     [[ -e "$f" ]] || { echo "missing artifact: $f" >&2
         echo "  build the fluxor release CLI, then 'fluxor sync' and 'fluxor modules build --target ${MODULE_ABI}' here" >&2; exit 1; }
 done
 
-echo "==> Staging fluxor CLI + runtime"
+echo "==> Staging fluxor CLI + runtime + host providers"
 install -Dm755 "${FLUXOR_CLI}"     "${STAGING_ROOT}/usr/bin/fluxor"
 install -Dm755 "${FLUXOR_RUNTIME}" "${FXROOT}/target/${FLUXOR_TARGET}/release/fluxor-linux"
 strip --strip-debug "${STAGING_ROOT}/usr/bin/fluxor" \
     "${FXROOT}/target/${FLUXOR_TARGET}/release/fluxor-linux" 2>/dev/null || true
+for p in "${FLUXOR_PROVIDERS[@]}"; do
+    install -Dm755 "${REPO_ROOT}/target/${FLUXOR_TARGET}/release/$p" \
+        "${FXROOT}/target/${FLUXOR_TARGET}/release/$p"
+    strip --strip-debug "${FXROOT}/target/${FLUXOR_TARGET}/release/$p" 2>/dev/null || true
+done
 
 # `nanocloud` is a busybox multi-call symlink to fluxor: argv[0]=nanocloud →
 # `fluxor exec nanocloud` (the nanocloud_cli applet fmod).
 ln -sf fluxor "${STAGING_ROOT}/usr/bin/nanocloud"
-# The runtime by a fixed name, for what calls it outside `fluxor run`: the
-# unit's post-stop reclaim (`ExecStopPost=+/usr/bin/fluxor-linux reclaim`)
-# names no target triple.
-ln -sf "../lib/nanocloud/fluxor/target/${FLUXOR_TARGET}/release/fluxor-linux" \
-    "${STAGING_ROOT}/usr/bin/fluxor-linux"
+# The net provider by a fixed name, for what calls it outside `fluxor run`:
+# the unit's post-stop reclaim (`ExecStopPost=+/usr/bin/fluxor-provider-net
+# reclaim`) names no target triple.
+ln -sf "../lib/nanocloud/fluxor/target/${FLUXOR_TARGET}/release/fluxor-provider-net" \
+    "${STAGING_ROOT}/usr/bin/fluxor-provider-net"
 
 echo "==> Staging the fluxor project (palette fmods + scaffolding)"
 mkdir -p "${FXROOT}/target/fluxor/${MODULE_ABI}/modules"

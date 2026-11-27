@@ -174,7 +174,7 @@ SEAL_worker="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 start() { # start <replica>: its vault sealed under its own device key
   local seal="SEAL_$1"
   mkdir -p "$D/$1/vault"
-  env -C "$D/$1" FLUXOR_SEAL_KEY="${!seal}" FLUXOR_VAULT_DIR="$D/$1/vault" RUST_LOG="${NC_LOG:-warn}" \
+  env -C "$D/$1" FLUXOR_SEAL_KEY="${!seal}" RUST_LOG="${NC_LOG:-warn}" \
     "$FLUXOR_RUNTIME" --image "$D/$1/node.img" >>"$D/$1/run.log" 2>&1 &
   PID[$1]=$!
 }

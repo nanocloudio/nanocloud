@@ -124,6 +124,9 @@ scheduler:
 platform:
   net: {}
 modules:
+  # The vault tls deposits the edge's key in (fluxor-edge.yaml's).
+  - name: key_vault
+    seal: none
   - name: tls
     mode: 1
     verify_peer: 0
@@ -161,8 +164,8 @@ wal_put "/dataplane/edge/default/web" \
   "host=${ROUTE_HOST};path=${ROUTE_PATH};be=${BACKEND_ADDR}:1:1"
 
 echo "== 5. build config + module table, start the edge =="
-nc_build_workload "$ROOT" "$D/edge.yaml" "$D/node.img"
-FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+nc_build_workload "$ROOT" "$D/edge.yaml" "$D/node.img" "$D"
+RUST_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 

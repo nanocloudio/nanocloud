@@ -237,7 +237,7 @@ echo "   https://registry.nanocloud.io:$REG_PORT (dialled at 127.0.0.1) serves n
 
 echo "== 5. the node runs: it registers itself, is Ready, and runs the Pod scheduled onto it =="
 WN_NO_NODE=1 wn_seed_identity
-env -C "$STORE" FLUXOR_OWNER_ROOT="$D/owners" FLUXOR_VAULT_DIR="$STORE/vault" RUST_LOG=info "$FLUXOR_RUNTIME" \
+env -C "$STORE" RUST_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 90 || fail "the store never answered"

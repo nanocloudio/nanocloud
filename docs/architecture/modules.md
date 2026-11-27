@@ -48,8 +48,8 @@ fluxor contracts:
 
 | Contract | Class | What it gives |
 | -------- | ----- | ------------- |
-| `storage.object` | `0x14` | keyed byte values, compare-and-swap on a precondition, ranged reads, delete |
-| `storage.namespace` | `0x13` | prefix LIST with a cursor, SUBSCRIBE — a subscription handle that rings on a change — and CHANGES, the paged change feed since a revision |
+| `storage.object` | `0x0F` | keyed byte values, compare-and-swap on a precondition, ranged reads, delete |
+| `storage.namespace` | `0x0E` | prefix LIST with a cursor, SUBSCRIBE — a subscription handle that rings on a change — and CHANGES, the paged change feed since a revision |
 
 The Kubernetes object model rides on it as keys: `/pods/<ns>/<name>`,
 `/services/<ns>/<name>`, `/deployments.apps/<ns>/<name>`, one prefix per
@@ -491,15 +491,15 @@ below it is debt — it is the platform working as designed.
 
 | Surface | Class | Provides |
 | ------- | ----- | -------- |
-| `storage.object` | `0x14` | keyed byte values, CAS, ranged read, delete |
-| `storage.namespace` | `0x13` | prefix LIST with cursor, change SUBSCRIBE (an event ring), paged CHANGES since a revision |
-| `workload` | `0x1A` | isolated workload lifecycle: typed CREATE header (identity, posture, resource intents, network identity) + a backend-opaque options envelope; CREATE/START/READ/SIGNAL/WAIT/DESTROY plus exec and TTY |
-| `fs` | `0x09` | files — the blob cache `http_fetch` lands image layers in |
-| `net_policy` | `0x1E` | the host's packet policy as a table, replaced whole; the platform realizes it and reports whether it is enforced |
-| `host_mount` | `0x1F` | the host's mount table: a filesystem mounted and unmounted where a claim asks for it |
-| `proc` | `0x16` | a host process run to completion, its output and status returned — a host-scoped class, so a graph asks for it by name |
-| key vault | `0x0010` | private keys held by the kernel, signed by handle |
-| `timer` | `0x06` | deadline wakeups for the Chronicle store source |
+| `storage.object` | `0x0F` | keyed byte values, CAS, ranged read, delete — a module's (`store`, lattice's `kv_state_worker_store`) the graph composes |
+| `storage.namespace` | `0x0E` | prefix LIST with cursor, change SUBSCRIBE (an event ring), paged CHANGES since a revision — the same module's |
+| `workload` | `0x17` | isolated workload lifecycle: typed CREATE header (identity, posture, resource intents) + a backend-opaque options envelope; CREATE/START/SIGNAL/WAIT/DESTROY/PAUSE/RESUME, LOOKUP and the node's owner facts (OWNERS) |
+| `host_process` | `0x18` | a host-process workload's output, exec and TTY, through its workload handle; a command the node runs itself (`PROC_*`, the `host_process.exec` grant and the operator's `FLUXOR_PROC_ALLOW`) |
+| `fs` | `0x0D` | files — the blob cache `http_fetch` lands image layers in; a workload's own root through the node's `owner_fs` layer |
+| `net_route` / `net_policy` | `0x16` / `0x15` | the node's segments, peer routes and held addresses, and its packet policy as tables, replaced whole — served by the node's net provider (`linux_net` on Linux, `ip` on metal), which reports what took effect |
+| `host_mount` | `0x19` | the host's mount table: a filesystem mounted and unmounted where a claim asks for it |
+| `key_vault` | `0x05` | private keys held by the graph's `key_vault` module, signed by handle |
+| `timer` | `0x02` | deadline wakeups for the Chronicle store source |
 | `linux_net` / `tls` | channel contract | leased sockets and TLS termination, delivered as a `net_proto` stream |
 
 A module's manifest declares what it needs; a graph that asks for a surface it

@@ -20,9 +20,13 @@ def blob(b):
     open(os.path.join(reg, h), "wb").write(b)
     return h, len(b)
 meta = json.load(open(os.path.join(src, "workload-image.json")))
-# The config blob is the image's env bindings, as `fluxor publish workload`
-# writes it: what the plane refuses a Pod not setting a required name by.
+# The config blob is the image's env bindings and the endpoints it listens
+# on, as `fluxor publish workload` writes it (no endpoints: none listed): what
+# the plane refuses a Pod not setting a required name by, and what the node
+# grants the Pod's owner.
 cfg = {"env": [{k: e[k] for k in ("name", "module", "param", "required")} for e in meta.get("env", [])]}
+if meta.get("endpoints"):
+    cfg["endpoints"] = [{"protocol": e["protocol"], "port": e["port"]} for e in meta["endpoints"]]
 cfg_h, cfg_n = blob(json.dumps(cfg, separators=(",", ":")).encode())
 flxa_h, flxa_n = blob(open(os.path.join(src, "graph.flxa"), "rb").read())
 layers = [{"mediaType": "application/vnd.nanocloud.fluxor.flxa.v1", "digest": "sha256:" + flxa_h,
@@ -143,12 +147,14 @@ def parts(path):
 # The kubelet's graph-pod slice, and its image resolution (pi_*); WN_KEEP
 # names more prefixes (`vb_`: a Pod's volumes, bound and lent).
 KEEP_PREFIX = ("pj_", "pl_", "pr_", "pi_") + tuple(os.environ.get("WN_KEEP", "").split())
-KEEP = {"wl", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
+KEEP = {"wl", "owner_fs", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
 def kept(name): return name in KEEP or name.startswith(KEEP_PREFIX)
 blocks, pairs = parts(f"{root}/packaging/debian/fluxor-podlifecycle.yaml")
 kube_mods = "".join(b for b in blocks if kept(b.split()[2]))
 kube_mods = sub('    blobs: "/var/lib/nanocloud.io/image/blobs"\n', f'    blobs: "{blobs}"\n', kube_mods)
 edges = [(a, b) for a, b in pairs if kept(a.split(".")[0]) and kept(b.split(".")[0])]
+# `wl`'s address control, with the node graph's own net provider.
+edges += [(a, b) for a, b in pairs if {a.split(".")[0], b.split(".")[0]} == {"wl", "linux_net"}]
 # The pull: http_fetch straight to linux_net, and image.plan/image_asm.plan.
 iblocks, ipairs = parts(f"{root}/packaging/debian/fluxor-imagepull.yaml")
 img_mods = "".join(iblocks)

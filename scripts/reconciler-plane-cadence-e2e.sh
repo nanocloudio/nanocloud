@@ -85,14 +85,14 @@ PY
 
 echo "== 1. admissibility: build the 9-reconciler plane on a variable-cadence domain =="
 BUILD_DIR="$(mktemp -d /tmp/nc-recon-cad-XXXXXX)"
-if ! nc_build_workload "$ROOT" "$GRAPH_ADAPTIVE" "$BUILD_DIR/node.img" >"$BUILD_DIR/build.log" 2>&1; then
+if ! nc_build_workload "$ROOT" "$GRAPH_ADAPTIVE" "$BUILD_DIR/node.img" "$BUILD_DIR" >"$BUILD_DIR/build.log" 2>&1; then
   echo "FAIL: adaptive reconciler plane did not build (mechanism-(b) gate?):"; tail -20 "$BUILD_DIR/build.log"; rm -rf "$BUILD_DIR"; exit 1
 fi
 echo "   ok: all 9 agnostic reconcilers admitted on domain main (adaptive_flags=3)"
 
 echo "== 2. relaxation: boot idle (empty store), measure voluntary context switches =="
 : > "$BUILD_DIR/store.log"
-FLUXOR_STORE_DIR="$BUILD_DIR" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+RUST_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$BUILD_DIR/node.img" >"$BUILD_DIR/run.log" 2>&1 &
 PID=$!
 sleep "$WARMUP"
@@ -116,12 +116,12 @@ echo "   ok: relaxed to ~$(( IDLE / WINDOW ))/s (vs ~1000/s at the 1ms floor)"
 
 echo "== 3. correctness under adaptive: seed nodes + unbound pods, expect bindings =="
 RD="$(mktemp -d /tmp/nc-recon-cad-run-XXXXXX)"
-nc_build_workload "$ROOT" "$GRAPH_ADAPTIVE" "$RD/node.img" >/dev/null 2>&1
+nc_build_workload "$ROOT" "$GRAPH_ADAPTIVE" "$RD/node.img" "$RD" >/dev/null 2>&1
 store_put "$RD/store.log" "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
 store_put "$RD/store.log" "/nodes/node-2" '{"metadata":{"name":"node-2"},"status":{"ready":true}}'
 store_put "$RD/store.log" "/pods/default/pod-a" '{"metadata":{"name":"pod-a"},"spec":{"containers":[{"image":"x"}]}}'
 store_put "$RD/store.log" "/pods/default/pod-b" '{"metadata":{"name":"pod-b"},"spec":{"containers":[{"image":"x"}]}}'
-FLUXOR_STORE_DIR="$RD" RUST_LOG=warn timeout 4 "$FLUXOR_RUNTIME" \
+RUST_LOG=warn timeout 4 "$FLUXOR_RUNTIME" \
   --image "$RD/node.img" >"$RD/run.log" 2>&1 || true
 for pod in pod-a pod-b; do
   got="$(store_last "$RD/store.log" "/pods/default/$pod")"

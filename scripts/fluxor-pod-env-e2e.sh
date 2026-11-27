@@ -7,14 +7,16 @@
 #   the container's env, resolved on the plane as a container's is
 #   (pod_resolve: a ConfigMap key, a Secret key, the downward API's
 #   metadata.name and spec.nodeName) -> /pod-specs/<uid> env= ->
-#   /metal-sandboxes/<uid> env= -> the CREATE's `env`/`var` entries -> the
-#   params the graph binds by name (the kernel's bind_env)
+#   /metal-sandboxes/<uid> env= -> the params the graph binds by name,
+#   written into its graph before its CREATE (workload_effect, Fluxor's
+#   `graph::env_bind`)
 #   its volumes (a Secret, read-only; a PersistentVolumeClaim bound to a
-#   hostPath PersistentVolume) -> /volume-binds/<uid>/<i> -> the CREATE's
-#   `mount`/`bind` entries -> the module's `fs` paths beneath them
+#   hostPath PersistentVolume) -> /volume-binds/<uid>/<i> -> owner_fs `ctl`
+#   records keyed by the workload's uid -> the module's `fs` paths beneath
+#   them
 #
 # pod_env_probe (modules/fixtures) logs its params, reads a file of the
-# Secret, fails to write beside it (read-only: -13), and counts a file of the
+# Secret, fails to write beside it (read-only: -30), and counts a file of the
 # claim up. The Secret's volume is upstream's AtomicWriter layout (each key a
 # link through `..data`, which an update swaps whole), which the runtime lends
 # following a link that stays beneath the volume: the graph reads
@@ -28,13 +30,6 @@
 # (application/vnd.nanocloud.fluxor.workload-image.config.v1+json) lists as
 # required: the plane reads the bindings its node's pull recorded and
 # refuses it, and the node makes no sandbox before the plane has checked.
-# A Pod that keeps its OWN keys names its vault in its environment
-# (FLUXOR_VAULT_DIR on its writable claim, FLUXOR_VAULT_KEY from a Secret):
-# its CREATE carries Fluxor's `vault`/`store` option and it runs with the
-# vault made on the claim; one that names the directory without the key is
-# refused, never run with its keys in the node's store. (The running half
-# needs Fluxor's workload vault in the pinned runtime; without it the step
-# says so and is skipped.)
 #
 # PASS = each of those, as the module and the Pod's status say it.
 set -euo pipefail
@@ -104,7 +99,6 @@ wn_registry "$REG_PORT"
 echo "== 2. seed: the operator, a ready node, the Pod's Secrets, a hostPath volume and its claim =="
 wn_seed_identity
 put_text "/secrets/default/tok" '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"tok","namespace":"default"},"data":{"token":"'"$(printf 'tok-123' | base64)"'"}}'
-put_text "/secrets/default/vault" '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"vault","namespace":"default"},"data":{"seal":"'"$(printf '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\n' | base64 -w0)"'"}}'
 put_text "/secrets/default/enrol" '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"enrol","namespace":"default"},"data":{"key":"'"$(printf 'enrol-key-1\n' | base64)"'"}}'
 put_text "/persistentvolumes/store-pv" '{"apiVersion":"v1","kind":"PersistentVolume","metadata":{"name":"store-pv"},"spec":{"capacity":{"storage":"1Gi"},"accessModes":["ReadWriteOnce"],"hostPath":{"path":"'"$D/pv"'"},"claimRef":{"namespace":"default","name":"store"}}}'
 put_text "/persistentvolumeclaims/default/store" '{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":"store","namespace":"default"},"spec":{"accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"1Gi"}},"volumeName":"store-pv"}}'
@@ -121,7 +115,7 @@ grep -q "type: volume_files" "$D/graph.yaml" || fail "the node has no volume cha
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 4. run it; wait for the API over TLS =="
-env -C "$STORE" FLUXOR_OWNER_ROOT="$D/owners" FLUXOR_MOUNT_ROOT="$D/mnt" RUST_LOG=info "$FLUXOR_RUNTIME" \
+env -C "$STORE" FLUXOR_MOUNT_ROOT="$D/mnt" RUST_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
@@ -132,7 +126,7 @@ for _ in $(seq 60); do
 done
 case "$r" in 200\|*) echo "   GET /version -> 200" ;; *) fail "no API: $r" ;; esac
 
-pod_json() { # pod_json <name> <image> [no-token|vault|half-vault]
+pod_json() { # pod_json <name> <image> [no-token]
   python3 - "$1" "$2" "${3:-}" <<'PY'
 import json, sys
 name, image, mode = sys.argv[1:4]
@@ -141,11 +135,6 @@ env = [{"name": "POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.na
        {"name": "CELL", "valueFrom": {"configMapKeyRef": {"name": "ident", "key": "cell"}}}]
 if mode != "no-token":
     env.append({"name": "TOKEN", "valueFrom": {"secretKeyRef": {"name": "tok", "key": "token"}}})
-if mode in ("vault", "half-vault"):
-    # Its own keys, on its writable claim; the seal key a Secret's.
-    env.append({"name": "FLUXOR_VAULT_DIR", "value": "/var/lib/store/keys"})
-if mode == "vault":
-    env.append({"name": "FLUXOR_VAULT_KEY", "valueFrom": {"secretKeyRef": {"name": "vault", "key": "seal"}}})
 print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": name, "namespace": "default"},
   "spec": {"runtimeClassName": "fluxor", "nodeName": "node-1", "containers": [{"name": "envp", "image": image, "env": env,
     "volumeMounts": [{"name": "enrol", "mountPath": "/run/enrol", "readOnly": True},
@@ -213,7 +202,7 @@ line() { grep -ao "\[envp\] $1[^\"]*" "$D/run.log" | sed -n "${2:-1}p" | sed 's/
 echo "   $(line pod=)  (metadata.name, spec.nodeName, a ConfigMap key, a Secret key)"
 [ "$(line secret)" = "[envp] secret=enrol-key-1" ] || { dump; fail "secret: '$(line secret)'"; }
 echo "   $(line secret)  (a file of the mounted Secret)"
-[ "$(line ro_write=)" = "[envp] ro_write=-13" ] || { dump; fail "ro: '$(line ro_write=)'"; }
+[ "$(line ro_write=)" = "[envp] ro_write=-30" ] || { dump; fail "ro: '$(line ro_write=)'"; }
 echo "   $(line ro_write=)  (the Secret's volume is read-only)"
 [ "$(line state=)" = "[envp] state=1" ] || { dump; fail "state: '$(line state=)'"; }
 [ "$(cat "$D/pv/count" 2>/dev/null)" = "1" ] || fail "the claim's directory does not hold the count: '$(cat "$D/pv/count" 2>/dev/null)'"
@@ -305,53 +294,4 @@ case "$(nc_store_get "$STORE" "/~node/node-1/metal-sandboxes/$UID_" 2>/dev/null 
 esac
 echo "   no sandbox made"
 
-echo "== 10. a Pod that names its vault's directory but not its key: refused, never run =="
-r="$(api DELETE /api/v1/namespaces/default/pods/envp)"
-case "$r" in 20[0-9]\|*) ;; *) fail "DELETE envp: ${r:0:200}" ;; esac
-for _ in $(seq 60); do
-  r="$(api GET /api/v1/namespaces/default/pods/envp)"
-  case "$r" in 404\|*) break ;; esac
-  sleep 1
-done
-runs="$(grep -ac "\[envp\] state=" "$D/run.log" || true)"
-UID_="$(create "$(pod_json envh nanocloud/envp:1 half-vault)")"
-# Refused at its CREATE (-22): the sandbox fails, and the Pod waits
-# CreateContainerError while its restarts are asked again.
-st=""; ps=""
-for _ in $(seq 90); do
-  st="$(nc_store_get "$STORE" "/~node/node-1/sandbox-status/$UID_" 2>/dev/null || true)"
-  ps="$(nc_store_get "$STORE" "/podstatus/$UID_" 2>/dev/null || true)"
-  case "$st|$ps" in *state=failed\;code=-22*|*why=CreateContainerError*) break ;; esac
-  sleep 1
-done
-case "$st|$ps" in
-  *state=failed\;code=-22*|*why=CreateContainerError*) echo "   refused: sandbox '$st', Pod waiting ${ps#*why=}" ;;
-  *) dump; fail "a half-stated vault was not refused: '$st' '$ps'" ;;
-esac
-[ "$(grep -ac "\[envp\] state=" "$D/run.log" || true)" = "$runs" ] || fail "the workload ran without its vault"
-case "$(nc_store_get "$STORE" "/~node/node-1/metal-sandboxes/$UID_" 2>/dev/null || true)" in
-  *"FLUXOR_VAULT_DIR="*) echo "   its sandbox names the directory and no key: the CREATE was refused" ;;
-  *) dump; fail "the metal sandbox does not carry the vault's directory" ;;
-esac
-r="$(api DELETE /api/v1/namespaces/default/pods/envh)"
-
-echo "== 11. a Pod that keeps its own keys: its vault on its claim, sealed by its Secret =="
-if ! grep -q "pub mod vault" "$ROOT/target/fluxor/fluxor-abi/src/contracts/workload.rs" 2>/dev/null; then
-  echo "   SKIP: the pinned Fluxor has no workload vault (contracts::workload::vault, Fluxor FX3 F4) — its CREATE would be refused ENOSYS"
-else
-  UID_="$(create "$(pod_json envv nanocloud/envp:1 vault)")"
-  for _ in $(seq 120); do
-    [ "$(grep -ac "\[envp\] state=" "$D/run.log" || true)" -gt "$runs" ] && break
-    sleep 1
-  done
-  [ "$(grep -ac "\[envp\] state=" "$D/run.log" || true)" -gt "$runs" ] || { dump; fail "the Pod with its own vault never ran"; }
-  echo "   $(line state= $((runs + 1)))  (it ran, its claim lent)"
-  [ -d "$D/pv/keys" ] || { dump; fail "the vault's directory was not made on the claim: $(ls -la "$D/pv")"; }
-  echo "   the vault's directory is on the claim: $D/pv/keys"
-  case "$(nc_store_get "$STORE" "/~node/node-1/metal-sandboxes/$UID_")" in
-    *"FLUXOR_VAULT_KEY=00112233"*) echo "   the seal key reached the node from the Secret" ;;
-    *) dump; fail "the metal sandbox carries no seal key" ;;
-  esac
-fi
-
-echo "== E2E green: a graph-backed Pod's env (ConfigMap, Secret, downward API) fills its graph's params, its Secret (AtomicWriter, updated in place) and claim are lent to it, a name its Graph or its pulled image's config binds but the Pod does not set is refused, and its own vault is stated (a half-stated one refused) =="
+echo "== E2E green: a graph-backed Pod's env (ConfigMap, Secret, downward API) fills its graph's params, its Secret (AtomicWriter, updated in place) and claim are lent to it, a name its Graph or its pulled image's config binds but the Pod does not set is refused =="

@@ -22,6 +22,22 @@ scheduler:
   accept_cycles: true
 
 modules:
+  # The node's key vault: every module that keeps a key (the API's and the
+  # peers' TLS identities, the node's signing keys) keeps it here. Labelled
+  # keys persist as records sealed under the node's sealing key
+  # (FLUXOR_SEAL_KEY, generated once by postinst) in `vault.img`, a disk
+  # image in the node's state directory (the unit's WorkingDirectory). First
+  # among the modules: those that hold keys ask it as they construct.
+  - name: key_vault
+    image: 8192
+    slots: 32
+    persisted: 32
+  - name: vault_disk
+    type: file_block
+    path: "vault.img"
+    # The host's file system, as the node reaches it.
+    volume: platform
+    blocks: 32
   - name: http
     port: 7443
     host_tcp: 1
@@ -2531,6 +2547,9 @@ __API_IDENTITY__
   - name: dv_http
     type: http_effect
     paths: "certificate,ca,spiffe_id"
+    # certificate_endpoint answers 503 until its CA key has opened in the
+    # vault (which answers "not yet" while its image loads): asked again.
+    unavailable_retry_ms: 200
   - name: certificate_endpoint
     issuer_cn: "nanocloud-ca"
     trust_domain: "nanocloud.local"
@@ -2583,6 +2602,8 @@ __KUBELET_MODULES__
 __SERVICES_MODULES__
 
 wiring:
+  - from: vault_disk.blocks
+    to: key_vault.blocks
   - from: linux_net.net_out
     to: tls.cipher_in
   - from: tls.cipher_out

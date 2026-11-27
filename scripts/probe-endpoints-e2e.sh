@@ -115,6 +115,10 @@ cat > "$D/graph.yaml" <<'YAML'
 # pod-lifecycle pipeline plus the endpoints reconciler, all over the one store.
 target: linux
 tick_us: 1000
+# The node's net provider: the sandbox block's `wl` gives it workloads'
+# addresses (`addr_ctl`), and an httpGet or tcpSocket probe dials through it.
+platform:
+  net: {}
 scheduler:
   accept_cycles: true
 modules:
@@ -599,7 +603,7 @@ p, mods, wire = sys.argv[1:4]
 s = open(p).read().replace("${SANDBOX_MODS}", mods).replace("${SANDBOX_WIRE}", wire)
 open(p, "w").write(s)
 PY
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
 
 echo "== 2. materialize a sleeper bundle + seed the service, pods, and pod-specs =="
 mkdir -p "$D/slp"
@@ -620,7 +624,7 @@ store_put "/pod-specs/pod-fail" "cmd=/bin/sleep 60;desired=running"
 store_put "/pod-probes/pod-fail" "rp_cmd=/bin/false;rp_period=1;rp_timeout=2;rp_fail=1;rp_succ=1"
 
 echo "== 3. run the pipeline (sandbox launch + probe cadence ~1s) =="
-FLUXOR_STORE_DIR="$D" RUST_LOG="${RUST_LOG:-warn}" timeout 10 "$FLUXOR_RUNTIME" \
+RUST_LOG="${RUST_LOG:-warn}" timeout 10 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. the probe chain produced a REAL readiness flip on web-ready =="

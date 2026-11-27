@@ -148,11 +148,16 @@ printf 'localhost' > "$D/hostname"
 # path, lease, block size, the gate, this node's capability chains (an
 # extended entry: the subgraph has no files of its own to read them from).
 # The admin plane is a cycle (tls's clear side and loam_volume feed each
-# other), stepped in declaration order.
+# other), stepped in declaration order. key_vault (seal: none, on no disk;
+# a type the node's own graph carries) holds the identity key tls deposits
+# at its first step; its heap cap (tag 239, `heap.arena_bytes`) is what its
+# `heap_per_param` sizes at its default params, committed whole (tag 238,
+# `heap.raw_arena`), as `fluxor build` gives it.
 FLXA="$(python3 "$ROOT/scripts/support/flxa.py" --accept-cycles \
   "tls:1=0,11=2,12=1,10=f:$D/node.der,11=f:$D/node.key.der,12=f:$D/ca.der,13=f:$D/hostname" \
   "loam_volume:1=s:nanocloud,2=s:/default/volumes/probe,3=u32:5000,4=u32:4096,8=s:127.0.0.1:$LOAM_PORT,20=f:$D/node.cap" \
   "stateful_probe" \
+  "key_vault:6=1,239=u32:4672,238=1" \
   --edge 0:0:0 3:0:0 0 --edge 3:0:0 0:0:0 0 \
   --edge 0:0:1 0:1:0 131072 --edge 0:1:1 0:0:1 131072 \
   --edge 0:1:0 0:2:0 0)"
@@ -180,7 +185,7 @@ kube = open(f"{root}/packaging/debian/fluxor-podlifecycle.yaml").read()
 kube_mods = kube[kube.index("modules:\n") + len("modules:\n"):kube.index("\nwiring:")]
 kube_wire = kube[kube.index("wiring:\n") + len("wiring:\n"):]
 KEEP_PREFIX = ("pj_", "pl_", "pr_")
-KEEP = {"wl", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
+KEEP = {"wl", "owner_fs", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
 def kept(name): return name in KEEP or name.startswith(KEEP_PREFIX)
 blocks = re.split(r"(?m)^(?=  - name: )", kube_mods)
 kept_mods = "".join(b for b in blocks if b.startswith("  - name: ") and kept(b.split()[2]))
@@ -190,7 +195,10 @@ for line in kube_wire.splitlines():
     if m: frm = m.group(1); continue
     m = re.match(r"    to: (\S+)$", line)
     if m and frm: pairs.append((frm, m.group(1))); frm = None
-edges = "".join(f"  - from: {a}\n    to: {b}\n" for a, b in pairs if kept(a.split(".")[0]) and kept(b.split(".")[0]))
+edges = "".join(f"  - from: {a}\n    to: {b}\n" for a, b in pairs
+                if (kept(a.split(".")[0]) and kept(b.split(".")[0]))
+                # `wl`'s address control, with the node graph's own net provider.
+                or {a.split(".")[0], b.split(".")[0]} == {"wl", "linux_net"})
 # The node keeps its own lease, as the render gives a node that runs Pods
 # (fluxor-worker.yaml `nl_self`/`nl_renew`). Without it the plane takes the
 # node out of service 30 s after it last saw the Node change.

@@ -1,0 +1,25 @@
+name = "owner_key_probe"
+version = "0.1.0"
+description = "Fixture: a workload's own key_vault, kept under its owner's key, as its module sees it — waiting until the node agent has written that key, then serving a labelled key"
+type = "Transformer"
+entry = "mod.rs"
+edition = "2021"
+hardware_targets = ["bcm2712", "linux"]
+
+# The module a workload's owner-key E2E runs (scripts/workload-owner-key-e2e.sh)
+# beside a `key_vault` with `seal: owner`. That vault answers every labelled
+# op EAGAIN until its owner's key arrives on `seal_in`, the lane the node
+# agent writes once the workload is created. Each step this asks the vault
+# for a labelled HMAC key (OPEN_OR_GENERATE) and logs, once each:
+#
+#   [okp] waiting            the vault answered EAGAIN (no owner's key yet)
+#   [okp] ready steps=<n>    the key opened, at step n, and a tag made with it
+#   [okp] error=<errno>      any other answer (then it asks no more)
+timer_class = "agnostic"
+
+[[resources]]
+requires_contract = "key_vault"
+access = "write"
+
+[observability]
+exempt = "fixture whose evidence is its log lines"

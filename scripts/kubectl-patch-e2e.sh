@@ -113,6 +113,9 @@ python3 - "$GRAPH" "$D" <<'TLS'
 import sys
 g, d = open(sys.argv[1]).read(), sys.argv[2]
 g = g.replace("modules:\n  - name: http", f"""modules:
+  # The vault tls deposits the server's key in (from its key file).
+  - name: key_vault
+    seal: none
   - name: tls
     mode: 1
     verify_peer: 0

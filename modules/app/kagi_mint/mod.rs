@@ -55,6 +55,13 @@ const DEFAULT_ANNOUNCE: &[u8] = b"/authn-keys/sa";
 /// exchange ended with a refusal status, an ABORT, or an answer that was not
 /// one `MSG_MINT_RESP`. Outside kagi's `mint_err` range, and not OK.
 const NO_ANSWER: u8 = 255;
+/// How long a request the mint refused for want of its key (`NO_KEY`,
+/// `SIGN_FAILED`) waits before it is asked again, while the mint has not
+/// announced its key: the key is opened in the vault, which answers "not
+/// yet" while its image loads and until a key it generated is durable.
+const NO_KEY_RETRY_MS: u64 = 200;
+/// Asks of one request before the mint's refusal is its answer: 30 s.
+const NO_KEY_TRIES: u8 = 150;
 
 const SUB_LO: u8 = 40;
 const SUB_HI: u8 = 43;
@@ -117,6 +124,12 @@ struct State {
     /// A built reply record the chain's ring has not taken yet
     /// (`out_buf[..reply_len]`), placed before anything else is read.
     reply_len: u16,
+
+    /// The held request is asked again at this monotonic millisecond (0:
+    /// none owed), for the `tries`-th time: the mint refused it for want of
+    /// its key before announcing one.
+    retry_at: u64,
+    tries: u8,
 
     sent: u32,
     ok: u32,
@@ -551,6 +564,8 @@ pub unsafe extern "C" fn module_new(
         s.refused = 0;
         s.dropped = 0;
         s.announced = 0;
+        s.retry_at = 0;
+        s.tries = 0;
         params_def::set_defaults(s);
         params_def::parse_tlv(s, params, params_len);
         // No label, no key: a mint that would answer NO_KEY forever is a
@@ -599,7 +614,14 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         flush_call(s, sys);
         drain_answers(s, sys);
         if s.reply_len == 0 && s.call.idle() {
-            admit(s, sys);
+            if s.retry_at != 0 {
+                if dev_millis(sys) >= s.retry_at {
+                    s.retry_at = 0;
+                    issue(s, sys);
+                }
+            } else {
+                admit(s, sys);
+            }
         }
         StepReturn::Continue
     }
@@ -741,6 +763,16 @@ unsafe fn answered(s: &mut State, sys: &SyscallTable) {
     if status == exh::status::OK {
         if let Some((auth_wire::MSG_MINT_RESP, payload)) = typed_exchange::message(body) {
             if let Ok(resp) = MintResponse::decode(payload) {
+                // No key yet, and the mint has not announced one: its key is
+                // still being opened in the vault. The request is held and
+                // asked again, not refused for a key that is on its way.
+                let keyless = resp.status == auth_wire::mint_err::NO_KEY
+                    || resp.status == auth_wire::mint_err::SIGN_FAILED;
+                if keyless && s.announced == 0 && s.tries < NO_KEY_TRIES {
+                    s.tries += 1;
+                    s.retry_at = dev_millis(sys).saturating_add(NO_KEY_RETRY_MS).max(1);
+                    return;
+                }
                 reply(s, sys, resp.status, resp.body);
                 return;
             }
@@ -755,6 +787,7 @@ unsafe fn reply(s: &mut State, sys: &SyscallTable, status: u8, token: &[u8]) {
     let held = core::slice::from_raw_parts(s.held.as_ptr(), s.held_len as usize);
     let flen = build_reply(&mut out, held, status, token);
     s.held_len = 0;
+    s.tries = 0;
     if flen == 0 {
         s.dropped = s.dropped.wrapping_add(1);
         return;
@@ -802,7 +835,12 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
         return;
     };
     s.held_len = len as u16;
-    let frame = core::slice::from_raw_parts(s.held.as_ptr(), len);
+    issue(s, sys);
+}
+
+/// Open the mint call for the held request.
+unsafe fn issue(s: &mut State, sys: &SyscallTable) {
+    let frame = core::slice::from_raw_parts(s.held.as_ptr(), s.held_len as usize);
 
     let mut sub = [0u8; MAX_PART];
     let mut claim = [0u8; MAX_PART];

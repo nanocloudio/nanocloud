@@ -59,14 +59,14 @@ PY
 }
 
 echo "== 1. build config + module table =="
-nc_build_workload "$ROOT" "$GRAPH" "$D/node.img"
+nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 echo "== 2. create a VolumeSnapshot of PVC 'data' =="
 store_put "/volumesnapshots.snapshot.storage.k8s.io/default/snap1" \
   '{"metadata":{"name":"snap1"},"spec":{"source":{"persistentVolumeClaimName":"data"}}}'
 
 echo "== 3. run snapshot_reconciler =="
-FLUXOR_STORE_DIR="$D" RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
+RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. the VolumeSnapshot is bound + ready =="

@@ -140,7 +140,7 @@ wiring:
 YAML
 
 echo "== 3. build =="
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
 
 # One request per boot. Even with the reply path wired, an `app: true` route services
 # exactly one request per run here; a fresh instance per case keeps each
@@ -148,7 +148,7 @@ nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 # separately — it is a property of the fan-out, not of this chain, and both
 # cases pass when each is the first request.
 drive() { # drive <url> -> "<code>|<body>"
-  FLUXOR_STORE_DIR="$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  RUST_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   for _ in $(seq 80); do

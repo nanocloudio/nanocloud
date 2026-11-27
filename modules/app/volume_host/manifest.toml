@@ -45,7 +45,7 @@ hardware_targets = ["bcm2712", "linux"]
 # NBD_START, FLUSH and NBD_STOP run `nbd-client` (with a 30 s I/O timeout: a
 # server that stops answering fails the device's I/O rather than hanging it),
 # `blockdev --flushbufs` and `nbd-client -d` through the process executor
-# (`SECTOR_PROC_ALLOW`); the
+# (`FLUXOR_PROC_ALLOW`); the
 # device is /dev/nbd<nbd_index_base + slot>, served on 127.0.0.1:<nbd_port_base
 # + slot>. The timeout runs from when a request is sent, so the host bounds
 # what is in flight (the package's udev rule: 128 KiB requests, four queued);
@@ -83,9 +83,9 @@ hardware_targets = ["bcm2712", "linux"]
 # One effect in flight; one unanswered for `timeout_ms` is `unavailable`, and
 # a storage-key exchange still open for it is aborted.
 timer_class = "wall_clock"
-# CREATE, START and DESTROY of the volume's host workload; the storage key's
-# OPEN_OR_GENERATE, SIGN and DESTROY (`issuer_key`) are the key vault's.
-grants = ["workload.create", "key_vault"]
+# CREATE, START and DESTROY of the volume's host workload; the tools run as
+# host processes (`host_process.exec`).
+grants = ["workload.create", "host_process.exec"]
 
 [[ports]]
 name = "request_in"
@@ -125,8 +125,9 @@ binding = ["http"]
 requires_contract = "workload"
 access = "write"
 
+# The storage key's OPEN_OR_GENERATE, SIGN and DESTROY (`issuer_key`).
 [[resources]]
-requires_contract = "proc"
+requires_contract = "key_vault"
 access = "write"
 
 # The node's Loam capability file (`loam_capability`) and its certificate,

@@ -2,7 +2,7 @@
 # The control-plane store is readable by root only.
 #
 # It holds Secrets, minted ServiceAccount tokens (the lattice store, in its
-# lattice/) and, under vault/, the sealed keys; files are written 0644, so
+# lattice/) and, in vault.img, the sealed keys; files are written 0644, so
 # the DIRECTORY is the boundary.
 # This runs nanocloud.service's own ExecStartPre lines (the store path swapped
 # for a temp one) over a fresh install and over an upgrade from a 0755 store
@@ -27,9 +27,13 @@ mode() { stat -c '%a' "$1"; }
 echo "== 1. the unit names the store path it hardens =="
 grep -q "^ExecStartPre=.*install -d -m 0700 $REAL\$" "$UNIT" || fail "no 0700 install -d for $REAL"
 # The store is lattice's, in the directory the graph runs in (its lattice/),
-# and the vault keeps its sealed keys under it: both inside the boundary.
+# and the vault keeps its sealed keys in `vault.img`, a path relative to it:
+# both inside the boundary.
 grep -q "^WorkingDirectory=$REAL\$" "$UNIT" || fail "the graph does not run in the hardened path (its store would not be inside it)"
-grep -q "^Environment=FLUXOR_VAULT_DIR=$REAL/" "$UNIT" || fail "the vault is not under the hardened path"
+for t in controlplane worker; do
+  grep -q '^    path: "vault.img"$' "$ROOT/packaging/debian/fluxor-$t.yaml" \
+    || fail "the $t graph's vault is not in the directory it runs in"
+done
 
 echo "== 2. fresh install =="
 pre "$D/fresh/store"

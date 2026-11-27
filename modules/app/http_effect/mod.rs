@@ -41,6 +41,11 @@ const CARRY_HI: u8 = 39;
 /// The record's carried context (chronicle `CARRY_FIELD`): one nested
 /// message, echoed unchanged beside the legacy 30..=39 range.
 const CARRY_FIELD: u8 = 254;
+/// `503 Service Unavailable`: the endpoint is not ready to answer yet.
+const UNAVAILABLE: u16 = 503;
+/// A request answered 503 is asked again at most this many times
+/// (`unavailable_retry_ms` apart) before the 503 is its answer.
+const UNAVAILABLE_TRIES: u8 = 64;
 
 #[repr(C)]
 struct State {
@@ -61,6 +66,14 @@ struct State {
     /// A built reply record the chain's ring has not taken yet
     /// (`out_buf[..reply_len]`), placed before anything else is read.
     reply_len: u16,
+
+    /// `unavailable_retry_ms`: how long a request the endpoint answered 503
+    /// waits before it is asked again (0: the 503 is its answer).
+    retry_ms: u32,
+    /// The held request is asked again at this monotonic millisecond (0:
+    /// none owed), for the `tries`-th time.
+    retry_at: u64,
+    tries: u8,
 
     sent: u32,
     answered: u32,
@@ -84,6 +97,9 @@ mod params_def {
                 s.paths_len = n as u16;
                 if n > 0 { ptr_copy(s.paths.as_mut_ptr(), d, n); }
             };
+
+        2, unavailable_retry_ms, u32, 0
+            => |s, d, len| { s.retry_ms = fluxor_rt::p_u32(d, len, 0, 0); };
     }
 }
 
@@ -274,6 +290,9 @@ pub unsafe extern "C" fn module_new(
         s.call.reset();
         s.held_len = 0;
         s.reply_len = 0;
+        s.retry_ms = 0;
+        s.retry_at = 0;
+        s.tries = 0;
         s.sent = 0;
         s.answered = 0;
         s.dropped = 0;
@@ -310,7 +329,14 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         flush_call(s, sys);
         drain_answers(s, sys);
         if s.reply_len == 0 && s.call.idle() {
-            admit(s, sys);
+            if s.retry_at != 0 {
+                if dev_millis(sys) >= s.retry_at {
+                    s.retry_at = 0;
+                    issue(s, sys);
+                }
+            } else {
+                admit(s, sys);
+            }
         }
         StepReturn::Continue
     }
@@ -362,6 +388,13 @@ unsafe fn drain_answers(s: &mut State, sys: &SyscallTable) {
         match s.call.take(rec) {
             CallEvent::Answered => {
                 let (status, body) = s.call.answer();
+                // Not ready yet: the held request is asked again later, as
+                // `unavailable_retry_ms` says, before a 503 is its answer.
+                if status == UNAVAILABLE && s.retry_ms != 0 && s.tries < UNAVAILABLE_TRIES {
+                    s.tries += 1;
+                    s.retry_at = dev_millis(sys).saturating_add(u64::from(s.retry_ms)).max(1);
+                    return;
+                }
                 // Read through a raw place: the answer stays in the call,
                 // which nothing below touches.
                 let body = core::slice::from_raw_parts(body.as_ptr(), body.len());
@@ -380,6 +413,7 @@ unsafe fn reply(s: &mut State, sys: &SyscallTable, status: i64, body: &[u8]) {
     let mut out = [0u8; BUF];
     let flen = build_reply(&mut out, held, status, body, paths);
     s.held_len = 0;
+    s.tries = 0;
     if flen == 0 {
         s.dropped = s.dropped.wrapping_add(1);
         return;
@@ -421,7 +455,12 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
         return;
     };
     s.held_len = len as u16;
-    let frame = core::slice::from_raw_parts(s.held.as_ptr(), len);
+    issue(s, sys);
+}
+
+/// Open the exchange for the held record.
+unsafe fn issue(s: &mut State, sys: &SyscallTable) {
+    let frame = core::slice::from_raw_parts(s.held.as_ptr(), s.held_len as usize);
     let method = frame_i64(frame, 2).unwrap_or(0);
     if method <= 0 || method > 255 {
         s.held_len = 0;

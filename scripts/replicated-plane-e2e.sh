@@ -207,6 +207,9 @@ YAML
   cat "$D/plane-chains.wire"
 } >"$D/plane-template.yaml"
 render plane plane "$D/plane-template.yaml" "$D/plane/graph.yaml" || fail "the plane did not render"
+# The node's vault, as the packaged control plane composes it: the replica's
+# peer TLS keeps its identity key there.
+nc_vault_graph "$D/plane/graph.yaml" "$D/plane" "$D/plane/graph.yaml" || fail "the plane's vault did not compose"
 grep -q 'scope: ""' "$D/plane/graph.yaml" || fail "the control plane's replica is scoped"
 # The workers: the packaged worker graph, rendered as replicas 1 and 2.
 for r in node-b node-c; do

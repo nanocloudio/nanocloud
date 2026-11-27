@@ -103,7 +103,7 @@ wiring:
 YAML
 
 echo "== 2. build =="
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
 
 # One request per graph instance, deliberately. An `app: true` route hands the
 # request to the graph and waits for the chain's answer; nothing here
@@ -112,7 +112,7 @@ nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 # keeps each assertion unambiguous rather than depending on request ordering.
 drive() { # drive <log> <curl args...>
   local log="$1"; shift
-  FLUXOR_STORE_DIR="$D" RUST_LOG=info "$FLUXOR_RUNTIME" \
+  RUST_LOG=info "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$log" 2>&1 &
   RUNTIME_PID=$!
   for _ in $(seq 80); do

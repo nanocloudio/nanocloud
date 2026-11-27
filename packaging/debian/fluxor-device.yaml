@@ -13,6 +13,20 @@ scheduler:
   accept_cycles: true
 
 modules:
+  # The node's key vault: the keys this graph keeps live here, their
+  # records sealed under the node's sealing key (FLUXOR_SEAL_KEY) in
+  # `vault.img`, a disk image in the node's state directory. First among the
+  # modules: those that hold keys ask it as they construct.
+  - name: key_vault
+    image: 8192
+    slots: 32
+    persisted: 32
+  - name: vault_disk
+    type: file_block
+    path: "vault.img"
+    # The host's file system, as the node reaches it.
+    volume: platform
+    blocks: 32
   - name: dv_source
     type: store_source
     prefix: "/devices.nanocloud.io/"
@@ -27,6 +41,9 @@ modules:
   - name: dv_http
     type: http_effect
     paths: "certificate,ca,spiffe_id"
+    # certificate_endpoint answers 503 until its CA key has opened in the
+    # vault (which answers "not yet" while its image loads): asked again.
+    unavailable_retry_ms: 200
   - name: certificate_endpoint
     issuer_cn: "nanocloud-ca"
     trust_domain: "nanocloud.local"
@@ -50,6 +67,8 @@ modules:
     key_prefix: "/devices.nanocloud.io/"
 
 wiring:
+  - from: vault_disk.blocks
+    to: key_vault.blocks
   - from: dv_source.record_out
     to: dv_dec.record_in
   - from: dv_dec.result_out

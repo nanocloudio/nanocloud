@@ -25,24 +25,21 @@ EnvironmentFile=-/etc/nanocloud.io/seal.env
 # the state directory the graph runs in: `lattice/` holds it, and `store.log` —
 # the host store's log, which a node upgraded from it still has — is imported
 # into it once, through the group's log, then kept as the record of what was
-# imported. FLUXOR_STORE_DIR
-# is NOT set: with it, fluxor would bring up its own host store beside the
-# graph's, and a lattice store that could not start would be replaced by it
-# silently. The vault keeps its sealed keys where they always were.
+# imported. The graph's key vault keeps its sealed records in `vault.img`
+# beside it (the graph's `vault_disk`, a path relative to this directory).
 WorkingDirectory=/var/lib/nanocloud.io/control-plane/store
 Environment=FLUXOR_PROJECT_ROOT=/usr/lib/nanocloud/fluxor
-Environment=FLUXOR_VAULT_DIR=/var/lib/nanocloud.io/control-plane/store/vault
-# Each Pod's own storage (its files and its store), rooted by its identity:
-# kept across restarts, removed only when its workload is destroyed.
-Environment=FLUXOR_OWNER_ROOT=/var/lib/nanocloud.io/owners
+# Each Pod's own storage (its files and its store) is rooted by its identity
+# under /var/lib/nanocloud.io/owners (the graph's `owner_fs` `root`): kept
+# across restarts, removed once its workload's owner is released.
 # Each Pod's volumes (emptyDir, Secret, ConfigMap, projected, downward API),
 # one directory per Pod under the platform's mount root, bound into its
 # containers by the runtime and removed once the Pod is gone. Under the
 # node's own state, not the platform's default. Its modes are set by
 # `host_mount` (an emptyDir without fsGroup is 0777 exactly); no tool is
-# spawned, so the node grants no process allow-list.
+# spawned, so the node allows no host process (FLUXOR_PROC_ALLOW unset).
 Environment=FLUXOR_MOUNT_ROOT=/var/lib/nanocloud.io/mounts
-# The store holds Secrets, minted tokens and (under vault/) the sealed keys,
+# The store holds Secrets, minted tokens and (in vault.img) the sealed keys,
 # and the store writes its files 0644: the DIRECTORY is what keeps them from
 # every other local user, so it is 0700 on every start — an upgrade from a
 # 0755 store is closed too. Not a service-wide UMask: pod processes inherit
@@ -65,13 +62,14 @@ StateDirectoryMode=0700
 Environment=FLUXOR_STATE_DIR=/var/lib/nanocloud.io/instance
 ExecStartPre=/usr/lib/nanocloud/nanocloud-graph.sh /etc/nanocloud.io/fluxor /run/nanocloud/graph.yaml
 ExecStart=/usr/bin/fluxor run /run/nanocloud/graph.yaml
-# Once the runtime is gone, collect what its instance left on the host. `+`
-# runs it with full privileges: without root a packet-policy table cannot be
-# removed and the reclaim stays pending. It exits 0 when the instance was
-# reclaimed (or held nothing), 2 when the instance is still live in another
-# runtime, and 1 on an error or a reclaim left pending (the log says which);
-# `-` keeps any of them from failing the unit, which has already stopped.
-ExecStopPost=-+/usr/bin/fluxor-linux reclaim
+# Once the runtime is gone, collect what its instance left on the host: the
+# net provider's reclaim, as the provider is the one that made it. `+` runs it
+# with full privileges: without root a packet-policy table cannot be removed
+# and the reclaim stays pending. It exits 0 when the instance was reclaimed
+# (or held nothing), 2 when the instance is still live in another runtime,
+# and 1 on an error or a reclaim left pending (the log says which); `-` keeps
+# any of them from failing the unit, which has already stopped.
+ExecStopPost=-+/usr/bin/fluxor-provider-net reclaim
 StandardOutput=append:/var/log/nanocloud.log
 StandardError=append:/var/log/nanocloud.log
 Restart=on-failure

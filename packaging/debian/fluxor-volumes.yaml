@@ -72,6 +72,20 @@ workload_modules:
   - nbd_serve
 
 modules:
+  # The node's key vault: the keys this graph keeps live here, their
+  # records sealed under the node's sealing key (FLUXOR_SEAL_KEY) in
+  # `vault.img`, a disk image in the node's state directory. First among the
+  # modules: those that hold keys ask it as they construct.
+  - name: key_vault
+    image: 8192
+    slots: 32
+    persisted: 32
+  - name: vault_disk
+    type: file_block
+    path: "vault.img"
+    # The host's file system, as the node reaches it.
+    volume: platform
+    blocks: 32
   # ── provision ──
   - name: vp_pvc
     type: store_source
@@ -547,6 +561,8 @@ modules:
     key_file: /etc/nanocloud/volumes/kagi.key.der
 
 wiring:
+  - from: vault_disk.blocks
+    to: key_vault.blocks
   - from: vp_pvc.record_out
     to: vp_ask.record_in
   - from: vp_ask.result_out

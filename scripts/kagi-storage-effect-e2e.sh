@@ -20,6 +20,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/fluxor-env.sh"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 
 command -v fluxor >/dev/null || { echo "FAIL: fluxor CLI not on PATH"; exit 1; }
@@ -48,8 +49,11 @@ mkdir -p "$D/store"
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 
 run_node() { # run_node <graph>: its driver dials it until it is up
-  FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_SEAL_KEY="$SEAL" FLUXOR_STORE_DIR="$D/store" \
-    fluxor run "$1" >> "$D/node.log" 2>&1 < /dev/null &
+  # The node's store and vault, in $D/store across every run.
+  nc_store_graph "$1" "$D/store" "$1.store.yaml" || fail "the store did not compose"
+  nc_vault_graph "$1.store.yaml" "$D/store" "$1.node.yaml" || fail "the vault did not compose"
+  FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_SEAL_KEY="$SEAL" \
+    fluxor run "$1.node.yaml" >> "$D/node.log" 2>&1 < /dev/null &
   NODE_PID=$!
 }
 
@@ -238,18 +242,24 @@ def read_rec():
 
 cid = 0
 def op(code, a=(), n1=0, n2=0, claim="default/data"):
+    # An `unavailable` outcome is "not yet" (the ledger busy, the service's
+    # issuer key still opening in the vault): asked again, as a chain does.
     global cid
-    cid += 1
-    f = [(1, cid), (2, code), (3, claim)]
-    for i, v in enumerate(a):
-        f.append((4 + i, v))
-    f += [(9, n1), (10, n2), (254, rec([(31, "ph-" + str(cid))]))]
-    s.sendall(rec(f))
-    o = read_rec()
-    assert o[1] == cid and o[2] == code, o
-    assert 254 in o, "carry echoed"
-    for k in range(1, 17):
-        assert k in o, f"field {k} present"
+    for _ in range(60):
+        cid += 1
+        f = [(1, cid), (2, code), (3, claim)]
+        for i, v in enumerate(a):
+            f.append((4 + i, v))
+        f += [(9, n1), (10, n2), (254, rec([(31, "ph-" + str(cid))]))]
+        s.sendall(rec(f))
+        o = read_rec()
+        assert o[1] == cid and o[2] == code, o
+        assert 254 in o, "carry echoed"
+        for k in range(1, 17):
+            assert k in o, f"field {k} present"
+        if o[4] != "unavailable":
+            return o
+        time.sleep(0.5)
     return o
 
 def check(o, want, what):

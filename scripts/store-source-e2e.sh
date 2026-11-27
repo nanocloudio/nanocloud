@@ -89,8 +89,8 @@ wiring:
 YAML
 
 echo "== 3. build + run =="
-nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
-FLUXOR_STORE_DIR="$D" RUST_LOG=info "$FLUXOR_RUNTIME" \
+nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
+RUST_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 sleep 2
@@ -191,7 +191,7 @@ with os.fdopen(fd, "r+b") as f:
         f.write(struct.pack("<QBHI", last, 1, len(key), len(val)) + key + val)
     f.flush(); os.fsync(f.fileno())
 PY
-FLUXOR_STORE_DIR="$D" RUST_LOG=info "$FLUXOR_RUNTIME" \
+RUST_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/paged.log" 2>&1 &
 RUNTIME_PID=$!
 sleep 8
@@ -271,8 +271,8 @@ wiring:
     to: debug.data
     buffer_group: 1
 YAML
-nc_build_workload "$ROOT" "$D2/graph.yaml" "$D2/node.img"
-FLUXOR_STORE_DIR="$D2" RUST_LOG=info "$FLUXOR_RUNTIME" \
+nc_build_workload "$ROOT" "$D2/graph.yaml" "$D2/node.img" "$D2"
+RUST_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D2/node.img" >"$D2/run.log" 2>&1 &
 RUNTIME_PID=$!
 sleep 2
@@ -367,8 +367,8 @@ wiring:
     to: dbg_l.data
     buffer_group: 3
 YAML
-nc_build_workload "$ROOT" "$D3/graph.yaml" "$D3/node.img"
-FLUXOR_STORE_DIR="$D3" RUST_LOG=info "$FLUXOR_RUNTIME" \
+nc_build_workload "$ROOT" "$D3/graph.yaml" "$D3/node.img" "$D3"
+RUST_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D3/node.img" >"$D3/run.log" 2>&1 &
 RUNTIME_PID=$!
 sleep 2

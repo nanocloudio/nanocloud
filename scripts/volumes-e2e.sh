@@ -29,6 +29,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GRAPH="$ROOT/packaging/debian/fluxor-volumes.yaml"
+. "$ROOT/scripts/fluxor-env.sh"
 . "$ROOT/scripts/support/loam-admin.sh"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 
@@ -165,11 +166,14 @@ open(d + "/volumes.yaml", "w").write(mods + "\nwiring:\n" + wiring)
 PY
 
 SEAL="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+# The node's store, durable in $D/store across its runs; its vault's records
+# in $D/vault.img (the graph's `vault.img`, the node's working directory).
+nc_store_graph "$D/volumes.yaml" "$D/store" "$D/volumes.node.yaml" || fail "the store did not compose"
 run_node() {
-  sudo -n env FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_SEAL_KEY="$SEAL" FLUXOR_STORE_DIR="$D/store" \
-    FLUXOR_MOUNT_ROOT="$D/mnt" SECTOR_PROC_ALLOW="blkid mkfs fsck nbd-client blockdev" \
+  sudo -n env FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_SEAL_KEY="$SEAL" \
+    FLUXOR_MOUNT_ROOT="$D/mnt" FLUXOR_PROC_ALLOW="blkid mkfs fsck nbd-client blockdev" \
     PATH="/usr/sbin:/sbin:$PATH" HOME="$HOME" \
-    "$(command -v fluxor)" run "$D/volumes.yaml" >> "$D/node.log" 2>&1 < /dev/null &
+    "$(command -v fluxor)" run "$D/volumes.node.yaml" >> "$D/node.log" 2>&1 < /dev/null &
   NODE_PID=$!
 }
 
