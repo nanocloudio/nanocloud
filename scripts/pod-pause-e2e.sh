@@ -48,7 +48,8 @@ cleanup() {
   # A frozen container survives the runtime: thaw any sandbox cgroup the
   # backend left under ours and reap the distinctive sleeper.
   local base
-  base="${FLUXOR_HOST_CGROUP_ROOT:-/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)}"
+  # The runtime runs with no `--cgroup-root`: its sandboxes are under its own cgroup.
+  base="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
   for cg in "${base%/}"/fluxor.hostproc.*; do
     [ -d "$cg" ] || continue
     echo 0 > "$cg/cgroup.freeze" 2>/dev/null || true
@@ -118,7 +119,7 @@ PY
 }
 
 run_graph() { # run_graph <seconds> <logname>
-  RUST_LOG="${RUST_LOG:-warn}" timeout "$1" "$FLUXOR_RUNTIME" \
+  FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout "$1" "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/$2" 2>&1 || true
 }
 

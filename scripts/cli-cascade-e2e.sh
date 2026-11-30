@@ -57,7 +57,7 @@ nc_build_workload "$ROOT" "$D/cli-graph.yaml" "$D/cli.img"
 # cp_until <pods>: run the control plane until it reconciles to <pods>, then
 # stop it (the CLI holds the replica next).
 cp_until() {
-  env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" --image "$D/cp.img" >>"$D/cp.log" 2>&1 &
+  env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" --image "$D/cp.img" >>"$D/cp.log" 2>&1 &
   RUNTIME_PID=$!
   nc_store_ready "$D" || fail "the store never answered"
   # Up to 180 s: a whole control plane boots and reconciles here, and on a

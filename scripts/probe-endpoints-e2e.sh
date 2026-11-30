@@ -624,7 +624,7 @@ store_put "/pod-specs/pod-fail" "cmd=/bin/sleep 60;desired=running"
 store_put "/pod-probes/pod-fail" "rp_cmd=/bin/false;rp_period=1;rp_timeout=2;rp_fail=1;rp_succ=1"
 
 echo "== 3. run the pipeline (sandbox launch + probe cadence ~1s) =="
-RUST_LOG="${RUST_LOG:-warn}" timeout 10 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 10 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. the probe chain produced a REAL readiness flip on web-ready =="

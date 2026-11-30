@@ -211,7 +211,7 @@ PY
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" >/dev/null
 
 echo "== 4. run it as root =="
-sudo -n env -C "$STORE" FLUXOR_SEAL_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef RUST_LOG=info "$FLUXOR_RUNTIME" \
+sudo -n env -C "$STORE" FLUXOR_SEAL_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 90 || fail "the store never answered"

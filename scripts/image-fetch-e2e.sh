@@ -233,7 +233,7 @@ settle() { # settle <rk> <seconds> — resolved, every layer cached and marked
   return 1
 }
 run_until() { # run_until <image> "<name>…" <seconds>
-  RUST_LOG=warn "$FLUXOR_RUNTIME" --image "$1" >>"$D/run.log" 2>&1 &
+  FLUXOR_LOG=warn "$FLUXOR_RUNTIME" --image "$1" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   local n
   for n in $2; do

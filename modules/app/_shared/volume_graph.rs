@@ -488,6 +488,8 @@ pub fn encode(g: &VolumeGraph<'_>, scratch: &mut [u8], out: &mut [u8]) -> Option
         name_hash: cgraph::name_hash(name),
         domain: 0,
         pre_pass: false,
+        // Every member is a loaded module; none is realised by a host provider.
+        host_provider: false,
         // The node's default step budget: a volume's modules run within it.
         step_deadline_us: 0,
         burst_us: 0,

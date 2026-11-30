@@ -95,7 +95,7 @@ echo "== 3. project the desired sandbox (phase=start => create+start in one pass
 wal_put "/sandboxes/test1" "cmd=/bin/echo hello-sandbox;phase=start"
 
 echo "== 4. run the runner; it drives oci CREATE -> START -> WAIT =="
-RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 5. verify terminal status written back to the store =="
@@ -127,7 +127,7 @@ D="$D3" wal_put "/sandbox-exec/execbox/1"   "/bin/true"
 D="$D3" wal_put "/sandbox-exec/execbox/2"   "/bin/false"
 D="$D3" wal_put "/sandbox-exec/execbox/3"   "/bin/echo exec-output-here"
 nc_build_workload "$ROOT" "$GRAPH" "$D3/node.img" "$D3" >/dev/null
-RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
   --image "$D3/node.img" >"$D/run-exec.log" 2>&1 || true
 
 R1="$(D="$D3" wal_last /sandbox-exec-result/execbox/1)"
@@ -157,7 +157,7 @@ D="$D4" wal_put "/tty/ttybox/s2/ctl"    "open;cmd=/bin/cat"
 printf 'ping\n' > "$D4/pingfile"
 D="$D4" wal_put "/tty/ttybox/s2/in"     "$(cat "$D4/pingfile")"
 nc_build_workload "$ROOT" "$GRAPH" "$D4/node.img" "$D4" >/dev/null
-RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
   --image "$D4/node.img" >"$D/run-tty.log" 2>&1 || true
 
 T1OUT="$(D="$D4" wal_last /tty/ttybox/s1/out)"
@@ -173,12 +173,12 @@ D6="$(mktemp -d /tmp/nc-sb-vol-XXXXXX)"; trap 'rm -rf "$D" "$D3" "$D4" "$D6"' EX
 D="$D6" wal_put "/pod-specs/volbox" "cmd=/bin/true;volumes=data:/data:ro"
 D="$D6" wal_put "/sandboxes/volbox"  "cmd=/bin/true;phase=start"
 nc_build_workload "$ROOT" "$GRAPH" "$D6/node.img" "$D6" >/dev/null
-RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
   --image "$D6/node.img" >"$D/run-vol.log" 2>&1 || true
 [ -z "$(D="$D6" wal_last /sandbox-status/volbox)" ] || fail "a sandbox with an unbound volume was started: '$(D="$D6" wal_last /sandbox-status/volbox)'"
 echo "   unbound: not created"
 D="$D6" wal_put "/volumes/data" "path=$D6"
-RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
   --image "$D6/node.img" >>"$D/run-vol.log" 2>&1 || true
 [ "$(D="$D6" wal_last /volume-binds/volbox/0)" = "$D6:/data:ro" ] || fail "bind row: '$(D="$D6" wal_last /volume-binds/volbox/0)'"
 # The bind reached the workload: with no isolated rootfs to land in, the
@@ -211,7 +211,7 @@ D2="$(mktemp -d /tmp/nc-sb-iso-XXXXXX)"; trap 'rm -rf "$D" "$D2"' EXIT
 # raced the runtime's bounded 3s window on external WAL appends.
 D="$D2" wal_put "/sandboxes/iso1" "cmd=/usr/bin/readlink /proc/self/ns/uts /proc/self/ns/ipc /proc/self/ns/mnt /proc/self/ns/pid;iso=1;phase=start"
 nc_build_workload "$ROOT" "$GRAPH" "$D2/node.img" "$D2" >/dev/null
-RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
   --image "$D2/node.img" \
   >"$D/run-iso.log" 2>&1 || true
 
@@ -249,13 +249,13 @@ D="$D5" wal_put "/sandbox-net"         "seg=0"
 D="$D5" wal_put "/ipam-lease/netbox1"  "10.244.9.7"
 D="$D5" wal_put "/sandboxes/netbox1"   "cmd=$IPBIN addr;phase=start;net=own"
 D="$D5" wal_put "/sandboxes/netbox2"   "cmd=$IPBIN addr;phase=start;net=own"   # no lease -> defer
-# The link is made under a host registry of the run's own (FLUXOR_RUN_DIR),
+# The link is made under a host registry of the run's own (`--run-dir`),
 # never the host's /run/fluxor: that one is the host's root's, and a test
 # that wrote it would collide with whatever runtime the host runs — root in
 # a user namespace cannot write it at all (it answered EACCES, -13).
 nc_build_workload "$ROOT" "$GRAPH" "$D5/node.img" "$D5" >/dev/null
-FLUXOR_RUN_DIR="$D5/run" RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
-  --image "$D5/node.img" >"$D/run-net.log" 2>&1 || true
+FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
+  --image "$D5/node.img" --run-dir "$D5/run" >"$D/run-net.log" 2>&1 || true
 
 NST="$(D="$D5" wal_last /sandbox-status/netbox1)"
 [[ "$NST" =~ ^state=exited\;code=0\;started=([0-9]+|m[0-9]+@([0-9a-f]{32}|-))$ ]] \

@@ -150,7 +150,7 @@ boot() { # boot [volatile]: without the device key, as a board with no OTP key
   local keys=(FLUXOR_SEAL_KEY="$SEAL") img="$D/node.img"
   # A host with no sealing key keeps nothing: its vault runs on no disk.
   [ "${1:-}" = volatile ] && keys=(-u FLUXOR_SEAL_KEY) img="$D/volatile/node.img"
-  env -C "$STORE" "${keys[@]}" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  env -C "$STORE" "${keys[@]}" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$img" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   JOIN=""
@@ -269,7 +269,7 @@ grep -q "^  - name: certificate_endpoint$" "$D/cli.yaml" || fail "the CLI carrie
 ! grep -q "^  - name: node_pki$" "$D/cli.yaml" || fail "the CLI mints a join"
 nc_build_workload "$ROOT" "$D/cli.yaml" "$D/cli-node.img" >/dev/null || fail "the CLI did not build"
 rc=0
-env -C "$STORE" FLUXOR_SEAL_KEY="$SEAL" RUST_LOG=warn timeout 60 "$FLUXOR_RUNTIME" \
+env -C "$STORE" FLUXOR_SEAL_KEY="$SEAL" FLUXOR_LOG=warn timeout 60 "$FLUXOR_RUNTIME" \
   --image "$D/cli-node.img" -- get namespaces >"$D/cli.out" 2>"$D/cli.err" || rc=$?
 [ "$rc" = 0 ] || { tail -5 "$D/cli.err"; fail "nanocloud get namespaces exited $rc"; }
 grep -qx "kube-system" "$D/cli.out" || fail "the CLI read no namespaces: $(cat "$D/cli.out")"

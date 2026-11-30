@@ -86,7 +86,7 @@ cp "$GRAPH" "$D/graph.yaml"
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" >/dev/null || fail "graph did not build"
 rbac_settle "$FLUXOR_RUNTIME" "$D/node.img" "$D" present '/rbac-g/system:serviceaccount:default:admin/*|*|*|*|*'
 
-env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" --image "$D/node.img" >"$D/run.log" 2>&1 &
+env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 for _ in $(seq 100); do
   python3 -c "import socket;socket.create_connection(('127.0.0.1',$PORT),timeout=0.2).close()" 2>/dev/null && break

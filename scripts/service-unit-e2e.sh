@@ -6,9 +6,10 @@
 # node upgraded from the host store keeps its objects: the host store.log it
 # still has is imported into lattice once, at the first start, and not again.
 #
-# The unit's own WorkingDirectory and Environment= lines are read from
-# packaging/debian/nanocloud.service (with /var/lib/nanocloud.io mapped into a
-# temp dir), so the test runs what the package installs, not a copy of it.
+# The unit's own WorkingDirectory, Environment= lines and ExecStart runtime
+# flags are read from packaging/debian/nanocloud.service (with
+# /var/lib/nanocloud.io mapped into a temp dir), so the test runs what the
+# package installs, not a copy of it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,9 +31,13 @@ trap cleanup EXIT
 fail() { echo "FAIL: $1"; tail -30 "$D/run.log" 2>/dev/null || true; exit 1; }
 
 echo "== 1. the unit's store settings =="
-grep -q '^Environment=FLUXOR_STORE_DIR=' "$UNIT" \
-  && fail "the unit sets FLUXOR_STORE_DIR: fluxor would bring up its host store beside lattice's"
+# The runtime's settings are its flags; a variable it no longer reads would be
+# a setting silently dropped.
+grep -En "^Environment=$NC_RETIRED_RUNTIME_ENV" "$UNIT" \
+  && fail "the unit sets a variable the runtime no longer reads: its settings are runtime flags"
 unit_val() { sed -n "s#^$1=##p" "$UNIT" | head -1; }
+# A directive with its continuation lines joined, as systemd reads it.
+unit_line() { awk -v k="$1=" 'index($0,k)==1{l=substr($0,length(k)+1); while (l ~ /\\$/ && (getline n) > 0) {sub(/\\$/,"",l); sub(/^[ \t]+/,"",n); l=l n}; print l; exit}' "$UNIT"; }
 WD="$(unit_val WorkingDirectory)"
 case "$WD" in
   /var/lib/nanocloud.io/*) ;;
@@ -49,7 +54,19 @@ while IFS= read -r kv; do
   esac
   ENVV+=("$k=$v")
 done < <(sed -n 's#^Environment=##p' "$UNIT")
-printf '   %s\n' "WorkingDirectory=$WD" "${ENVV[@]}"
+# ExecStart: `fluxor run` of the rendered graph, then the runtime's flags.
+read -r -a EXEC <<<"$(unit_line ExecStart)"
+[ "${EXEC[*]:0:3}" = "/usr/bin/fluxor run /run/nanocloud/graph.yaml" ] \
+  || fail "the unit does not run the graph it rendered: ${EXEC[*]}"
+declare -a RFLAGS=()
+for f in "${EXEC[@]:3}"; do
+  case "$f" in
+    --runtime-flag=--*=*) RFLAGS+=("$(map "$f")") ;;
+    *) fail "ExecStart carries '$f', not a runtime flag" ;;
+  esac
+done
+rflag() { local f; for f in "${RFLAGS[@]}"; do case "$f" in --runtime-flag=--$1=*) printf '%s' "${f#*--$1=}"; return 0 ;; esac; done; }
+printf '   %s\n' "WorkingDirectory=$WD" "${ENVV[@]}" "${RFLAGS[@]}"
 # ExecStartPre: the directories the unit makes.
 mkdir -p "$STORE/lattice"
 chmod 0700 "$STORE" "$STORE/lattice"
@@ -66,8 +83,6 @@ PY
 echo "== 3. the shipped graph, rendered as the unit renders it, with a test certificate =="
 grep -q '^ExecStartPre=/usr/lib/nanocloud/nanocloud-graph.sh /etc/nanocloud.io/fluxor /run/nanocloud/graph.yaml$' "$UNIT" \
   || fail "the unit does not render this node's graph before it runs"
-grep -q '^ExecStart=/usr/bin/fluxor run /run/nanocloud/graph.yaml$' "$UNIT" \
-  || fail "the unit does not run the graph it rendered"
 # This node as postinst provisions it: the control plane, replica 0 of a
 # one-voter group, its peer PKI; and a reader for the test.
 nc_controlplane_graph "$STORE" "$D/controlplane.yaml" || fail "the control plane did not render"
@@ -75,11 +90,11 @@ nc_controlplane_graph "$STORE" "$D/controlplane.yaml" || fail "the control plane
 grep -q '^    path: "vault.img"$' "$D/controlplane.yaml" \
   || fail "the vault's records are not in the unit's WorkingDirectory"
 
-EXTRA=()   # more environment for a start (step 6: a private host registry)
+EXTRA=()   # more runtime flags for a start (step 6: a private host registry)
 start() { # start <log>: `fluxor run` as ExecStart, in the unit's environment
-  env -C "$STORE" -u FLUXOR_STORE_DIR "${ENVV[@]}" "${EXTRA[@]}" RUST_LOG=warn \
+  env -C "$STORE" "${ENVV[@]}" FLUXOR_LOG=warn \
     FLUXOR_SEAL_KEY="$(printf '%064x' 7)" \
-    fluxor run "$D/controlplane.yaml" >"$1" 2>&1 &
+    fluxor run "$D/controlplane.yaml" "${RFLAGS[@]}" "${EXTRA[@]}" >"$1" 2>&1 &
   RUNTIME_PID=$!
   for _ in $(seq 600); do
     python3 -c "import socket;socket.create_connection(('127.0.0.1',$PORT),timeout=0.2).close()" 2>/dev/null && return 0
@@ -99,7 +114,6 @@ for _ in $(seq 40); do
 done
 grep -q '\[kvw\] store.log imported' "$D/run.log" || fail "the host store.log was not imported"
 grep -q '\[kvw\] store provider=1' "$D/run.log" || fail "the lattice store is not the provider"
-if grep -q 'FLUXOR_STORE_DIR is set' "$D/run.log"; then fail "the host store came up"; fi
 echo "   imported through the group's log; lattice serves the storage contracts; no host store"
 got="$(nc_store_get "$STORE" /configmaps/default/kept)"
 stop
@@ -122,18 +136,18 @@ echo "   kept across the restart, the host log imported once"
 
 echo "== 6. the instance: a state directory of its own, reclaimed after stop =="
 # The unit gives the runtime its state directory (StateDirectory=, named
-# by FLUXOR_STATE_DIR): the instance lock lives there and the instance's
+# by its `--state-dir` flag): the instance lock lives there and the instance's
 # tag is a digest of it, so a restart is the same instance. And once the
 # runtime is gone, ExecStopPost collects what it left on the host,
 # privileged (`+`), through the net provider the package links into /usr/bin
 # (it made what is collected).
 SD="$(unit_val StateDirectory)"
-SDIR=""
-for kv in "${ENVV[@]}"; do [ "${kv%%=*}" = FLUXOR_STATE_DIR ] && SDIR="${kv#*=}"; done
+SDIR="$(rflag state-dir)"
 [ -n "$SD" ] || fail "the unit has no StateDirectory="
-[ "$SDIR" = "$(map "/var/lib/$SD")" ] || fail "FLUXOR_STATE_DIR ($SDIR) is not the unit's StateDirectory ($SD)"
+[ "$SDIR" = "$(map "/var/lib/$SD")" ] || fail "--state-dir ($SDIR) is not the unit's StateDirectory ($SD)"
 [ -f "$SDIR/instance.lock" ] || fail "the runtime did not hold its instance lock in $SDIR"
-grep -qx 'ExecStopPost=-+/usr/bin/fluxor-provider-net reclaim' "$UNIT" \
+# The reclaim names the runtime's state directory: the instance tag is its digest.
+grep -qx "ExecStopPost=-+/usr/bin/fluxor-provider-net reclaim --state-dir /var/lib/$SD" "$UNIT" \
   || fail "the unit does not reclaim its instance, privileged, after stop"
 grep -q '"${STAGING_ROOT}/usr/bin/fluxor-provider-net"' "$ROOT/packaging/debian/build.sh" \
   || fail "the package does not install /usr/bin/fluxor-provider-net, which ExecStopPost runs"
@@ -144,10 +158,10 @@ reclaim() { # reclaim [privileged]: the unit's ExecStopPost, in its environment
   # Privileged as `+` runs it, in a throwaway network namespace: the host's
   # own packet-policy tables are never touched.
   [ "${1:-}" = privileged ] && pre=(sudo -n unshare -n)
-  "${pre[@]}" env -u FLUXOR_STORE_DIR "${ENVV[@]}" FLUXOR_RUN_DIR="$D/run" RUST_LOG=warn "$RT" reclaim
+  "${pre[@]}" env "${ENVV[@]}" FLUXOR_LOG=warn "$RT" reclaim --state-dir "$SDIR" --run-dir "$D/run"
 }
 mkdir -p "$D/run"
-EXTRA=(FLUXOR_RUN_DIR="$D/run")
+EXTRA=(--runtime-flag=--run-dir="$D/run")
 start "$D/run3.log"
 rc=0; out="$(reclaim 2>&1)" || rc=$?
 [ "$rc" = 2 ] || fail "reclaim of a live instance exited $rc, not 2: $out"

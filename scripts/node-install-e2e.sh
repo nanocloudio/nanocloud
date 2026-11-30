@@ -8,9 +8,9 @@
 #      image fragments by their installed names), and the cluster.env
 #      postinst writes on a fresh install (extracted from postinst) — which
 #      says NANOCLOUD_PODS=1; the service's environment (nanocloud.service's
-#      Environment= and /etc/default/nanocloud) must not set
-#      FLUXOR_STORE_DIR, which would bring up a host store beside the
-#      graph's lattice one and replace it silently
+#      Environment= and /etc/default/nanocloud) sets no variable the
+#      runtime no longer reads: its settings are runtime flags, and a
+#      retired variable would be a setting silently dropped
 #   2. a worker's render of the same tree (NANOCLOUD_ROLE=node): the image
 #      pull is in it, and every record it writes — its requests, digests,
 #      manifests, blob markers, fetch queue — is under a prefix the node's
@@ -82,10 +82,10 @@ grep -qx 'NANOCLOUD_ROLE=plane' "$D/cluster.env" || fail "a fresh install is not
 echo "   cluster.env: $(grep -v '^#' "$D/cluster.env" | tr '\n' ' ')"
 # The unit's environment: its Environment= lines and /etc/default/nanocloud.
 SVC_ENV="$( { sed -n 's/^Environment=//p' "$DEB/nanocloud.service"; grep -E '^[A-Z_]+=' "$DEB/nanocloud.default"; } )"
-if printf '%s\n' "$SVC_ENV" | grep -q '^FLUXOR_STORE_DIR='; then
-  fail "the service's environment sets FLUXOR_STORE_DIR: a host store would replace the graph's"
+if printf '%s\n' "$SVC_ENV" | grep -Eq "^$NC_RETIRED_RUNTIME_ENV"; then
+  fail "the service's environment sets a variable the runtime no longer reads: $(printf '%s\n' "$SVC_ENV" | grep -E "^$NC_RETIRED_RUNTIME_ENV")"
 fi
-echo "   service environment: $(printf '%s\n' "$SVC_ENV" | cut -d= -f1 | tr '\n' ' ')(no FLUXOR_STORE_DIR)"
+echo "   service environment: $(printf '%s\n' "$SVC_ENV" | cut -d= -f1 | tr '\n' ' ')(no retired runtime variable)"
 
 # The node's own PKI (as postinst provisions it) and the registry's CA.
 nc_node_pki "$STORE"
@@ -237,7 +237,7 @@ echo "   https://registry.nanocloud.io:$REG_PORT (dialled at 127.0.0.1) serves n
 
 echo "== 5. the node runs: it registers itself, is Ready, and runs the Pod scheduled onto it =="
 WN_NO_NODE=1 wn_seed_identity
-env -C "$STORE" RUST_LOG=info "$FLUXOR_RUNTIME" \
+env -C "$STORE" FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 90 || fail "the store never answered"

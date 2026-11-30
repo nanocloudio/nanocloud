@@ -148,7 +148,7 @@ nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
 # separately — it is a property of the fan-out, not of this chain, and both
 # cases pass when each is the first request.
 drive() { # drive <url> -> "<code>|<body>"
-  RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   for _ in $(seq 80); do

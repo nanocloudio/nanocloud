@@ -282,7 +282,7 @@ done
 SEAL="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 run_plane() {
   env -C "$D/plane" FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_SEAL_KEY="$SEAL" \
-    RUST_LOG="${NC_LOG:-info}" \
+    FLUXOR_LOG="${NC_LOG:-info}" \
     "$FLUXOR_RUNTIME" --image "$D/plane/node.img" \
     >> "$D/plane/run.log" 2>&1 < /dev/null &
   PLANE_PID=$!
@@ -303,10 +303,9 @@ run_node() {
   # The ssh session (or the local sudo) is the runtime's parent: NODE_PID
   # waits on it.
   on_node "cd $D/node-a && exec env FLUXOR_SEAL_KEY=$SEAL \
-    FLUXOR_MOUNT_ROOT=$D/mnt \
-    FLUXOR_PROC_ALLOW='blkid mkfs fsck nbd-client blockdev' \
-    PATH=/usr/sbin:/sbin:/usr/bin:/bin RUST_LOG=${NC_LOG:-info} \
+    PATH=/usr/sbin:/sbin:/usr/bin:/bin FLUXOR_LOG=${NC_LOG:-info} \
     $NODE_RUNTIME --image $D/node-a/node.img \
+    --mount-root $D/mnt --proc-allow blkid,mkfs,fsck,nbd-client,blockdev \
     >> $D/node-a/run.log 2>&1 < /dev/null" < /dev/null &
   NODE_PID=$!
 }

@@ -95,7 +95,7 @@ PY
 
 boot() {
   PID=""
-  env RUST_LOG=info "$FLUXOR_RUNTIME" \
+  env FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >>"$D/run.log" 2>&1 &
   PID=$!
   for _ in $(seq 100); do

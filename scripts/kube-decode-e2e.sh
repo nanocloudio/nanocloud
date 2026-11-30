@@ -112,7 +112,7 @@ nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
 # keeps each assertion unambiguous rather than depending on request ordering.
 drive() { # drive <log> <curl args...>
   local log="$1"; shift
-  RUST_LOG=info "$FLUXOR_RUNTIME" \
+  FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$log" 2>&1 &
   RUNTIME_PID=$!
   for _ in $(seq 80); do

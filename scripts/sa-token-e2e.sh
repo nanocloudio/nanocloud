@@ -72,7 +72,7 @@ PY
 # vault has nowhere durable to keep the signing root, and step 6 would fail.
 SEAL="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 run() { # run <seconds>
-  FLUXOR_SEAL_KEY="$SEAL" RUST_LOG=warn timeout "$1" "$FLUXOR_RUNTIME" \
+  FLUXOR_SEAL_KEY="$SEAL" FLUXOR_LOG=warn timeout "$1" "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >>"$D/run.log" 2>&1 || true
 }
 count_puts() { # count_puts <key>

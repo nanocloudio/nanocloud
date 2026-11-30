@@ -36,7 +36,7 @@
 #
 # Each replica is read through its own redis edge (lattice's read surface:
 # a GET answers from that replica's store, by the store's own names). NC_KEEP=1
-# keeps the run's directory; NC_LOG sets the runtimes' RUST_LOG (default
+# keeps the run's directory; NC_LOG sets the runtimes' FLUXOR_LOG (default
 # warn).
 set -euo pipefail
 
@@ -263,7 +263,7 @@ for r in $REPLICAS; do
     || fail "the $r graph did not build"
 done
 start() { # start <replica>
-  env -C "$D/$1" RUST_LOG="${NC_LOG:-warn}" "$FLUXOR_RUNTIME" \
+  env -C "$D/$1" FLUXOR_LOG="${NC_LOG:-warn}" "$FLUXOR_RUNTIME" \
     --image "$D/$1/node.img" >>"$D/$1/run.log" 2>&1 &
   PID[$1]=$!
 }

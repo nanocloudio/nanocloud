@@ -148,7 +148,7 @@ sed -i 's|announce_path: "/authn-keys/sa"|announce_path: "/authn-keys/node"|' "$
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" >/dev/null || fail "graph did not build"
 
 echo "== 2. run it; wait for the API =="
-env -C "$STORE" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$STORE" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
@@ -415,7 +415,7 @@ MB3="$(printf '%s' "$MB" | sed -e 's/"name":"parent"/"name":"third"/' -e 's/"gra
 r="$(api "$D/tok.admin" - POST /apis/nanocloud.io/v1/managementbindings "$MB3")"
 want 201 "a third ManagementBinding" "$r"
 kill -9 "$RUNTIME_PID" 2>/dev/null || true; wait "$RUNTIME_PID" 2>/dev/null || true
-env -C "$STORE" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$STORE" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >>"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered after the restart"

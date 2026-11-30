@@ -114,7 +114,7 @@ YAML
 
 echo "== 3. run =="
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
-RUST_LOG=warn "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 sleep 5

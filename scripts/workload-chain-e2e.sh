@@ -77,7 +77,7 @@ echo "== 2. create ONE Deployment (replicas=2) — the only external write =="
 store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
 
 echo "== 3. run the workload chain; the cascade settles over the store =="
-RUST_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify the cascade: Deployment → ReplicaSet → Pods =="

@@ -4,7 +4,9 @@ description = "The encrypted-volume claim chain's mount actuator — a Mnt recor
 type = "Transformer"
 entry = "mod.rs"
 edition = "2021"
-hardware_targets = ["bcm2712", "linux"]
+# A Linux node, because its mounts are made through the node's host mount service (`host_mount`) and
+# its helpers run through the host command runner (`host_process`), which only the Linux platform serves.
+hardware_targets = ["linux"]
 
 # The privileged mount actuator of `volume_claim.plan` (docs/design/
 # encrypted-volumes.md, "The mount effect"). It decides nothing: the chain's
@@ -31,7 +33,7 @@ hardware_targets = ["bcm2712", "linux"]
 # The mount surface is the platform's (`host_mount`): the root, the block
 # device check and the nodev,nosuid flags are its policy. The tools run
 # through the process executor, so the node's grant must allow `blkid`,
-# `mkfs` and `fsck` (`FLUXOR_PROC_ALLOW`). One request at a time; a tool,
+# `mkfs` and `fsck` (the runtime's `--proc-allow`). One request at a time; a tool,
 # and the platform's mount or unmount, runs across steps and is polled,
 # never waited on.
 timer_class = "agnostic"

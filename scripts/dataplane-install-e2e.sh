@@ -20,7 +20,7 @@
 #        - web.default.svc.cluster.local resolves, through the node's DNS,
 #          to web's ClusterIP, and `curl http://web.default.svc.cluster.local/`
 #          is answered by the Pod — DNAT in the kernel (nft table
-#          fx_<instance>_proxy, the runtime's instance tag FLUXOR_INSTANCE);
+#          fx_<instance>_proxy, the runtime's instance tag, `--instance`);
 #        - web-named's ClusterIP:81 is answered too: the name resolved against
 #          the Pod's own ports;
 #        - `kubectl logs` of the Pod reads what it wrote, from the node's own
@@ -186,8 +186,8 @@ sudo -n mkdir -p "/etc/netns/$NS"
 printf 'nameserver %s\nsearch default.svc.cluster.local svc.cluster.local cluster.local\n' "$NODE_IP" \
   | sudo -n tee "/etc/netns/$NS/resolv.conf" >/dev/null
 WN_NO_NODE=1 wn_seed_identity
-$NSX env -C "$STORE" FLUXOR_INSTANCE="$TAG" FLUXOR_SEAL_KEY="$FLUXOR_SEAL_KEY" RUST_LOG=info \
-  "$FLUXOR_RUNTIME" --image "$D/node.img" >"$D/run.log" 2>&1 &
+$NSX env -C "$STORE" FLUXOR_SEAL_KEY="$FLUXOR_SEAL_KEY" FLUXOR_LOG=info \
+  "$FLUXOR_RUNTIME" --image "$D/node.img" --instance "$TAG" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 api() { # api <method> <path> [json-body] -> "<status>|<body>", inside the namespace
   $NSX python3 - "$PORT" "$D/token.admin" "$1" "$2" "${3:-}" <<'PY'

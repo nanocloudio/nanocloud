@@ -165,7 +165,7 @@ wal_put "/dataplane/edge/default/web" \
 
 echo "== 5. build config + module table, start the edge =="
 nc_build_workload "$ROOT" "$D/edge.yaml" "$D/node.img" "$D"
-RUST_LOG=warn "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 

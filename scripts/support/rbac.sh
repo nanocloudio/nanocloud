@@ -122,11 +122,11 @@ rbac_settle() {
   local rt="$1" img="$2" dir="$3" want="$4"; shift 4
   if [ -d "$dir/lattice" ]; then
     # The lattice store: run in its state directory, no host store.
-    (cd "$dir" && exec env RUST_LOG=warn "$rt" --image "$img" >"$dir/rbac-settle.log" 2>&1) &
+    (cd "$dir" && exec env FLUXOR_LOG=warn "$rt" --image "$img" >"$dir/rbac-settle.log" 2>&1) &
   else
     # The graph's own store, durable in <dir> (nc_build_workload's store
     # dir).
-    RUST_LOG=warn "$rt" --image "$img" >"$dir/rbac-settle.log" 2>&1 &
+    FLUXOR_LOG=warn "$rt" --image "$img" >"$dir/rbac-settle.log" 2>&1 &
   fi
   local pid=$! ok=0
   # A lattice store is read by copying it (lattice-store-dump), which

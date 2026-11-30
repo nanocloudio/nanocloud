@@ -74,7 +74,7 @@ nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 RUNTIME_PID=""
 trap 'kill $RUNTIME_PID 2>/dev/null || true; rm -rf "$D"' EXIT
 start() {
-  RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
 }

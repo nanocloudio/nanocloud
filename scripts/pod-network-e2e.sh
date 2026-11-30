@@ -11,7 +11,7 @@
 #   node-b  replica 1: the packaged worker, joined to node-a's authority
 #           (rig-join.sh, its slot's credential), its kubelet, its node_net
 #   Each runtime runs as root in its node's network domain, with a state
-#   directory and a registry of its own (FLUXOR_STATE_DIR, FLUXOR_RUN_DIR):
+#   directory and a registry of its own (`--state-dir`, `--run-dir`):
 #   two hosts. NetworkPolicy is left out (NANOCLOUD_NETPOLICY=0): a control
 #   plane that runs Pods with it asks lattice's store for more subscriptions
 #   than it holds (256, lattice store_provider.rs SUBSCRIPTIONS), and the
@@ -199,8 +199,8 @@ start() { # start <replica>: as root in its node's domain, a host of its own
   mkdir -p "$D/$1/vault"
   sudo -n ip netns exec "${NS[$1]}" sh -c 'd="$1"; shift; echo $$ > "$d/pid"; cd "$d"; exec env "$@"' sh "$D/$1" \
     FLUXOR_SEAL_KEY="${!seal}" \
-    FLUXOR_STATE_DIR="$D/$1/state" FLUXOR_RUN_DIR="$D/$1/run" \
-    RUST_LOG="${NC_LOG:-warn}" "$FLUXOR_RUNTIME" --image "$D/$1/node.img" \
+    FLUXOR_LOG="${NC_LOG:-warn}" "$FLUXOR_RUNTIME" --image "$D/$1/node.img" \
+    --state-dir "$D/$1/state" --run-dir "$D/$1/run" \
     >>"$D/$1/run.log" 2>&1 &
   for _ in $(seq 50); do [ -s "$D/$1/pid" ] && return 0; sleep 0.1; done
   fail "the $1 did not start"

@@ -115,7 +115,7 @@ store_put "/leases/long"   "owner=c;deadline=60000"
 
 echo "== 1. run 1.4 s: only the 1 s lease has expired =="
 T0=$(python3 -c 'import time;print(time.monotonic())')
-RUST_LOG=warn "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >>"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 sleep 1.4

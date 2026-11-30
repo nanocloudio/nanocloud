@@ -41,10 +41,16 @@ mkdir -p "${DEBIAN_DIR}"
 FLUXOR_DIR="${FLUXOR_DIR:-${REPO_ROOT}/../fluxor}"
 FLUXOR_CLI="${FLUXOR_DIR}/target/${FLUXOR_TARGET}/release/fluxor"
 FLUXOR_RUNTIME="${REPO_ROOT}/target/${FLUXOR_TARGET}/release/fluxor-linux"
-# The host providers the runtime starts beside itself: the node's network
-# (`linux_net`: sockets, routes, policy, workload addresses) and its PKCS#11
-# token custody. Found beside the runtime.
-FLUXOR_PROVIDERS=(fluxor-provider-net fluxor-provider-hsm)
+# The host providers the runtime starts beside itself, found beside it: every
+# one fluxor publishes, so any graph the node is given finds the provider its
+# host modules name — the network (`linux_net`: sockets, routes, policy,
+# workload addresses), PKCS#11 key custody, the window, audio playback, GPU,
+# terminal, input-event and raw-ethernet providers. A provider runs only when a
+# graph instantiates its module. The playback provider links ALSA's library
+# (Recommends: below), the others libc alone.
+FLUXOR_PROVIDERS=(fluxor-provider-net fluxor-provider-hsm fluxor-provider-window
+    fluxor-provider-playback fluxor-provider-gpu fluxor-provider-terminal
+    fluxor-provider-evdev fluxor-provider-eth)
 NANO_MODULES="${REPO_ROOT}/target/fluxor/${MODULE_ABI}/modules"
 FLUXOR_MODULES="${NANO_MODULES}"
 
@@ -170,6 +176,7 @@ Priority: optional
 Architecture: ${ARCH}
 Maintainer: Nanocloud Authors <support@nanocloud.io>
 Depends: systemd (>= 245), ca-certificates
+Recommends: libasound2t64 | libasound2
 Installed-Size: ${INSTALLED_SIZE}
 Description: Nanocloud — a fluxor-native Kubernetes control plane
  Nanocloud is a Kubernetes control plane composed entirely of fluxor PIC

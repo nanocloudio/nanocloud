@@ -80,7 +80,7 @@ PY
 
 run_runtime() { # run_runtime — boot the runtime over the seeded log for one window
   nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
-  RUST_LOG="${RUST_LOG:-warn}" timeout 2 "$FLUXOR_RUNTIME" \
+  FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 2 "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 || true
 }
 store_delete() { # store_delete <key> — append a tombstone (log op 2, no value)

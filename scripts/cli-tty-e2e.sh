@@ -44,7 +44,7 @@ a = termios.tcgetattr(sfd); a[3] |= (termios.ICANON | termios.ECHO); termios.tcs
 pid = os.fork()
 if pid == 0:
     os.setsid(); os.dup2(sfd, 0); os.dup2(sfd, 1); os.dup2(sfd, 2)
-    os.chdir(os.path.dirname(img)); os.environ["RUST_LOG"] = "error"
+    os.chdir(os.path.dirname(img)); os.environ["FLUXOR_LOG"] = "error"
     os.execv(rt, [rt, "--image", img, "--", "help"])
 os.close(sfd)
 out = b""

@@ -168,7 +168,7 @@ store_put "/hpa/default/api" '{"metadata":{"name":"api"},"spec":{"scaleTargetRef
 
 echo "== 2. one live run, polled =="
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D" >/dev/null
-RUST_LOG=warn "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >>"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 T0=$(date +%s%3N)

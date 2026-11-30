@@ -101,13 +101,14 @@ echo "== 2. the operator creates the Pod's volume: nanocloud:/default/volumes/pr
 REAL_HOME="$HOME"
 export FLUXOR_STORE="${FLUXOR_STORE:-${XDG_DATA_HOME:-$HOME/.local/share}/fluxor/store}"
 export HOME="$D/home" XDG_DATA_HOME="$D/home/data" XDG_STATE_HOME="$D/home/state"
-export FLUXOR_APPLETS="$D/home/applets.toml" FLUXOR_CA_BUNDLE="$D/ca.pem"
+export FLUXOR_APPLETS="$D/home/applets.toml"
 export FLUXOR_INSTALL_ROOT="${FLUXOR_INSTALL_ROOT:-$ROOT/../fluxor}"
 mkdir -p "$D/home/.config/loam"
 cp node.der "$D/home/.config/loam/client.der"
 cp node.key.der "$D/home/.config/loam/client.key.der"
 (cd "$ROOT" && timeout 600 fluxor install loam) > "$D/install.log" 2>&1 || fail "installing loam's applet: $(tail -3 "$D/install.log")"
-timeout 120 fluxor exec loam -- --admin "localhost:$LOAM_PORT" --capability "$D/node.cap" \
+# The test CA joins the applet's client trust for this run (`--ca`).
+timeout 120 fluxor exec --ca "$D/ca.pem" loam -- --admin "localhost:$LOAM_PORT" --capability "$D/node.cap" \
   volume create nanocloud /default/volumes/probe 1048576 32768 > "$D/vcreate.log" 2>&1 \
   || fail "volume create: $(tail -3 "$D/vcreate.log")"
 echo "   created (1 MiB, 32 KiB extents)"
@@ -221,7 +222,7 @@ PY2
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 5. run; wait for the API over TLS =="
-env -C "$STORE" RUST_LOG=info "$FLUXOR_RUNTIME" --image "$D/node.img" >"$D/run.log" 2>&1 &
+env -C "$STORE" FLUXOR_LOG=info "$FLUXOR_RUNTIME" --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 api() { # api <method> <path> [json-body] -> "<status>|<body>"

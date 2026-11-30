@@ -106,7 +106,7 @@ sed -i 's|announce_path: "/authn-keys/sa"|announce_path: "/authn-keys/node"|' "$
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 3. run it; wait for the API over TLS =="
-env -C "$STORE" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$STORE" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
@@ -226,7 +226,7 @@ UID0="$(uid_of web-0)"; UID1="$(uid_of web-1)"
 boot2() { # restart the runtime over the same store
   kill "$RUNTIME_PID" 2>/dev/null || true; wait "$RUNTIME_PID" 2>/dev/null || true; RUNTIME_PID=""
   "$@"
-  env -C "$STORE" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  env -C "$STORE" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >>"$D/run2.log" 2>&1 &
   RUNTIME_PID=$!
   nc_store_ready "$STORE" 60 || fail "the store never answered after the restart"

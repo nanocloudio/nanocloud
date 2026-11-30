@@ -35,7 +35,7 @@ kplane_up() {
   local seal
   seal="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   mkdir -p "$D/vault"
-  env -C "$STORE" FLUXOR_SEAL_KEY="$seal" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  env -C "$STORE" FLUXOR_SEAL_KEY="$seal" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   local join="" secret ca

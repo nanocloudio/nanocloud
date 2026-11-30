@@ -97,7 +97,7 @@ wal_put "/admit-req/a5" '{"verb":"create","resource":"jobs","ns":"default","obj"
 wal_put "/admit-req/a6" '{"verb":"create","resource":"pods","ns":"default","obj":{"spec":{"image":""}}}'
 
 echo "== 3. run the admission controller =="
-RUST_LOG=warn timeout 2.5 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 2.5 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify each admission decision =="

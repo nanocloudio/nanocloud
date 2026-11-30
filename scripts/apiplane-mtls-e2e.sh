@@ -158,7 +158,7 @@ echo "   settling the RBAC grant index"
 rbac_settle "$FLUXOR_RUNTIME" "$D/node.img" "$D" present "/rbac-g/peer:$ALICE_SVID/*|*|*|*|*"
 
 echo "== 5. start the graph =="
-env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 for _ in $(seq 80); do

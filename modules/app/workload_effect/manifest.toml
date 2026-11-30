@@ -4,7 +4,9 @@ description = "Chronicle connector for the workload contract — op records in, 
 type = "Transformer"
 entry = "mod.rs"
 edition = "2021"
-hardware_targets = ["bcm2712", "linux"]
+# A Linux node, because a sandbox's process, PTY and isolation are the host-process class
+# (`host_process`), which only the Linux platform serves.
+hardware_targets = ["linux"]
 
 # The workload seam as a connector — what `store_effect` is to the store.
 #

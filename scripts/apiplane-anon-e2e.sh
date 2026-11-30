@@ -103,7 +103,7 @@ run_case() { # run_case <graph> -> "<code>|<body>"
   nc_build_workload "$ROOT" "$1" "$D/node.img" >/dev/null
   rbac_settle "$FLUXOR_RUNTIME" "$D/node.img" "$D" present \
     '/rbac-g/system:anonymous/*|get|*|pods|*' >&2
-  env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   for _ in $(seq 80); do
@@ -161,7 +161,7 @@ g = open(p).read()
 open(p, "w").write(g)
 PY
 nc_build_workload "$ROOT" "$D/anon.yaml" "$D/node.img" >/dev/null
-env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 for _ in $(seq 80); do

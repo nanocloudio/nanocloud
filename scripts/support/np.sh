@@ -58,8 +58,8 @@ np_build() {
 
 np_run() { # np_run <seconds>
   mkdir -p "$D/np"
-  FLUXOR_NET_POLICY_DRYRUN="$D/np" RUST_LOG=warn timeout "$1" "$FLUXOR_RUNTIME" \
-    --image "$D/node.img" >>"$D/run.log" 2>&1 || true
+  FLUXOR_LOG=warn timeout "$1" "$FLUXOR_RUNTIME" \
+    --image "$D/node.img" --net-policy-dryrun "$D/np" >>"$D/run.log" 2>&1 || true
 }
 
 np_kernel_check() { # np_kernel_check <table> — the kernel accepts the rendered script

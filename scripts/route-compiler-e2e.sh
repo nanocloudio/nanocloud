@@ -101,7 +101,7 @@ PY
 }
 
 run_compiler() {
-  RUST_LOG=warn \
+  FLUXOR_LOG=warn \
     timeout 2.5 "$FLUXOR_RUNTIME" --image "$D/node.img" \
     >"$D/run.log" 2>&1 || true
 }

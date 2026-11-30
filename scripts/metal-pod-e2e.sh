@@ -69,7 +69,7 @@ store_put "/pod-specs/pm-ok"   "graph=probe;desired=running;restart=never;grace=
 store_put "/pod-specs/pm-none" "graph=absent;desired=running;restart=never;grace=0"
 
 echo "== 3. run =="
-RUST_LOG="${RUST_LOG:-warn}" timeout 6 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 6 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify =="

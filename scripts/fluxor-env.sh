@@ -20,6 +20,13 @@
 
 NC_HOST_TRIPLE="${NC_HOST_TRIPLE:-aarch64-unknown-linux-gnu}"
 
+# The environment variables the runtime no longer reads (an ERE, anchored by
+# the caller): each became a `fluxor-linux` flag (`--state-dir`, `--mount-root`,
+# `--run-dir`, `--instance`, `--plan`, `--cgroup-root`, `--proc-allow`, …), a
+# graph-declared `trust_store` (the CA bundle), or went with fluxor's host
+# store. A unit or environment file setting one has a setting silently dropped.
+NC_RETIRED_RUNTIME_ENV='FLUXOR_(STORE_DIR|STATE_DIR|MOUNT_ROOT|RUN_DIR|INSTANCE|PLAN|TUNABLE_DIR|NET_POLICY_DRYRUN|FACTS_DIR|HOST_CGROUP_ROOT|PARAM_STORE|DRAIN_MS|PROC_[A-Z_]+|EXEC|EXEC_LOG_STDERR|CA_BUNDLE)='
+
 # nc_fluxor_runtime <project-root>
 #   Print the synced runtime path, running `fluxor sync` once if it is
 #   not materialised yet. Fails (non-zero, message on stderr) if sync
@@ -182,9 +189,7 @@ export FLUXOR_SEAL_KEY="${FLUXOR_SEAL_KEY:-$(printf '%064x' 7)}"
 #
 # The packaged control-plane graphs keep their store in lattice
 # (`kv_state_worker_store`): the runtime runs IN the state directory
-# (`store_dir: lattice`, `import_log: store.log`, both relative), with NO
-# FLUXOR_STORE_DIR — a lattice store that refused to start would otherwise
-# be replaced, silently, by the host store. Seeding stays what it was
+# (`store_dir: lattice`, `import_log: store.log`, both relative). Seeding stays what it was
 # (append to `$D/store.log`: the store imports what was appended at its
 # next start); a single store is read back through `lattice-store-dump`,
 # the lattice store's own reader, a replicated one live (below).
@@ -365,7 +370,7 @@ YAML
       >/dev/null || return 1
   fi
   mkdir -p "$dir/lattice"
-  env -C "$dir" RUST_LOG=warn "${FLUXOR_RUNTIME:-$(nc_fluxor_runtime "$root")}" \
+  env -C "$dir" FLUXOR_LOG=warn "${FLUXOR_RUNTIME:-$(nc_fluxor_runtime "$root")}" \
     --image "$dir/reader.img" >>"$dir/reader.log" 2>&1 &
   pid=$!
   local end=$((SECONDS + 30))
@@ -458,8 +463,9 @@ nc_store_keys() {
 # nc_freezer_unavailable
 #   Whether this host can do what the Linux workload backend's PAUSE does —
 #   and, when it cannot, why, on stdout (empty when it can). The backend makes
-#   a child cgroup of the runtime's own (`FLUXOR_HOST_CGROUP_ROOT`, else the
-#   cgroup /proc/self/cgroup names), moves the container into it (falling back
+#   a child cgroup of the runtime's own (its `--cgroup-root`, else the cgroup
+#   /proc/self/cgroup names; the probe asks of the latter, as a runtime given
+#   no `--cgroup-root` does), moves the container into it (falling back
 #   to a threaded child under a threaded root) and writes `cgroup.freeze`;
 #   this does exactly that with a throwaway sleeper. Asked of the host, not of
 #   `id -u`: root in a user namespace can freeze in a cgroup its own uid was
@@ -468,13 +474,9 @@ nc_store_keys() {
 nc_freezer_unavailable() {
   [ -r /sys/fs/cgroup/cgroup.controllers ] || { echo "no cgroup2 mount at /sys/fs/cgroup"; return 0; }
   local base rel cg pid why=""
-  if [ -n "${FLUXOR_HOST_CGROUP_ROOT:-}" ]; then
-    base="$FLUXOR_HOST_CGROUP_ROOT"
-  else
-    rel="$(sed -n 's/^0:://p' /proc/self/cgroup)"
-    [ -n "$rel" ] || { echo "no unified-hierarchy line in /proc/self/cgroup"; return 0; }
-    base="/sys/fs/cgroup${rel%/}"
-  fi
+  rel="$(sed -n 's/^0:://p' /proc/self/cgroup)"
+  [ -n "$rel" ] || { echo "no unified-hierarchy line in /proc/self/cgroup"; return 0; }
+  base="/sys/fs/cgroup${rel%/}"
   cg="$base/nc-freeze-probe.$$"
   mkdir "$cg" 2>/dev/null || { echo "cannot create a child cgroup of $base (uid $(id -u); not delegated to it)"; return 0; }
   sleep 30 & pid=$!

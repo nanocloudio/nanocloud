@@ -46,7 +46,7 @@ echo "       pod-lifecycle and probe CHAINS, every engine attesting its timer_cl
 
 echo "== 2. relaxation: boot idle (empty store), measure voluntary context switches =="
 : > "$D/store.log"
-RUST_LOG=warn "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 PID=$!
 sleep "$WARMUP"

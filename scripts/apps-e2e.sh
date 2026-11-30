@@ -109,7 +109,7 @@ else
 fi
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 boot() {
-  env -C "$STORE" RUST_LOG=info "$FLUXOR_RUNTIME" \
+  env -C "$STORE" FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   nc_store_ready "$STORE" 60 || fail "the store never answered"

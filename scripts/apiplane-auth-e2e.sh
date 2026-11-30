@@ -223,7 +223,7 @@ nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
 # exactly one request per run there too. A fresh instance per case keeps each
 # assertion unambiguous.
 drive() { # drive <auth-header-or-empty> -> "<code>|<body>"
-  RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   for _ in $(seq 80); do
@@ -282,7 +282,7 @@ echo "== 8. a token the LIVE issuer mints (sa_token chain -> kagi token_mint) is
 store_put "/token-req/live" "$(printf 'ns=team;sa=deployer' | xxd -p | tr -d '\n')"
 nc_build_workload "$ROOT" "$ROOT/packaging/debian/fluxor-sa-token.yaml" "$D/sat-node.img" "$D"
 SEAL="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
-FLUXOR_SEAL_KEY="$SEAL" RUST_LOG=warn timeout 4 "$FLUXOR_RUNTIME" \
+FLUXOR_SEAL_KEY="$SEAL" FLUXOR_LOG=warn timeout 4 "$FLUXOR_RUNTIME" \
   --image "$D/sat-node.img" >>"$D/run.log" 2>&1 || true
 LIVE="$(python3 - "$D/store.log" <<'PY'
 import struct, sys

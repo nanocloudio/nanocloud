@@ -97,7 +97,7 @@ store_put "/pods/default/keep1"             "image=y"
 store_put "/configmaps/default/keep2"       "k=w"
 
 echo "== 3. run the namespace GC =="
-RUST_LOG="${RUST_LOG:-warn}" timeout 2.5 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 2.5 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify the doomed namespace was swept + finalized =="

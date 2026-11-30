@@ -256,10 +256,10 @@ PY
 # nc_build_workload's store dir), in the background.
 ip_boot() {
   if [ "${IP_SUDO:-0}" = 1 ]; then
-    sudo -n env RUST_LOG=warn "$FLUXOR_RUNTIME" \
+    sudo -n env FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
       --image "$D/node.img" >>"$D/run.log" 2>&1 &
   else
-    env RUST_LOG=warn "$FLUXOR_RUNTIME" \
+    env FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
       --image "$D/node.img" >>"$D/run.log" 2>&1 &
   fi
   IP_RUNTIME=$!

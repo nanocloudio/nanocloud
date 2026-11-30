@@ -87,7 +87,7 @@ store_put "/webhooks/default/no-cont"   "path=/hook;containers=0"
 store_put "/webhooks/default/no-hmac"   "path=/hook;has_secret=1;secret_name=s;secret_key=k;containers=1"
 
 echo "== 3. run the validator =="
-RUST_LOG=warn timeout 2.5 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 2.5 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify each webhook's computed status =="
@@ -134,7 +134,7 @@ with os.fdopen(fd, "r+b") as f:
         f.write(struct.pack("<QBHI", last, 1, len(key), len(val)) + key + val)
     f.flush(); os.fsync(f.fileno())
 PY
-RUST_LOG=warn timeout 6 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 6 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >>"$D/run.log" 2>&1 || true
 missing=0
 for i in $(seq 0 $((N-1))); do

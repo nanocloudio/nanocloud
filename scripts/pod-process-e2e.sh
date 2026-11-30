@@ -198,8 +198,8 @@ nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" >/dev/null
 echo "== 4. run it as root, with a secret in its environment; a delegated cgroup base =="
 sudo -n mkdir -p "$CG"
 sudo -n env -C "$STORE" NC_E2E_SENTINEL=runtime-secret FLUXOR_SEAL_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-  FLUXOR_HOST_CGROUP_ROOT="$CG" RUST_LOG=info "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" >"$D/run.log" 2>&1 &
+  FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
+  --image "$D/node.img" --cgroup-root "$CG" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 90 || fail "the store never answered"
 r=""

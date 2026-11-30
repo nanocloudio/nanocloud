@@ -115,8 +115,8 @@ grep -q "type: volume_files" "$D/graph.yaml" || fail "the node has no volume cha
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 4. run it; wait for the API over TLS =="
-env -C "$STORE" FLUXOR_MOUNT_ROOT="$D/mnt" RUST_LOG=info "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" >"$D/run.log" 2>&1 &
+env -C "$STORE" FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
+  --image "$D/node.img" --mount-root "$D/mnt" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 for _ in $(seq 60); do

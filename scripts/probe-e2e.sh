@@ -156,7 +156,7 @@ store_put "/pod-specs/pod-startfail" "cmd=/bin/sleep 60;desired=running;restart=
 store_put "/pod-probes/pod-startfail" "sp_cmd=/bin/false;sp_period=1;sp_timeout=2;sp_fail=2;sp_succ=1;lp_cmd=/bin/true;lp_period=1;lp_timeout=2;lp_fail=1;lp_succ=1"
 
 echo "== 3. run the pipeline (probe cadence ~1s; liveness kill + backoff ~4s) =="
-RUST_LOG="${RUST_LOG:-warn}" timeout 14 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 14 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. readiness: /probe-status/pod-ready flips ready 0→1 =="

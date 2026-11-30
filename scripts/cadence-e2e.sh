@@ -53,7 +53,7 @@ measure_idle() {
     echo "FAIL: fluxor build failed for $graph" >&2; tail -20 "$D/build.log" >&2; rm -rf "$D"; return 1
   fi
   : > "$D/store.log"   # empty store => scheduler idles after cold-start
-  RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >"$D/run.log" 2>&1 &
   local pid=$!
   sleep "$WARMUP"

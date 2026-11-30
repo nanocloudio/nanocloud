@@ -76,12 +76,12 @@ free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",
 
 run_node() { # run_node <as: root|user> <port>
   graph "$2" "$D/node-$1.yaml"
-  local env=(FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_MOUNT_ROOT="$D/mnt"
-             FLUXOR_PROC_ALLOW="blkid mkfs fsck" PATH="/usr/sbin:/sbin:$PATH" HOME="$HOME")
+  local env=(FLUXOR_PROJECT_ROOT="$ROOT" PATH="/usr/sbin:/sbin:$PATH" HOME="$HOME")
+  local flags=(--runtime-flag=--mount-root="$D/mnt" --runtime-flag=--proc-allow=blkid,mkfs,fsck)
   if [ "$1" = root ]; then
-    sudo -n env "${env[@]}" "$(command -v fluxor)" run "$D/node-$1.yaml" > "$D/node.log" 2>&1 < /dev/null &
+    sudo -n env "${env[@]}" "$(command -v fluxor)" run "$D/node-$1.yaml" "${flags[@]}" > "$D/node.log" 2>&1 < /dev/null &
   else
-    env "${env[@]}" fluxor run "$D/node-$1.yaml" > "$D/node.log" 2>&1 < /dev/null &
+    env "${env[@]}" fluxor run "$D/node-$1.yaml" "${flags[@]}" > "$D/node.log" 2>&1 < /dev/null &
   fi
   NODE_PID=$!
 }

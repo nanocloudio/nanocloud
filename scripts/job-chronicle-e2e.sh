@@ -76,7 +76,7 @@ jq_() { python3 -c 'import json,sys; o=json.loads(sys.argv[1] or "null"); print(
 python3 "$ROOT/scripts/extract-fixture.py" "$D/graph.yaml" - jb_ gc_job_ >/dev/null
 run() { # run <seconds>
   nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D" >/dev/null
-  RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   sleep "$1"

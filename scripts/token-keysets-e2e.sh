@@ -145,7 +145,7 @@ PY
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" >/dev/null || fail "graph did not build"
 
 echo "== 3. run it; wait for the API =="
-env -C "$STORE" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$STORE" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"

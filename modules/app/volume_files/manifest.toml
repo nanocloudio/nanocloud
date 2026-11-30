@@ -4,12 +4,14 @@ description = "A Pod's own volumes on its node — emptyDir, ConfigMap and Secre
 type = "Transformer"
 entry = "mod.rs"
 edition = "2021"
-hardware_targets = ["bcm2712", "linux"]
+# A Linux node, because it makes a Pod's volume directories through the node's host mount service
+# (`host_mount`), which only the Linux platform serves.
+hardware_targets = ["linux"]
 
 # The volumes a Pod brings itself rather than claims (volume.plan, from
 # pod_resolve's list): each is a directory of the Pod's own on this node,
 # `<mount root>/<root>/<pod uid>/volumes/<volume>` (the mount root is the
-# platform's, `host_mount` ROOT: `FLUXOR_MOUNT_ROOT`), bound into every
+# platform's, `host_mount` ROOT: the runtime's `--mount-root`), bound into every
 # container of the Pod that mounts it — one directory per Pod, whichever
 # container asks first, kept across its containers' restarts and removed
 # once the Pod is gone, as upstream's kubelet keeps them under its pods

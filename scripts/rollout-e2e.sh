@@ -48,7 +48,7 @@ PY
 # The store is this node's replica: read between runs, as that replica.
 store_last() { nc_replica_get "$D" "$1"; }
 
-run() { env -C "$D" RUST_LOG=warn timeout 5 "$FLUXOR_RUNTIME" \
+run() { env -C "$D" FLUXOR_LOG=warn timeout 5 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true; }
 
 echo "== 1. build config + module table =="

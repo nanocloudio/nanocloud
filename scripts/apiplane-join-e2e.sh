@@ -73,7 +73,7 @@ put_text "/join/$SECRET" "$ANSWER"
 
 sed 's/port: 7444/port: '"$PORT"'/' "$GRAPH" >"$D/shipped.yaml"
 nc_build_workload "$ROOT" "$D/shipped.yaml" "$D/node.img" >/dev/null || fail "graph did not build"
-env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 for _ in $(seq 80); do

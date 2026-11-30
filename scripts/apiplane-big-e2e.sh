@@ -182,7 +182,7 @@ rbac_settle "$FLUXOR_RUNTIME" "$D/node.img" "$D" present \
   '/rbac-g/system:serviceaccount:default:lister/*|list|*|pods|*'
 
 echo "== 3. start ONE runtime and hold it for the whole test =="
-env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 for _ in $(seq 80); do
@@ -521,7 +521,7 @@ echo "   /~tomb-at/configmaps/default/big2: its end, indexed apart: $AT"
 # of the restart, never waits out the previous run's uptime.
 kill "$RUNTIME_PID" 2>/dev/null || true
 wait "$RUNTIME_PID" 2>/dev/null || true
-env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >>"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 RESTARTED=$SECONDS

@@ -58,7 +58,7 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/nc-dprt-XXXXXX")"
 chmod 755 "$D"
 DA="$D/a"; DB="$D/b"
 mkdir -p "$DA" "$DB"
-# The nodes' host registry (FLUXOR_RUN_DIR): the runtimes run as root, and
+# The nodes' host registry (`--run-dir`): the runtimes run as root, and
 # the registry refuses a directory another user owns or may write.
 sudo -n install -d -m 0755 "$D/run"
 P="ncrt$$"
@@ -227,8 +227,8 @@ on "$DA" seed
 
 # start <dir> <ns> <tag>: the node's runtime, as root in its namespace.
 start() {
-  in_ns "$2" env FLUXOR_INSTANCE="$3" FLUXOR_RUN_DIR="$D/run" RUST_LOG="${NC_RUST_LOG:-warn}" \
-    "$FLUXOR_RUNTIME" --image "$1/node.img" >>"$1/run.log" 2>&1 &
+  in_ns "$2" env FLUXOR_LOG="${NC_LOG:-warn}" \
+    "$FLUXOR_RUNTIME" --image "$1/node.img" --instance "$3" --run-dir "$D/run" >>"$1/run.log" 2>&1 &
 }
 stop() { # stop <dir>
   sudo -n pkill -f "$1/[n]ode.img" 2>/dev/null || true

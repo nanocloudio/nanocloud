@@ -70,7 +70,7 @@ echo "== 3. run the whole control plane; the cascade settles over the store =="
 # The store is lattice's: the runtime runs in the state directory, which the
 # store (lattice/) and the seeded host log (store.log, imported) are in.
 nc_lattice_prepare "$D"
-env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$D" || fail "the store never answered"

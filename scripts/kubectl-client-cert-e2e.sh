@@ -129,7 +129,7 @@ TLS
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 rbac_settle "$FLUXOR_RUNTIME" "$D/node.img" "$D" present "/rbac-g/$OP/*|*|*|*|*"
 
-env -C "$D" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$D" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 for _ in $(seq 80); do

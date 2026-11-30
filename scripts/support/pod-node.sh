@@ -180,7 +180,7 @@ PY
 
 # pn_render: the node's graph at $D/graph.yaml (image $D/node.img), its
 # API on $PORT, its Pods' own volumes under $D/mnt/pods (volume_files' root,
-# `pods`, under the platform's mount root: pn_run's FLUXOR_MOUNT_ROOT). PN_TOMB_MS: how long a
+# `pods`, under the platform's mount root: pn_run's `--mount-root`). PN_TOMB_MS: how long a
 # deleted Pod's tomb (and so its node's records) stays — the API's delete
 # (se_probe) and the kubelet's final one (ps_rput) — when not the default.
 # The node keeps its own lease, as nanocloud-graph.sh gives a node that runs
@@ -271,14 +271,13 @@ PY
 
 # pn_run: the node, as root (pivot_root, setuid, cgroups, its Pods' volumes
 # under the mount root $D/mnt), with a delegated cgroup base at $CG; its pid
-# in RUNTIME_PID. The process executor allows `chmod` alone: an emptyDir
-# without fsGroup is the one mode no platform op sets.
+# in RUNTIME_PID. It allows no node command (no `--proc-allow`): every
+# volume's mode is set by the platform's `host_mount`, as on a node.
 pn_run() {
   sudo -n mkdir -p "$CG" "$D/mnt"
   sudo -n env -C "$STORE" FLUXOR_SEAL_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-    FLUXOR_MOUNT_ROOT="$D/mnt" \
-    FLUXOR_HOST_CGROUP_ROOT="$CG" RUST_LOG=info "$FLUXOR_RUNTIME" \
-    --image "$D/node.img" >"$D/run.log" 2>&1 &
+    FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
+    --image "$D/node.img" --mount-root "$D/mnt" --cgroup-root "$CG" >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   nc_store_ready "$STORE" 90 || fail "the store never answered"
   local r=""

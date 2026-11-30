@@ -494,7 +494,7 @@ below it is debt — it is the platform working as designed.
 | `storage.object` | `0x0F` | keyed byte values, CAS, ranged read, delete — a module's (`store`, lattice's `kv_state_worker_store`) the graph composes |
 | `storage.namespace` | `0x0E` | prefix LIST with cursor, change SUBSCRIBE (an event ring), paged CHANGES since a revision — the same module's |
 | `workload` | `0x17` | isolated workload lifecycle: typed CREATE header (identity, posture, resource intents) + a backend-opaque options envelope; CREATE/START/SIGNAL/WAIT/DESTROY/PAUSE/RESUME, LOOKUP and the node's owner facts (OWNERS) |
-| `host_process` | `0x18` | a host-process workload's output, exec and TTY, through its workload handle; a command the node runs itself (`PROC_*`, the `host_process.exec` grant and the operator's `FLUXOR_PROC_ALLOW`) |
+| `host_process` | `0x18` | a host-process workload's output, exec and TTY, through its workload handle; a command the node runs itself (`PROC_*`, the `host_process.exec` grant and the operator's `--proc-allow`) |
 | `fs` | `0x0D` | files — the blob cache `http_fetch` lands image layers in; a workload's own root through the node's `owner_fs` layer |
 | `net_route` / `net_policy` | `0x16` / `0x15` | the node's segments, peer routes and held addresses, and its packet policy as tables, replaced whole — served by the node's net provider (`linux_net` on Linux, `ip` on metal), which reports what took effect |
 | `host_mount` | `0x19` | the host's mount table: a filesystem mounted and unmounted where a claim asks for it |

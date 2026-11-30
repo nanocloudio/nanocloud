@@ -126,7 +126,7 @@ store_put "/pod-specs/ok-key"  "graph=okey;desired=running;restart=never;grace=0
 store_put "/pod-specs/ok-bare" "graph=bare;desired=running;restart=never;grace=0"
 
 echo "== 4. run =="
-RUST_LOG="${RUST_LOG:-info}" timeout 8 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG="${FLUXOR_LOG:-info}" timeout 8 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 5. verify =="

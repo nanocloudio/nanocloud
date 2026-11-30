@@ -171,9 +171,11 @@ SEAL="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 nc_store_graph "$D/volumes.yaml" "$D/store" "$D/volumes.node.yaml" || fail "the store did not compose"
 run_node() {
   sudo -n env FLUXOR_PROJECT_ROOT="$ROOT" FLUXOR_SEAL_KEY="$SEAL" \
-    FLUXOR_MOUNT_ROOT="$D/mnt" FLUXOR_PROC_ALLOW="blkid mkfs fsck nbd-client blockdev" \
     PATH="/usr/sbin:/sbin:$PATH" HOME="$HOME" \
-    "$(command -v fluxor)" run "$D/volumes.node.yaml" >> "$D/node.log" 2>&1 < /dev/null &
+    "$(command -v fluxor)" run "$D/volumes.node.yaml" \
+    --runtime-flag=--mount-root="$D/mnt" \
+    --runtime-flag=--proc-allow=blkid,mkfs,fsck,nbd-client,blockdev \
+    >> "$D/node.log" 2>&1 < /dev/null &
   NODE_PID=$!
 }
 

@@ -331,7 +331,7 @@ terminal() { # terminal <uid>: Succeeded / Failed / ""
   esac
 }
 run_until_done() { # run_until_done <uid>... — the graph (as root: pivot_root) until each terminates
-  sudo -n env RUST_LOG=warn "$FLUXOR_RUNTIME" \
+  sudo -n env FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
     --image "$D/node.img" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   local i u left

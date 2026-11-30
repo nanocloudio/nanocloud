@@ -85,7 +85,7 @@ store_put "/pods/default/pod-d" '{"metadata":{"name":"pod-d"},"spec":{"container
 store_put "/pods/default/pod-z" '{"metadata":{"name":"pod-z"},"spec":{"nodeName":"node-3","containers":[{"image":"x"}]}}'  # already bound
 
 echo "== 3. run the scheduler =="
-RUST_LOG=warn timeout 2.5 "$FLUXOR_RUNTIME" \
+FLUXOR_LOG=warn timeout 2.5 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify the least-loaded spread (byte-ordered ties → lower node) =="

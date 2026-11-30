@@ -84,7 +84,7 @@ nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 echo "== 2. spawn the graph exactly as ControlPlaneRuntime::ensure_running does =="
 # The store directory is the runtime's working directory (the graph's lattice
 # store is the sole writer); pidfile in state_root.
-env -C "$STORE" RUST_LOG=warn "$FLUXOR_RUNTIME" \
+env -C "$STORE" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$STATE/control-plane.log" 2>&1 &
 RUNTIME_PID=$!
 echo "$RUNTIME_PID" >"$STATE/control-plane.pid"
