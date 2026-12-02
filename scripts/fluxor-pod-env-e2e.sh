@@ -115,8 +115,14 @@ grep -q "type: volume_files" "$D/graph.yaml" || fail "the node has no volume cha
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 4. run it; wait for the API over TLS =="
+# The Pod's hostPath volume ($D/pv) and its own volumes ($D/mnt) are the
+# volume provider's roots (--volume-root, each named: naming one replaces the
+# mount-root default), and lie beneath
+# the workload provider's source root; image trees are built under
+# $D/rootfs, which the spawner makes.
 env -C "$STORE" FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" --mount-root "$D/mnt" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" --mount-root "$D/mnt" --tree-root "$D/rootfs" --workload-source-root "$D" \
+  --volume-root "$D/mnt" --volume-root "$D/pv" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 for _ in $(seq 60); do

@@ -5,11 +5,6 @@
 //! See `manifest.toml` for the wire layouts and the rationale.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -18,13 +13,25 @@ use fluxor_abi as abi;
 
 use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
-include!("../_shared/store.rs");
-include!("../_shared/json.rs");
-include!("../_shared/exchange_call.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod exchange_call {
+    use super::*;
+    include!("../_shared/exchange_call.rs");
+}
+pub use exchange_call::*;
 
 // kagi owns the encoding its authority speaks.
 #[path = "../../../target/fluxor/kagi-common/b64.rs"]
-mod b64;
+pub mod b64;
 
 // The control-plane store (storage.object 0x14, storage.namespace 0x13), as
 // `_shared/store.rs` expects its includer to name them.
@@ -134,6 +141,11 @@ struct State {
     device_len: u8,
     dns: [u8; PARAM_MAX],
     dns_len: u8,
+    /// `ip`: IPv4 addresses (comma-separated) the first identity's
+    /// certificate names beside `dns`, as iPAddress SANs: the API as a
+    /// client reaching it by address checks it.
+    ip: [u8; PARAM_MAX],
+    ip_len: u8,
     join: u8,
     join_ns: [u8; PARAM_MAX],
     join_ns_len: u8,
@@ -279,6 +291,8 @@ mod params_def {
             => |s, d, len| { set(&mut s.extra[1].device, &mut s.extra[1].device_len, d, len); };
         19, id3_dns, str, 0
             => |s, d, len| { set(&mut s.extra[1].dns, &mut s.extra[1].dns_len, d, len); };
+        20, ip, str, 0
+            => |s, d, len| { set(&mut s.ip, &mut s.ip_len, d, len); };
         10, remote, str, 0
             => |s, d, len| { set(&mut s.remote, &mut s.remote_len, d, len); };
         // A blob, from a file (`bearer: "${file:<path>}"`): a credential is
@@ -389,10 +403,6 @@ fn spki_of(cert: &[u8]) -> Option<&[u8]> {
 
 fluxor_rt::module_facts! { state: State }
 
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
-
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
 /// instance arena and syscall table; `params` is the config TLV blob (may be
@@ -426,6 +436,7 @@ pub unsafe extern "C" fn module_new(
     s.point_owed = 0;
     s.chain_len = 0;
     s.cur = 0;
+    s.ip_len = 0;
     for e in s.extra.iter_mut() {
         e.subject_len = 0;
         e.tenant_len = 0;
@@ -590,6 +601,7 @@ unsafe fn ask_certificate(s: &mut State, sys: &SyscallTable) {
         &s.tenant[..s.tenant_len as usize],
         &s.device[..s.device_len as usize],
         &s.dns[..s.dns_len as usize],
+        &s.ip[..s.ip_len as usize],
         &mut body,
     ) else {
         return;
@@ -616,6 +628,7 @@ unsafe fn ask_extra(s: &mut State, sys: &SyscallTable, k: usize) {
             &e.tenant[..e.tenant_len as usize],
             &e.device[..e.device_len as usize],
             &e.dns[..e.dns_len as usize],
+            b"",
             &mut body,
         )
     };
@@ -634,14 +647,15 @@ unsafe fn ask_extra(s: &mut State, sys: &SyscallTable, k: usize) {
 }
 
 /// The certificate request for a point: `{"subject","tenant","device",
-/// "public_key"[,"dns"]}` (`public_key` base64url; no `dns` asked for, the
-/// member is left out rather than sent empty). Its length.
+/// "public_key"[,"dns"][,"ip"]}` (`public_key` base64url; no `dns` or `ip`
+/// asked for, the member is left out rather than sent empty). Its length.
 fn cert_body(
     point: &[u8; POINT],
     subject: &[u8],
     tenant: &[u8],
     device: &[u8],
     dns: &[u8],
+    ip: &[u8],
     body: &mut [u8],
 ) -> Option<usize> {
     let mut key = [0u8; 96];
@@ -657,6 +671,10 @@ fn cert_body(
     if !dns.is_empty() {
         at = put(body, at, b"\",\"dns\":\"")?;
         at = put(body, at, dns)?;
+    }
+    if !ip.is_empty() {
+        at = put(body, at, b"\",\"ip\":\"")?;
+        at = put(body, at, ip)?;
     }
     put(body, at, b"\"}")
 }
@@ -1049,7 +1067,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
                 return;
             }
             if st.waiting() {
-                return; // not answered yet (`EAGAIN`): asked next step
+                return; // not answered yet (`RETRY`): asked next step
             }
             if present {
                 s.decl_i += 1;
@@ -1091,7 +1109,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
                 return;
             }
             if st.waiting() {
-                return; // not answered yet (`EAGAIN`), not absent
+                return; // not answered yet (`RETRY`), not absent
             }
             match got {
                 Some(n) if val[..n].starts_with(b"token=") && n - 6 <= TOKEN_MAX => {
@@ -1458,7 +1476,7 @@ unsafe fn ask_token(s: &mut State, sys: &SyscallTable) {
     let st = Store::plain(sys, &s.nag);
     let now = dev_millis(sys);
     let present = exists(&st, &key[..kl]);
-    // A probe not answered yet (`EAGAIN`), or refused, asks nothing: asked
+    // A probe not answered yet (`RETRY`), or refused, asks nothing: asked
     // again later.
     if !present && !st.stopped() && (s.wrote_at == 0 || now - s.wrote_at >= REASK_MS) {
         s.wrote_at = now;

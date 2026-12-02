@@ -1,10 +1,5 @@
 //! A Pod's own volumes on its node. See `manifest.toml` for the wire.
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -16,30 +11,44 @@ use fluxor_rt::*;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
-const OBJ_HEAD: u32 = abi::registry::storage_object::HEAD;
 const OBJ_RANGE_GET: u32 = abi::registry::storage_object::RANGE_GET;
 const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
-const MAX_VALUE: usize = 4096;
 
-include!("../_shared/store.rs");
-include!("../_shared/json.rs");
-include!("../_shared/pathmod.rs");
-include!("../_shared/poddns.rs");
-include!("../_shared/podres.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod pathmod {
+    use super::*;
+    include!("../_shared/pathmod.rs");
+}
+pub use pathmod::*;
+pub mod poddns {
+    use super::*;
+    include!("../_shared/poddns.rs");
+}
+pub use poddns::*;
+pub mod podres {
+    use super::*;
+    include!("../_shared/podres.rs");
+}
+pub use podres::*;
 
 const FS_CLOSE: u32 = abi::registry::fs::CLOSE;
 const FS_OPENDIR: u32 = abi::registry::fs::OPENDIR;
 const FS_READDIR: u32 = abi::registry::fs::READDIR;
 const FS_MKDIR: u32 = abi::registry::fs::MKDIR;
 const FS_READLINK: u32 = abi::registry::fs::READLINK;
-const EAGAIN: i32 = -11;
-const EINPROGRESS: i32 = -36;
-const ENOENT: i32 = -2;
 
-const CHAN_EINVAL: i32 = -22;
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
 const REC: usize = 8192;
@@ -87,6 +96,11 @@ struct State {
     mroot_len: u8,
     /// `host_mount::CAPS` (-1 until asked).
     privs: i32,
+    /// The node's volumes' `fs` (`kernel::BIND` of the name `volumes`, the
+    /// volume provider's): every directory beneath the mount root is read
+    /// and made through it, as the platform's own `fs` refuses any path
+    /// beneath the mount or volume roots. -1 until bound.
+    vol: i32,
     gc_ms: u32,
     /// The request held while it is served.
     rec: [u8; REC],
@@ -158,10 +172,6 @@ fluxor_rt::define_params! {
 
 fluxor_rt::module_facts! { state: State }
 
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
-
 /// A root the platform can take: relative, no empty, `.` or `..` part.
 fn rel_ok(p: &[u8]) -> bool {
     !p.is_empty()
@@ -204,6 +214,7 @@ pub unsafe extern "C" fn module_new(
     s.cache_next = 0;
     s.mroot_len = 0;
     s.privs = -1;
+    s.vol = -1;
     set_defaults(s);
     if !params.is_null() && params_len >= 4 {
         parse_tlv(s, params, params_len);
@@ -542,13 +553,13 @@ fn abs_of(s: &State, rel: &[u8], leaf: &[u8], out: &mut [u8; PATH]) -> Option<us
 
 /// An fs or platform answer that is not yet a decision.
 fn later(rc: i32) -> bool {
-    rc == EAGAIN || rc == EINPROGRESS
+    rc == answer::RETRY || rc == answer::IN_PROGRESS
 }
 
 /// Every directory from the root down to `path` (inclusive), made. False
 /// when the provider has not answered yet; an error is the next op's to
 /// meet.
-unsafe fn mkdirs(sys: &SyscallTable, path: &[u8]) -> bool {
+unsafe fn mkdirs(sys: &SyscallTable, vol: i32, path: &[u8]) -> bool {
     let mut buf = [0u8; PATH];
     for (i, &c) in path.iter().enumerate() {
         if (c == b'/' && i > 0) || i + 1 == path.len() {
@@ -557,7 +568,7 @@ unsafe fn mkdirs(sys: &SyscallTable, path: &[u8]) -> bool {
                 *d = b;
             }
             if later((sys.provider_call)(
-                -1,
+                vol,
                 FS_MKDIR,
                 buf.as_mut_ptr(),
                 end,
@@ -571,8 +582,9 @@ unsafe fn mkdirs(sys: &SyscallTable, path: &[u8]) -> bool {
     true
 }
 
-/// The platform's mount root and privileges, asked once. False (said once)
-/// when the platform has no mount root: no volume of a Pod's own can be
+/// The volume provider's mount root and privileges, asked once, and its
+/// volumes' `fs` bound once. False (said once) when there is no mount root
+/// or no volume provider: no volume of a Pod's own can be
 /// made on this node.
 unsafe fn platform(s: &mut State, sys: &SyscallTable) -> bool {
     if s.mroot_len == 0 {
@@ -614,6 +626,22 @@ unsafe fn platform(s: &mut State, sys: &SyscallTable) -> bool {
         } else {
             0
         };
+    }
+    if s.vol < 0 {
+        let h = dev_bind_name(
+            sys,
+            abi::registry::fs::ID,
+            fluxor_contracts::host_provider::VOLUMES.as_bytes(),
+        );
+        if h < 0 {
+            if !s.said_root {
+                s.said_root = true;
+                let m = b"[volume_files] the node graph carries no volume provider (`fs` named `volumes`) - no Pod volume can be made";
+                dev_log(sys, 1, m.as_ptr(), m.len());
+            }
+            return false;
+        }
+        s.vol = h;
     }
     true
 }
@@ -662,7 +690,7 @@ unsafe fn link_step(s: &mut State, sys: &SyscallTable) {
         return prepared(s, sys, false);
     }
     let rc = (sys.provider_call)(
-        -1,
+        s.vol,
         FS_READLINK,
         arg.as_mut_ptr(),
         arg.len(),
@@ -960,7 +988,7 @@ unsafe fn run(s: &mut State, sys: &SyscallTable) {
             if cached(s, ckey, s.digest) {
                 return finish(s, sys, true);
             }
-            if !mkdirs(sys, abs) {
+            if !mkdirs(sys, s.vol, abs) {
                 return;
             }
             if v.group.is_some() {
@@ -1667,7 +1695,7 @@ unsafe fn sweep(s: &mut State, sys: &SyscallTable) -> bool {
         return false;
     };
     let dh = (sys.provider_call)(
-        -1,
+        s.vol,
         FS_OPENDIR,
         root.as_mut_ptr(),
         rl,
@@ -1793,7 +1821,7 @@ unsafe fn take(sys: &SyscallTable, chan: i32, out: &mut [u8; REC]) -> Option<usi
         return None;
     }
     let pk = (sys.channel_peek)(chan, out.as_mut_ptr(), REC);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(chan, out.as_mut_ptr(), REC)
     } else if pk <= 0 {
         return None;

@@ -43,7 +43,7 @@
 
 const SCH_NODES: usize = 32;
 const SCH_TERMS: usize = 8;
-const SCH_NAME: usize = 64;
+pub const SCH_NAME: usize = 64;
 const SCH_VICTIMS: usize = 32;
 /// "No limit": a node that reports no allocatable for a resource.
 const SCH_NOLIMIT: u64 = u64::MAX;
@@ -64,33 +64,39 @@ const T_SPREAD: u8 = 5;
 const T_SOFT: u8 = 6;
 
 #[derive(Clone, Copy)]
-struct SchNode {
-    name: [u8; SCH_NAME],
-    nl: u8,
+pub struct SchNode {
+    pub name: [u8; SCH_NAME],
+    pub nl: u8,
     /// The first filter it failed (0: none yet).
-    fail: u8,
+    pub fail: u8,
     /// R_RES: which resources (1 cpu, 2 memory, 4 pods).
-    res: u8,
+    pub res: u8,
     /// Passed the node-local filters (selector/affinity): counted as a
     /// spread domain.
-    eligible: bool,
-    alloc_cpu: u64,
-    alloc_mem: u64,
-    alloc_pods: u64,
-    used_cpu: u64,
-    used_mem: u64,
-    pods: u64,
-    pref: i64,
-    soft: i64,
+    pub eligible: bool,
+    pub alloc_cpu: u64,
+    pub alloc_mem: u64,
+    pub alloc_pods: u64,
+    pub used_cpu: u64,
+    pub used_mem: u64,
+    pub pods: u64,
+    pub pref: i64,
+    pub soft: i64,
     /// Per term: the node's topology value (an FNV-1a digest; 0 = the node
     /// has no such label) and the matching Pods bound to it.
-    topo: [u64; SCH_TERMS],
-    tmatch: [u32; SCH_TERMS],
-    score: i64,
+    pub topo: [u64; SCH_TERMS],
+    pub tmatch: [u32; SCH_TERMS],
+    pub score: i64,
+}
+
+impl Default for SchNode {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SchNode {
-    const fn new() -> SchNode {
+    pub const fn new() -> SchNode {
         SchNode {
             name: [0; SCH_NAME],
             nl: 0,
@@ -110,7 +116,7 @@ impl SchNode {
             score: 0,
         }
     }
-    fn name(&self) -> &[u8] {
+    pub fn name(&self) -> &[u8] {
         self.name.get(..self.nl as usize).unwrap_or(&[])
     }
 }
@@ -138,19 +144,25 @@ struct SchPick<'a> {
 }
 
 /// What a pick says beyond the node: why nothing fits, and a preemption.
-struct SchOut {
-    msg: [u8; 320],
-    ml: usize,
-    nom: [u8; SCH_NAME],
-    nl: usize,
-    victims: [u8; 512],
-    vl: usize,
+pub struct SchOut {
+    pub msg: [u8; 320],
+    pub ml: usize,
+    pub nom: [u8; SCH_NAME],
+    pub nl: usize,
+    pub victims: [u8; 512],
+    pub vl: usize,
     /// Which victim the record being projected carries.
-    vi: usize,
+    pub vi: usize,
+}
+
+impl Default for SchOut {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SchOut {
-    const fn new() -> SchOut {
+    pub const fn new() -> SchOut {
         SchOut {
             msg: [0; 320],
             ml: 0,
@@ -163,7 +175,7 @@ impl SchOut {
     }
 
     /// The `vi`-th victim (`<ns>/<name>`), or empty.
-    fn victim(&self) -> &[u8] {
+    pub fn victim(&self) -> &[u8] {
         let all = self.victims.get(..self.vl).unwrap_or(&[]);
         all.split(|&b| b == b',').nth(self.vi).unwrap_or(&[])
     }
@@ -179,7 +191,7 @@ fn sk_fnv(b: &[u8]) -> u64 {
 }
 
 /// A nested member by a dotted path of keys (no array indices).
-fn sk_at<'a>(o: &'a [u8], path: &[u8]) -> Option<&'a [u8]> {
+pub fn sk_at<'a>(o: &'a [u8], path: &[u8]) -> Option<&'a [u8]> {
     let mut cur = o;
     for k in path.split(|&b| b == b'.') {
         cur = jp_get(cur, k)?;
@@ -348,7 +360,7 @@ fn sk_requests(pod: &[u8]) -> (u64, u64) {
     (cpu, mem)
 }
 
-fn sk_priority(pod: &[u8]) -> i64 {
+pub fn sk_priority(pod: &[u8]) -> i64 {
     sk_at(pod, b"spec.priority").map(sk_int).unwrap_or(0)
 }
 
@@ -869,7 +881,7 @@ fn sk_norm(raw: i64, lo: i64, hi: i64) -> i64 {
 /// The scheduler's pick for the pending Pod `pod` (key tail `tail`): the
 /// chosen node's name into `out`, or None with `o.msg` saying why — and,
 /// when `preempt`, the node and victims a preemption would take.
-unsafe fn sched_pick(
+pub(crate) unsafe fn sched_pick(
     s: &State,
     sys: &SyscallTable,
     tail: &[u8],
@@ -1296,7 +1308,7 @@ unsafe fn sk_preempt(cx: &SchPick, nodes: &[SchNode], need: (u64, u64), o: &mut 
 /// -1 evict now (one not tolerated), or the seconds it may stay (the least
 /// tolerationSeconds among the taints it tolerates for a while). None while
 /// a read was not answered.
-unsafe fn sched_noexec(s: &State, sys: &SyscallTable, pod: &[u8]) -> Option<i64> {
+pub(crate) unsafe fn sched_noexec(s: &State, sys: &SyscallTable, pod: &[u8]) -> Option<i64> {
     let spec_s = &s.sched[..s.sched_len as usize];
     let node_pfx = spec_s.split(|&b| b == b':').next().unwrap_or(&[]);
     let node = sk_at(pod, b"spec.nodeName").map(sk_unq).unwrap_or(&[]);

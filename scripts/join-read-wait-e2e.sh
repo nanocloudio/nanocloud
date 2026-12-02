@@ -4,7 +4,7 @@
 # The node-PKI plane of scripts/node-pki-e2e.sh (rendered as the board's:
 # NANOCLOUD_PEER_TRUST=authority, nothing seeded) runs with lattice's
 # TEST-ONLY read-wait knob on — `fault_read_eagain_every: N` makes one store
-# step in N busy, every read in it answering EAGAIN, as the Pi 5's store
+# step in N busy, every read in it answering RETRY, as the Pi 5's store
 # answers while its device is taken by a write (and, just after boot, while
 # it recovers). The node is restarted again and again; each boot announces a
 # fresh join secret and the operator presents it at once (scripts/rig-join.sh).
@@ -98,7 +98,7 @@ boot() {
   SECRET="$(sed 's/.*secret=\([0-9a-f]*\).*/\1/' <<<"$JOIN")"
   CA_SHA="$(sed 's/.*ca-sha256=\([0-9a-f]*\).*/\1/' <<<"$JOIN")"
   if [ "$EVERY" != 0 ]; then
-    grep -aq "FAULT INJECTION ON (test only): one store step in N busy, every read EAGAIN, N=$EVERY" "$D/run.log" \
+    grep -aq "FAULT INJECTION ON (test only): one store step in N busy, every read RETRY, N=$EVERY" "$D/run.log" \
       || fail "the store did not turn the fault knob on"
   fi
 }
@@ -144,6 +144,6 @@ if [ "$EVERY" != 0 ]; then
     sleep 1
   done
   [ -n "$inj" ] && [ "$inj" -gt 0 ] || fail "no injected read waits counted on [kvw] store hb"
-  echo "   reads answered EAGAIN by injection (this boot): $inj"
+  echo "   reads answered RETRY by injection (this boot): $inj"
 fi
 echo "== E2E green: $BOOTS boots under read waits, every secret joined at once and once only, and a race had one winner =="

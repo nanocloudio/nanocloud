@@ -1,0 +1,89 @@
+name = "image_effect"
+version = "0.1.0"
+description = "A chain's image-tree effect: an image's cached layers assembled into a workload root, or a root removed, by fluxor's image_unpack module"
+type = "Transformer"
+entry = "mod.rs"
+edition = "2021"
+hardware_targets = ["bcm2712", "linux"]
+
+# The image plane's connector to fluxor's `image_unpack` module
+# (`contracts/storage/image_unpack.rs`): a chain's record in, one FMP
+# request out to the module, its verdict back, the chain's record out. It
+# decides nothing; what to assemble or remove is the chain's
+# (image_asm.plan, image_gcd.plan).
+#
+# In (`request_in`, a Chronicle record): 1 cid, 2 op (0 NOOP: answered 204,
+#   nothing asked; 1 ASSEMBLE; 2 REMOVE), 3 the tree's name (one component,
+#   not beginning with `.`: the image's key), 4 (ASSEMBLE) the layers'
+#   SHA-256 digests as the manifest lists them, lowercase hex, `,`-separated
+#   (an optional `sha256:` before each is read past), 30..39 and 254 carry.
+# Out (`response_out`): 1 cid, 2 status — 200 READY (published, or gone),
+#   409 CACHE_BAD (a layer missing or not its digest: fetch it again), 422
+#   REFUSED (content this node will not unpack; asking again answers the
+#   same), 503 FAILED (the node's: ask again later), 504 no verdict within
+#   `wait_ms` (the module lost the request: ask again), 400 a request this
+#   connector cannot frame (a name or digest list the protocol does not
+#   take), 501 no image_unpack is wired (a node without the host's tree
+#   provider: bare metal, where images run as packs), 204 NOOP — 3 verdict, 4 layer, 5 reason, 6 answer, 7 entries,
+#   8 expanded, 9 skipped (the verdict's own fields, i64; 0 when none came),
+#   and the carry, echoed.
+#
+# Two chains share the one module (a channel has one writer): assembly on
+# `request_in` → `response_out`, removal (image GC) on `request_in_2` →
+# `response_out_2`; each answer goes back the way its request came.
+#
+# One request at a time, in order; the next waits in its channel. The
+# module's own request ids are this connector's (`cid` beside the chain's),
+# so a verdict that comes after its request was given up (504) is dropped.
+timer_class = "agnostic"
+
+[[ports]]
+name = "request_in"
+direction = "input"
+content_type = "OctetStream"
+buffer_size = 16384
+max_record = 8192
+required = true
+
+# The module's verdicts (`image_unpack.verdicts`).
+[[ports]]
+name = "verdict_in"
+direction = "input"
+index = 1
+content_type = "FmpMessage"
+buffer_size = 4096
+
+# The second chain's requests (image GC's removals).
+[[ports]]
+name = "request_in_2"
+direction = "input"
+index = 2
+content_type = "OctetStream"
+buffer_size = 16384
+max_record = 8192
+
+[[ports]]
+name = "response_out"
+direction = "output"
+content_type = "OctetStream"
+buffer_size = 16384
+required = true
+
+# The module's requests (`image_unpack.requests`).
+[[ports]]
+name = "unpack_out"
+direction = "output"
+index = 1
+content_type = "FmpMessage"
+buffer_size = 8192
+
+# The second chain's answers.
+[[ports]]
+name = "response_out_2"
+direction = "output"
+index = 2
+content_type = "OctetStream"
+buffer_size = 16384
+
+[observability]
+exempt = "a control-plane effect connector — discrete request/answer records, not a data path"

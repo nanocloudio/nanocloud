@@ -20,8 +20,8 @@
 // response credit every call grants: an answer past it is refused rather
 // than cut (the provider is told with an ABORT, the connector sees a 502).
 
-use abi::contracts::exchange as exch;
-use abi::contracts::exchange_http as exh;
+pub use abi::contracts::exchange as exch;
+pub use abi::contracts::exchange_http as exh;
 
 /// The largest answer body a call collects, and the response credit it
 /// grants.
@@ -29,7 +29,7 @@ const CALL_BODY: usize = exch::PAYLOAD_MAX;
 
 /// What one response-direction record meant to the call.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum CallEvent {
+pub enum CallEvent {
     /// Nothing that ends the call: another exchange's record, a CREDIT, an
     /// answer still arriving, a record that does not parse.
     Nothing,
@@ -44,32 +44,38 @@ enum CallEvent {
     LinkUp,
 }
 
-struct Call {
+pub struct Call {
     /// A call is open: issued and not yet answered or failed.
-    open: bool,
+    pub open: bool,
     /// Its request is still to be written: never placed, or lost to a
     /// `LINK DOWN`.
-    owed: bool,
+    pub owed: bool,
     /// The provider said `LINK DOWN` and has not said `UP` since.
-    down: bool,
+    pub down: bool,
     /// The request has reached the provider at least once.
-    placed: bool,
+    pub placed: bool,
     /// An ABORT is owed to the provider, for a call given up on: an answer
     /// it refused, or one it stopped waiting for. Its reason.
-    abort_owed: bool,
-    abort_reason: u8,
-    head: bool,
-    n: u64,
-    id: exch::ExchangeId,
-    req: [u8; exch::RECORD_MAX],
-    req_len: u16,
-    status: u16,
-    body: [u8; CALL_BODY],
-    body_len: u16,
+    pub abort_owed: bool,
+    pub abort_reason: u8,
+    pub head: bool,
+    pub n: u64,
+    pub id: exch::ExchangeId,
+    pub req: [u8; exch::RECORD_MAX],
+    pub req_len: u16,
+    pub status: u16,
+    pub body: [u8; CALL_BODY],
+    pub body_len: u16,
+}
+
+impl Default for Call {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Call {
-    const fn new() -> Self {
+    pub const fn new() -> Self {
         Call {
             open: false,
             owed: false,
@@ -89,7 +95,7 @@ impl Call {
     }
 
     /// Reset in place: a module's state is zeroed memory, never `new()`.
-    fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.open = false;
         self.owed = false;
         self.down = false;
@@ -104,7 +110,7 @@ impl Call {
         self.body_len = 0;
     }
 
-    fn idle(&self) -> bool {
+    pub fn idle(&self) -> bool {
         !self.open
     }
 
@@ -123,7 +129,7 @@ impl Call {
     /// id it is given, granting `CALL_BODY` of response credit) and answers
     /// its length. False, and nothing opened, when no call can open (one is
     /// already) or the request does not fit one record.
-    fn begin<F>(&mut self, port: i32, write: F) -> bool
+    pub fn begin<F>(&mut self, port: i32, write: F) -> bool
     where
         F: FnOnce(&exch::ExchangeId, &mut [u8]) -> Option<usize>,
     {
@@ -153,7 +159,7 @@ impl Call {
 
     /// The request record owed to the provider, if one is and the provider
     /// is not down.
-    fn outgoing(&self) -> Option<&[u8]> {
+    pub fn outgoing(&self) -> Option<&[u8]> {
         if !self.open || !self.owed || self.down {
             return None;
         }
@@ -161,7 +167,7 @@ impl Call {
     }
 
     /// The owed request was placed.
-    fn sent(&mut self) {
+    pub fn sent(&mut self) {
         self.owed = false;
         self.placed = true;
     }
@@ -169,7 +175,7 @@ impl Call {
     /// Stop waiting for the open call (the connector's own deadline passed):
     /// it ends here, and a provider that has the request is told with an
     /// ABORT, so it frees what it holds and answers nothing more.
-    fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         if !self.open {
             return;
         }
@@ -183,7 +189,7 @@ impl Call {
 
     /// An ABORT owed to the provider for a call given up on, laid into
     /// `out`; the length. Taken once.
-    fn abort_record(&mut self, out: &mut [u8]) -> Option<usize> {
+    pub fn abort_record(&mut self, out: &mut [u8]) -> Option<usize> {
         if !self.abort_owed {
             return None;
         }
@@ -215,7 +221,7 @@ impl Call {
     }
 
     /// Take one record from the provider.
-    fn take(&mut self, record: &[u8]) -> CallEvent {
+    pub fn take(&mut self, record: &[u8]) -> CallEvent {
         let Ok(rec) = exch::parse_response::<exh::Http>(record) else {
             return CallEvent::Nothing;
         };
@@ -281,7 +287,7 @@ impl Call {
     }
 
     /// The whole answer: its status and body.
-    fn answer(&self) -> (u16, &[u8]) {
+    pub fn answer(&self) -> (u16, &[u8]) {
         (
             self.status,
             self.body.get(..self.body_len as usize).unwrap_or(&[]),
@@ -292,7 +298,7 @@ impl Call {
 /// Lay a request HEAD — a CALL with HTTP verb `verb` (`exh::method`) and
 /// `meta` (`exch::MetaWriter` fields) — that carries `body` whole, granting
 /// `CALL_BODY` of response credit. The caller's `write` for [`Call::begin`].
-fn call_head(
+pub fn call_head(
     id: &exch::ExchangeId,
     verb: u8,
     target: &[u8],

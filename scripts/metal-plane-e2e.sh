@@ -146,7 +146,7 @@ nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 3. run it; wait for the API over TLS =="
 env -C "$STORE" FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" $(nc_node_roots "$D") >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 api() { # api <method> <path> [json-body] -> "<status>|<body>"
@@ -264,7 +264,7 @@ print("   controller references: deployment", d["metadata"]["uid"][:8], "-> repl
 PY
 
 echo "== 7. a Deployment with a REAL template (> 4 KiB): ReplicaSet, Pods Running, rolled to another =="
-# env, ports, resources, annotations: a template past the decisions' 512 B
+# env, resources, annotations: a template past the decisions' 512 B
 # scratch and past a record. The chain carries its digest; the writers
 # splice the bytes from the stored objects; the readers past a record
 # (store_scan, store_stamped) read them whole.
@@ -276,8 +276,10 @@ env = [{"name": "APP_SETTING_%02d" % i, "value": "value-%s-%02d-abcdefghijklmnop
 tmpl = {"metadata": {"labels": {"app": "bigweb", "tier": "backend"},
                      "annotations": {"example.com/note-%d" % i: "annotation %d of template %s" % (i, v) for i in range(8)}},
         "spec": {"runtimeClassName": "fluxor",
+                 # No `ports`: a graph Pod's containerPort is granted to its
+                 # workload as an endpoint on the node's shared addresses, so
+                 # two replicas naming one would collide (step 9 tests that).
                  "containers": [{"name": "probe", "image": "probe", "env": env,
-                                 "ports": [{"name": "http", "containerPort": 8080, "protocol": "TCP"}],
                                  "resources": {"requests": {"cpu": "100m", "memory": "64Mi"},
                                                "limits": {"cpu": "500m", "memory": "256Mi"}}}]}}
 assert len(json.dumps(tmpl, separators=(",", ":"))) >= 4096
@@ -323,7 +325,7 @@ echo "== 8. a Graph that declares a port: two replicas on the node's shared addr
 # spec.endpoints are granted to every replica's owner. This node gives a
 # graph Pod no address of its own, so its replicas listen on the node's
 # shared addresses, where a port is one workload's: the first holds tcp/8080
-# and the second's CREATE is refused EADDRINUSE, said on its status. (A
+# and the second's CREATE is refused ADDRESS_IN_USE, said on its status. (A
 # node that gives each replica its own address leases the port there, and
 # both run.)
 LFLXA="$(python3 "$ROOT/scripts/support/flxa.py" churn_probe:1=0)"

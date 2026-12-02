@@ -43,6 +43,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEB="$ROOT/packaging/debian"
 . "$ROOT/scripts/fluxor-env.sh"
+# A rooted node: its users must exist (nc_node_users says how).
+nc_node_users || { echo "FAIL: no node users"; exit 1; }
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi

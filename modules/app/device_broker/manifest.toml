@@ -1,0 +1,91 @@
+name = "device_broker"
+version = "0.1.0"
+description = "A namespace's MQTT broker for its customer Devices: a port, a server certificate under the cell CA, and quantum-tenant-broker as a graph pod"
+type = "Transformer"
+entry = "mod.rs"
+edition = "2021"
+hardware_targets = ["bcm2712", "linux"]
+timer_class = "wall_clock"
+
+# The broker half of a customer's Device (one with `spec.class`, outside
+# `nanocloud-peers`); `device_pki` is the PKI half and reads what this
+# writes. A module, not a Chronicle plan, for the same reason device_pki is
+# one: what it writes holds a key it made, and the cryptography behind that
+# is no chain's.
+#
+# Every second it walks /devices.nanocloud.io/ and, for each namespace with a
+# customer Device, brings that namespace's broker one write closer to whole:
+#
+#   1. PORT. A port from `broker_ports` (`<lo>-<hi>`), claimed with a create
+#      that only one claimant wins, /device-broker-ports/<port> = <ns>, then
+#        /device-brokers/<ns> = {"phase":"Pending","authority":
+#          "<broker_host>:<port>","serverName":"mqtt.<td>","ca":"","port":<u16>}
+#      The record is the contract device_pki reads (status.mqtt.broker, the
+#      claim's mqtt.* values); `ca` is the PEM a board trusts the broker by.
+#   2. CERTIFICATE. A P-256 key drawn from the CSPRNG, certified by kagi's
+#      certificate_endpoint (`POST /pki/certificate`, over `request_out`)
+#      under the cell CA: `dns` mqtt.<td>, `ip` `broker_host` when that is
+#      an IPv4 address (an iPAddress SAN, for a client that dials the
+#      address and checks it; a board checks the name, `mqtt.server_name`),
+#      a SPIFFE URI spiffe://<td>/device/<broker_namespace>/<ns> (the
+#      endpoint composes one for every leaf; it names no customer's
+#      prefix), `lifetime_s` `cert_lifetime_s`. Written as the Secret
+#        /secrets/<broker_namespace>/<ns>-tls  (tls.crt = leaf ‖ CA,
+#        tls.key = SEC1 PEM, ca.crt = the CA; annotated with the names it
+#        carries, nanocloud.io/device-broker-sans)
+#      and issued again, with a new key, once less than a third of its
+#      lifetime is left or `broker_host` or those names changed. The key is
+#      in the store's clear, as a claim token is, until KEK sealing exists.
+#   3. POD. /namespaces/<broker_namespace> when absent, then the Pod
+#        /pods/<broker_namespace>/<ns>   runtimeClassName fluxor, its one
+#        container `broker_image` (one image for every namespace), env
+#        LISTEN_PORT = the port (the param the image binds its listen port
+#        to), SERVER_CERT/SERVER_KEY/CLIENT_CA = the Secret's files under
+#        /run/broker, DEVICE_URI = spiffe://<td>/device/<ns>/, and the port
+#        as its container's `ports` (containerPort, TCP) — the Pod's
+#        endpoint grant, which the node's workload_effect gives its
+#        workload; the Secret lent read-only at /run/broker; `broker_node`,
+#        when set, its spec.nodeName (the node `broker_host` addresses).
+#      A Pod whose spec annotation no longer matches what this would write
+#      (another image, port, trust domain, node) is deleted, and made again.
+#
+# PARAMS (define_params in mod.rs): `broker_host` (the address boards dial,
+# this node's; empty leaves the module idle), `broker_ports` (`<lo>-<hi>`),
+# `broker_image` (one workload image for every namespace's broker),
+# `broker_namespace` (`nanocloud-brokers`), `broker_node`, `trust_domain`,
+# `cert_lifetime_s`. The packaged graph renders `broker_host` and
+# `broker_node` per node (packaging/debian/nanocloud-graph.sh).
+#   4. READY. The record's `phase` is `Ready` while the Pod is Running, and
+#      `Pending` otherwise; `ca` is the Secret's ca.crt.
+#
+# Every step reads before it writes and goes past what is done, so a restart
+# re-converges. A broker is not removed when its namespace's last Device
+# goes (after the MVP). The Pod and the Secret are in `broker_namespace`, a
+# namespace no customer's Policy names: the customer sees neither.
+
+[[ports]]
+name = "response_in"
+direction = "input"
+content_type = "ExchangeResponse"
+buffer_size = 16384
+max_record = 8192
+
+[[ports]]
+name = "request_out"
+direction = "output"
+content_type = "ExchangeRequest"
+buffer_size = 16384
+max_record = 8192
+[ports.facts]
+binding = ["http"]
+
+[[resources]]
+requires_contract = "storage.object"
+access = "write"
+
+[[resources]]
+requires_contract = "storage.namespace"
+access = "read"
+
+[observability]
+metrics = ["allocated", "issued", "started", "ready"]

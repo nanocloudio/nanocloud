@@ -51,15 +51,15 @@
 // could not hold the request), 413 for a body past `max_body` or an envelope
 // past one record, 500 when a body could not be staged.
 
-use abi::contracts::exchange as hx;
-use abi::contracts::exchange_http as hh;
+pub use abi::contracts::exchange as hx;
+pub use abi::contracts::exchange_http as hh;
 
 /// Request envelope head.
 const HC_REQ_HEAD: usize = 12;
 /// Reply envelope head.
 const HC_REPLY_HEAD: usize = 12;
 /// The largest envelope either way: one channel record.
-const HC_ENV_MAX: usize = 8192;
+pub const HC_ENV_MAX: usize = 8192;
 /// Request envelope flags.
 const HC_PEER: u8 = 0x02;
 const HC_BODY_REF: u8 = 0x04;
@@ -110,35 +110,47 @@ const HC_ABORT: u8 = 6;
 
 /// Where a module's growable buffers come from: its heap arena, or a host
 /// suite's allocator.
-trait HcHeap {
+pub trait HcHeap {
     /// Grow (or first allocate, from null) to `cap` bytes; null when the
     /// arena cannot, the old block left as it was.
+    ///
+    /// # Safety
+    ///
+    /// `p` is null or a block this heap returned and has not freed.
     unsafe fn grow(&mut self, p: *mut u8, cap: u32) -> *mut u8;
+    /// # Safety
+    ///
+    /// `p` is a block this heap returned and has not freed.
     unsafe fn free(&mut self, p: *mut u8);
 }
 
 /// A byte buffer on the heap: `ptr[start..end]` is live.
 #[derive(Clone, Copy)]
-struct HcBytes {
-    ptr: *mut u8,
-    cap: u32,
-    start: u32,
-    end: u32,
+pub struct HcBytes {
+    pub ptr: *mut u8,
+    pub cap: u32,
+    pub start: u32,
+    pub end: u32,
 }
 
 impl HcBytes {
-    const EMPTY: HcBytes = HcBytes {
+    pub const EMPTY: HcBytes = HcBytes {
         ptr: core::ptr::null_mut(),
         cap: 0,
         start: 0,
         end: 0,
     };
 
-    fn len(&self) -> usize {
+    /// Whether it holds nothing ([`len`](Self::len) is 0).
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn len(&self) -> usize {
         (self.end - self.start) as usize
     }
 
-    fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8] {
         if self.ptr.is_null() || self.end == self.start {
             return &[];
         }
@@ -150,7 +162,7 @@ impl HcBytes {
     /// Append `data`, growing the block (doubling, at most `limit` live
     /// bytes). False, and nothing appended, when it would pass `limit` or the
     /// heap cannot grow it.
-    fn push<H: HcHeap>(&mut self, heap: &mut H, data: &[u8], limit: usize) -> bool {
+    pub fn push<H: HcHeap>(&mut self, heap: &mut H, data: &[u8], limit: usize) -> bool {
         if data.is_empty() {
             return true;
         }
@@ -209,7 +221,7 @@ impl HcBytes {
         }
     }
 
-    fn release<H: HcHeap>(&mut self, heap: &mut H) {
+    pub fn release<H: HcHeap>(&mut self, heap: &mut H) {
         if !self.ptr.is_null() {
             // SAFETY: the block is this buffer's, and nothing else holds it.
             unsafe { heap.free(self.ptr) };
@@ -219,47 +231,47 @@ impl HcBytes {
 }
 
 #[derive(Clone, Copy)]
-struct HcSlot {
-    st: u8,
-    id: hx::ExchangeId,
-    cid: u32,
+pub struct HcSlot {
+    pub st: u8,
+    pub id: hx::ExchangeId,
+    pub cid: u32,
     /// Order the chain sees requests in: when they became whole.
-    seq: u32,
-    method: u8,
-    target_len: u16,
-    hdr_len: u16,
-    peer_len: u16,
+    pub seq: u32,
+    pub method: u8,
+    pub target_len: u16,
+    pub hdr_len: u16,
+    pub peer_len: u16,
     /// `target | headers | peer | body`, whole once collected.
-    req: HcBytes,
+    pub req: HcBytes,
     /// `sha256:<hex>` once the body is staged.
-    body_ref: [u8; HC_REF_LEN],
-    staged: bool,
+    pub body_ref: [u8; HC_REF_LEN],
+    pub staged: bool,
     /// Request-body credit owed to the server.
-    grant: u32,
+    pub grant: u32,
     /// The status a refusal answers with.
-    refuse: u16,
+    pub refuse: u16,
     /// When the exchange's head arrived (the desk's clock, [`HcDesk::tick`]).
-    opened_ms: u64,
+    pub opened_ms: u64,
     /// The refusal is the late answer ([`HC_ANSWER_MS`]).
-    late: bool,
-    abort: u8,
+    pub late: bool,
+    pub abort: u8,
 
     // The response.
-    credit: u32,
-    head_set: bool,
-    head_sent: bool,
-    done: bool,
-    status: u16,
-    hold: bool,
+    pub credit: u32,
+    pub head_set: bool,
+    pub head_sent: bool,
+    pub done: bool,
+    pub status: u16,
+    pub hold: bool,
     /// The response's meta: its content type and header fields.
-    meta: [u8; HC_META_MAX],
-    meta_len: u16,
+    pub meta: [u8; HC_META_MAX],
+    pub meta_len: u16,
     /// Response body the server has not yet taken.
-    stash: HcBytes,
+    pub stash: HcBytes,
 }
 
 impl HcSlot {
-    const EMPTY: HcSlot = HcSlot {
+    pub const EMPTY: HcSlot = HcSlot {
         st: HC_FREE,
         id: hx::ExchangeId::NONE,
         cid: 0,
@@ -291,7 +303,7 @@ impl HcSlot {
         self.target_len as usize + self.hdr_len as usize + self.peer_len as usize
     }
 
-    fn body(&self) -> &[u8] {
+    pub fn body(&self) -> &[u8] {
         self.req.bytes().get(self.parts_len()..).unwrap_or(&[])
     }
 }
@@ -390,11 +402,30 @@ fn hc_push_meta_lines<H: HcHeap>(
     true
 }
 
+/// The `retryAfterSeconds` a Status body names in its details: 1 to 4
+/// digits, the first such field. A stage that answers 503 with its own wait
+/// (a Device's claim before its broker is Ready) says it there; the header
+/// follows it rather than this front's default.
+fn hc_body_retry(body: &[u8]) -> Option<&[u8]> {
+    const KEY: &[u8] = b"\"retryAfterSeconds\":";
+    let at = body.windows(KEY.len()).position(|w| w == KEY)? + KEY.len();
+    let rest = body.get(at..)?;
+    let n = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+    (1..=4).contains(&n).then(|| &rest[..n])
+}
+
 /// A reply envelope's content type `ct` and header lines `hdrs` as response
 /// meta in `out`, with the `retry-after` every 503 this front sends carries
-/// (the chain's — a write the store did not decide — as much as its own).
+/// (the chain's — a write the store did not decide — as much as its own):
+/// the wait the body's Status names, else this front's own.
 /// Its length; `None` when it does not fit or a header name is not a key.
-fn hc_reply_meta(status: u16, ct: &[u8], hdrs: &[u8], out: &mut [u8]) -> Option<usize> {
+fn hc_reply_meta(
+    status: u16,
+    ct: &[u8],
+    hdrs: &[u8],
+    body: &[u8],
+    out: &mut [u8],
+) -> Option<usize> {
     let mut n = 0usize;
     if !ct.is_empty() {
         let mut w = hx::MetaWriter::new(out);
@@ -405,7 +436,10 @@ fn hc_reply_meta(status: u16, ct: &[u8], hdrs: &[u8], out: &mut [u8]) -> Option<
     let has_retry = hx::meta_get(out.get(..n)?, b"retry-after").is_some();
     if status == hh::status::SERVICE_UNAVAILABLE && !has_retry {
         let mut w = hx::MetaWriter::new(out.get_mut(n..)?);
-        w.put(b"retry-after", HC_RETRY_AFTER);
+        w.put(
+            b"retry-after",
+            hc_body_retry(body).unwrap_or(HC_RETRY_AFTER),
+        );
         n += w.finish()?;
     }
     Some(n)
@@ -414,7 +448,7 @@ fn hc_reply_meta(status: u16, ct: &[u8], hdrs: &[u8], out: &mut [u8]) -> Option<
 /// What a record the module is to write to the server stands for, so the
 /// desk commits it once the channel took it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum HcOut {
+pub enum HcOut {
     /// A refusal owed to an exchange that never got a slot.
     Queued,
     Grant(usize),
@@ -426,38 +460,38 @@ enum HcOut {
 
 /// Bounds a desk enforces.
 #[derive(Clone, Copy)]
-struct HcConfig {
+pub struct HcConfig {
     /// The largest request body taken (413 past it).
-    max_body: u32,
+    pub max_body: u32,
     /// A body past this is staged rather than inlined; 0 never stages, and a
     /// body that does not fit one envelope is then refused.
-    inline_max: u32,
+    pub inline_max: u32,
     /// Response bytes held for one exchange past its credit.
-    stash_max: u32,
+    pub stash_max: u32,
 }
 
 /// The exchanges in hand: `SLOTS` at once.
-struct HcDesk<const SLOTS: usize> {
-    cfg: HcConfig,
-    slots: [HcSlot; SLOTS],
-    next_cid: u32,
-    next_seq: u32,
+pub struct HcDesk<const SLOTS: usize> {
+    pub cfg: HcConfig,
+    pub slots: [HcSlot; SLOTS],
+    pub next_cid: u32,
+    pub next_seq: u32,
     /// Where the round-robin over slots starts next.
-    turn: usize,
-    queued: [(hx::ExchangeId, u16); HC_REFUSALS],
-    queued_len: usize,
+    pub turn: usize,
+    pub queued: [(hx::ExchangeId, u16); HC_REFUSALS],
+    pub queued_len: usize,
     /// The module's clock as of its last [`HcDesk::tick`]; 0 before one.
-    now_ms: u64,
+    pub now_ms: u64,
     /// Counters.
-    taken: u32,
-    refused: u32,
-    stray: u32,
-    aborted: u32,
+    pub taken: u32,
+    pub refused: u32,
+    pub stray: u32,
+    pub aborted: u32,
 }
 
 impl<const SLOTS: usize> HcDesk<SLOTS> {
     /// Reset in place: a module's state is zeroed memory, never `new()`.
-    fn reset(&mut self, cfg: HcConfig) {
+    pub fn reset(&mut self, cfg: HcConfig) {
         self.cfg = cfg;
         for s in self.slots.iter_mut() {
             *s = HcSlot::EMPTY;
@@ -476,7 +510,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
     /// The step's clock: every exchange the chain has not begun to answer
     /// within [`HC_ANSWER_MS`] of its head is answered 503 now. The number
     /// so answered.
-    fn tick<H: HcHeap>(&mut self, heap: &mut H, now: u64) -> u32 {
+    pub fn tick<H: HcHeap>(&mut self, heap: &mut H, now: u64) -> u32 {
         self.now_ms = now;
         let mut late = 0u32;
         for at in 0..SLOTS {
@@ -504,11 +538,11 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
 
     /// Whether a request record can be taken now: a refusal to an exchange
     /// that finds no slot must have somewhere to wait.
-    fn can_take(&self) -> bool {
+    pub fn can_take(&self) -> bool {
         self.queued_len < HC_REFUSALS
     }
 
-    fn find(&self, id: &hx::ExchangeId) -> Option<usize> {
+    pub fn find(&self, id: &hx::ExchangeId) -> Option<usize> {
         self.slots
             .iter()
             .position(|s| s.st != HC_FREE && s.id == *id)
@@ -520,7 +554,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
             .position(|s| s.st == HC_CHAIN && s.cid == cid)
     }
 
-    fn free<H: HcHeap>(&mut self, heap: &mut H, at: usize) {
+    pub fn free<H: HcHeap>(&mut self, heap: &mut H, at: usize) {
         if let Some(s) = self.slots.get_mut(at) {
             s.req.release(heap);
             s.stash.release(heap);
@@ -528,7 +562,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
         }
     }
 
-    fn refuse<H: HcHeap>(&mut self, heap: &mut H, at: usize, status: u16) {
+    pub fn refuse<H: HcHeap>(&mut self, heap: &mut H, at: usize, status: u16) {
         if let Some(s) = self.slots.get_mut(at) {
             s.req.release(heap);
             s.st = HC_REFUSE;
@@ -560,7 +594,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
     }
 
     /// Take one request-direction record from the server.
-    fn take_request<H: HcHeap>(&mut self, heap: &mut H, record: &[u8]) {
+    pub fn take_request<H: HcHeap>(&mut self, heap: &mut H, record: &[u8]) {
         let Ok(rec) = hx::parse_request::<hh::Http>(record) else {
             return;
         };
@@ -603,7 +637,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
         }
     }
 
-    fn open<H: HcHeap>(&mut self, heap: &mut H, h: &hx::RequestHead<'_>) {
+    pub fn open<H: HcHeap>(&mut self, heap: &mut H, h: &hx::RequestHead<'_>) {
         // A repeat HEAD for an exchange in hand restarts it.
         if let Some(at) = self.find(&h.id) {
             self.free(heap, at);
@@ -657,7 +691,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
     }
 
     /// The request in slot `at` is whole: staged, or straight to the chain.
-    fn whole<H: HcHeap>(&mut self, heap: &mut H, at: usize) {
+    pub fn whole<H: HcHeap>(&mut self, heap: &mut H, at: usize) {
         if !self.transcode(heap, at) {
             return;
         }
@@ -758,21 +792,21 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
     }
 
     /// A slot whose body is owed to the store: `(slot, cid)`.
-    fn next_stage(&self) -> Option<(usize, u32)> {
+    pub fn next_stage(&self) -> Option<(usize, u32)> {
         let at = self.slots.iter().position(|s| s.st == HC_STAGE)?;
         Some((at, self.slots[at].cid))
     }
 
     /// The body slot `at` owes the store, while it still does: an exchange
     /// aborted meanwhile, its slot freed or taken by another, owes nothing.
-    fn stage_body(&self, at: usize, cid: u32) -> Option<&[u8]> {
+    pub fn stage_body(&self, at: usize, cid: u32) -> Option<&[u8]> {
         let s = self.slots.get(at)?;
         (s.st == HC_STAGE && s.cid == cid).then(|| s.body())
     }
 
     /// The body of slot `at` is in the store under `sha256:<hex>`; `None`
     /// when the store refused it (answered 500).
-    fn staged<H: HcHeap>(&mut self, heap: &mut H, at: usize, cid: u32, hex: Option<&[u8; 64]>) {
+    pub fn staged<H: HcHeap>(&mut self, heap: &mut H, at: usize, cid: u32, hex: Option<&[u8; 64]>) {
         if self.stage_body(at, cid).is_none() {
             return;
         }
@@ -789,7 +823,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
 
     /// The next request envelope owed to the chain, oldest first, laid into
     /// `out`: `(slot, length)`.
-    fn next_envelope(&self, out: &mut [u8]) -> Option<(usize, usize)> {
+    pub fn next_envelope(&self, out: &mut [u8]) -> Option<(usize, usize)> {
         let at = self
             .slots
             .iter()
@@ -842,7 +876,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
 
     /// Slot `at`'s envelope reached the chain: the request is no longer
     /// held, only the exchange it answers.
-    fn envelope_sent<H: HcHeap>(&mut self, heap: &mut H, at: usize) {
+    pub fn envelope_sent<H: HcHeap>(&mut self, heap: &mut H, at: usize) {
         if let Some(s) = self.slots.get_mut(at) {
             s.req.release(heap);
             s.st = HC_CHAIN;
@@ -852,7 +886,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
     /// Take one reply envelope from the chain. False when it answers no
     /// exchange in hand (a request already gone, or cid 0xFFFF_FFFF), or
     /// does not parse.
-    fn take_reply<H: HcHeap>(&mut self, heap: &mut H, env: &[u8]) -> bool {
+    pub fn take_reply<H: HcHeap>(&mut self, heap: &mut H, env: &[u8]) -> bool {
         let Some(head) = env.get(..HC_REPLY_HEAD) else {
             self.stray = self.stray.wrapping_add(1);
             return false;
@@ -894,7 +928,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
             }
             // A status the binding does not carry, or header lines that do
             // not make meta, fail the exchange the same way.
-            let meta = hc_reply_meta(status, ct, hdrs, &mut s.meta);
+            let meta = hc_reply_meta(status, ct, hdrs, body, &mut s.meta);
             let Some(meta_len) = meta.filter(|_| hh::outcome_of(status).is_some()) else {
                 s.st = HC_ABORT;
                 s.abort = hx::abort::FAILED;
@@ -923,7 +957,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
     /// The next record owed to the server, laid into `out`: a queued
     /// refusal, then each slot's grant, refusal, abort or response, taking
     /// slots in turn so no exchange waits behind another's credit.
-    fn next_out(&mut self, out: &mut [u8]) -> Option<(HcOut, usize)> {
+    pub fn next_out(&mut self, out: &mut [u8]) -> Option<(HcOut, usize)> {
         if self.queued_len > 0 {
             let (id, status) = self.queued[0];
             let n = hh::write_response(&id, status, &[], &[], out)?;
@@ -977,7 +1011,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
         }
     }
 
-    fn response_out(&self, at: usize, s: &HcSlot, out: &mut [u8]) -> Option<(HcOut, usize)> {
+    pub fn response_out(&self, at: usize, s: &HcSlot, out: &mut [u8]) -> Option<(HcOut, usize)> {
         let stash = s.stash.bytes();
         let credit = s.credit as usize;
         if !s.head_sent {
@@ -1006,7 +1040,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
     }
 
     /// The channel took the record `next_out` laid.
-    fn out_sent<H: HcHeap>(&mut self, heap: &mut H, what: HcOut) {
+    pub fn out_sent<H: HcHeap>(&mut self, heap: &mut H, what: HcOut) {
         match what {
             HcOut::Queued => {
                 self.queued.copy_within(1..self.queued_len, 0);
@@ -1033,13 +1067,13 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
     }
 
     /// Exchanges in hand.
-    fn live(&self) -> usize {
+    pub fn live(&self) -> usize {
         self.slots.iter().filter(|s| s.st != HC_FREE).count()
     }
 }
 
 /// Lower-case hex of a digest.
-fn hc_hex(d: &[u8; 32]) -> [u8; 64] {
+pub fn hc_hex(d: &[u8; 32]) -> [u8; 64] {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = [0u8; 64];
     for (i, b) in d.iter().enumerate() {

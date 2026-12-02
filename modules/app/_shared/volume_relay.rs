@@ -8,10 +8,10 @@
 // the effector's outcome record, whole, as hex, appended: `;out=<hex>`.
 
 /// The most ops a relay carries are numbered below this.
-const RL_OPS: usize = 128;
+pub const RL_OPS: usize = 128;
 
 /// The ops a relay carries, from `"10,11,22"`. `None` for anything else.
-fn rl_ops(list: &[u8]) -> Option<[bool; RL_OPS]> {
+pub fn rl_ops(list: &[u8]) -> Option<[bool; RL_OPS]> {
     let mut set = [false; RL_OPS];
     for part in list.split(|&b| b == b',') {
         if part.is_empty() || part.len() > 3 {
@@ -29,7 +29,7 @@ fn rl_ops(list: &[u8]) -> Option<[bool; RL_OPS]> {
     Some(set)
 }
 
-fn rl_carries(set: &[bool; RL_OPS], op: i64) -> bool {
+pub fn rl_carries(set: &[bool; RL_OPS], op: i64) -> bool {
     usize::try_from(op)
         .ok()
         .and_then(|i| set.get(i).copied())
@@ -40,7 +40,7 @@ const RL_HEX: &[u8; 16] = b"0123456789abcdef";
 
 /// `src` as lowercase hex into `out`: its length, or `None` when it does
 /// not fit.
-fn rl_hex(src: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn rl_hex(src: &[u8], out: &mut [u8]) -> Option<usize> {
     let n = src.len() * 2;
     if n > out.len() {
         return None;
@@ -61,7 +61,7 @@ fn rl_nibble(c: u8) -> Option<u8> {
 }
 
 /// Hex `src` back into bytes in `out`: their length.
-fn rl_unhex(src: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn rl_unhex(src: &[u8], out: &mut [u8]) -> Option<usize> {
     if !src.len().is_multiple_of(2) || src.len() / 2 > out.len() {
         return None;
     }
@@ -72,7 +72,7 @@ fn rl_unhex(src: &[u8], out: &mut [u8]) -> Option<usize> {
 }
 
 /// A request record's value: `req=<hex>` (and, answered, `;out=<hex>`).
-fn rl_request(rec: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn rl_request(rec: &[u8], out: &mut [u8]) -> Option<usize> {
     let head = b"req=";
     if out.len() < head.len() {
         return None;
@@ -82,7 +82,7 @@ fn rl_request(rec: &[u8], out: &mut [u8]) -> Option<usize> {
 }
 
 /// `value` with the answer `outcome` appended: its length in `out`.
-fn rl_answered(value: &[u8], outcome: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn rl_answered(value: &[u8], outcome: &[u8], out: &mut [u8]) -> Option<usize> {
     let mid = b";out=";
     let at = value.len() + mid.len();
     if at > out.len() {
@@ -95,7 +95,7 @@ fn rl_answered(value: &[u8], outcome: &[u8], out: &mut [u8]) -> Option<usize> {
 
 /// A request record's parts: the request's hex, and its answer's once it
 /// has one.
-fn rl_parts(value: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
+pub fn rl_parts(value: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
     let rest = value.strip_prefix(b"req=")?;
     match rest.iter().position(|&b| b == b';') {
         None => Some((rest, None)),
@@ -126,7 +126,7 @@ fn rl_field(frame: &[u8], number: u8) -> Option<(u8, &[u8])> {
     None
 }
 
-fn rl_i64(frame: &[u8], number: u8) -> i64 {
+pub fn rl_i64(frame: &[u8], number: u8) -> i64 {
     match rl_field(frame, number) {
         Some((RL_TY_I64, b)) if b.len() == 8 => {
             let mut a = [0u8; 8];
@@ -137,7 +137,7 @@ fn rl_i64(frame: &[u8], number: u8) -> i64 {
     }
 }
 
-fn rl_bytes(frame: &[u8], number: u8) -> &[u8] {
+pub fn rl_bytes(frame: &[u8], number: u8) -> &[u8] {
     match rl_field(frame, number) {
         Some((RL_TY_BYTES, b)) => b,
         _ => &[],
@@ -145,7 +145,7 @@ fn rl_bytes(frame: &[u8], number: u8) -> &[u8] {
 }
 
 /// `rec` with its correlation id (field 1) replaced by `cid`, into `out`.
-fn rl_with_cid(rec: &[u8], cid: i64, out: &mut [u8]) -> Option<usize> {
+pub fn rl_with_cid(rec: &[u8], cid: i64, out: &mut [u8]) -> Option<usize> {
     let count = *rec.first()? as usize;
     if out.is_empty() {
         return None;
@@ -187,7 +187,7 @@ const RL_CARRY: u8 = 254;
 /// KAGI_RECOVER 79: a3), else the device its carry names (a recovery's,
 /// a snapshot's flush).
 /// `None`: the claim's attachment names it.
-fn rl_named_device(rec: &[u8]) -> Option<&[u8]> {
+pub fn rl_named_device(rec: &[u8]) -> Option<&[u8]> {
     let a3 = rl_bytes(rec, 6);
     if matches!(rl_i64(rec, 2), 10 | 22 | 23 | 79) && !a3.is_empty() {
         return Some(a3);
@@ -201,12 +201,12 @@ fn rl_named_device(rec: &[u8]) -> Option<&[u8]> {
 }
 
 /// A node name a key can hold: no `/`, no `;`.
-fn rl_node_ok(n: &[u8]) -> bool {
+pub fn rl_node_ok(n: &[u8]) -> bool {
     !n.is_empty() && n.len() <= 63 && !n.iter().any(|&b| b == b'/' || b == b';' || b < 0x21)
 }
 
 /// `device=<v>` out of a flat record.
-fn rl_flat<'a>(v: &'a [u8], k: &[u8]) -> Option<&'a [u8]> {
+pub fn rl_flat<'a>(v: &'a [u8], k: &[u8]) -> Option<&'a [u8]> {
     for part in v.split(|&b| b == b';') {
         let Some(eq) = part.iter().position(|&b| b == b'=') else {
             continue;

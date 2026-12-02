@@ -7,11 +7,6 @@
 //! announces is stored for `kagi_verify` to load. It decides nothing.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -20,15 +15,24 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/store.rs");
-include!("../_shared/exchange_call.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod exchange_call {
+    use super::*;
+    include!("../_shared/exchange_call.rs");
+}
+pub use exchange_call::*;
 
 // kagi owns the wire and the way a typed operation is called; compiled from
 // its published tree, as in `kagi_verify`.
 #[path = "../../../target/fluxor/kagi-common/auth_wire.rs"]
-mod auth_wire;
+pub mod auth_wire;
 #[path = "../../../target/fluxor/kagi-common/typed_exchange.rs"]
-mod typed_exchange;
+pub mod typed_exchange;
 use auth_wire::{ExtraClaims, KeyRecord, MintClaim, MintClaimValue, MintRequest, MintResponse};
 
 /// Chronicle record-frame value types (`pipeline_core.rs`).
@@ -42,8 +46,6 @@ const BUF: usize = 8192;
 const MAX_PARAM: usize = 128;
 /// A joined subject, audience, scope or claim value.
 const MAX_PART: usize = 1024;
-/// `channel_peek` on a mailbox channel, which has no byte stream to peek.
-const CHAN_EINVAL: i32 = -22;
 /// Deepest nesting a raw claim may use. A ServiceAccount claim is three deep.
 const MAX_JSON_DEPTH: usize = 8;
 
@@ -84,7 +86,6 @@ const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 160;
-const MAX_VALUE: usize = 4096;
 
 #[repr(C)]
 struct State {
@@ -512,10 +513,6 @@ fn build_reply(out: &mut [u8], held: &[u8], status: u8, token: &[u8]) -> usize {
 
 fluxor_rt::module_facts! { state: State }
 
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
-
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
 /// instance arena and syscall table; `params` is the config TLV blob (may be
@@ -803,7 +800,7 @@ unsafe fn reply(s: &mut State, sys: &SyscallTable, status: u8, token: &[u8]) {
 }
 
 /// Take one whole record off `request_in` into `held`. Either edge shape: a
-/// mailbox cannot be peeked (EINVAL) and is read whole; a byte stream is
+/// mailbox cannot be peeked (INVALID) and is read whole; a byte stream is
 /// self-framed by the record header.
 unsafe fn take_record(s: &mut State, sys: &SyscallTable) -> Option<usize> {
     let poll = (sys.channel_poll)(s.request_in, POLL_IN);
@@ -811,7 +808,7 @@ unsafe fn take_record(s: &mut State, sys: &SyscallTable) -> Option<usize> {
         return None;
     }
     let pk = (sys.channel_peek)(s.request_in, s.held.as_mut_ptr(), BUF);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(s.request_in, s.held.as_mut_ptr(), BUF)
     } else if pk <= 0 {
         return None;

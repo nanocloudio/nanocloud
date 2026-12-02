@@ -38,7 +38,11 @@
 const TOMB_AT_MAX: usize = 2048;
 
 /// A deadline `ttl` ms from now, as a moment, drawn through the journal.
-unsafe fn tomb_deadline(sys: &Store, ttl: u64, out: &mut [u8; 64]) -> usize {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn tomb_deadline(sys: &Store, ttl: u64, out: &mut [u8; 64]) -> usize {
     drawn_bytes(sys, out, |o| {
         let mut m = [0u8; 64];
         let n = mo_after(sys.table(), ttl, &mut m);
@@ -163,7 +167,11 @@ fn tomb_identity(obj: &[u8], grace: Option<u64>, out: &mut [u8]) -> usize {
 /// for good: `sys.refusal()`, or one that could not be parsed) leaves
 /// `<base>` too — removing it with its family unknown would orphan that
 /// family — and answers `false`.
-unsafe fn drop_family(sys: &Store, base: &[u8]) -> bool {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn drop_family(sys: &Store, base: &[u8]) -> bool {
     if base.is_empty() || base.len() + 1 > MAX_KEY {
         return true;
     }
@@ -244,7 +252,11 @@ unsafe fn end_replaced_pod(sys: &Store, at_key: &[u8], key: &[u8], obj: &[u8]) -
 /// the delete's grace, when the writer knows it ([`tomb_identity`]). A write
 /// the store has not decided holds the serve; the tomb's write after it
 /// waits with it.
-unsafe fn put_tomb_at(
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn put_tomb_at(
     sys: &Store,
     tomb: &[u8],
     key: &[u8],

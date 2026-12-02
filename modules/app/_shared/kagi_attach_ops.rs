@@ -81,32 +81,32 @@ pub struct AttachFacts<'a> {
 }
 
 pub struct KagiAttach {
-    issuer: [u8; sk::MAX_ID],
-    issuer_len: u8,
-    device: [u8; sk::MAX_ID],
-    device_len: u8,
-    device_suite: u16,
-    device_public: [u8; 65],
-    device_public_len: u8,
+    pub issuer: [u8; sk::MAX_ID],
+    pub issuer_len: u8,
+    pub device: [u8; sk::MAX_ID],
+    pub device_len: u8,
+    pub device_suite: u16,
+    pub device_public: [u8; 65],
+    pub device_public_len: u8,
 
-    job: AttachJob,
-    stage: u8,
-    resource: [u8; 16],
-    epoch: u32,
-    fence: u64,
-    lifetime: u32,
-    recipient: [u8; sk::RECIPIENT_LEN],
-    ticket: [u8; 16],
-    renewed: [u8; sk::MAX_RECORD],
-    renewed_len: u16,
+    pub job: AttachJob,
+    pub stage: u8,
+    pub resource: [u8; 16],
+    pub epoch: u32,
+    pub fence: u64,
+    pub lifetime: u32,
+    pub recipient: [u8; sk::RECIPIENT_LEN],
+    pub ticket: [u8; 16],
+    pub renewed: [u8; sk::MAX_RECORD],
+    pub renewed_len: u16,
     /// Kagi's refusal code when it refused, else 0.
     pub refusal: u8,
     /// The release or renewal Kagi answered: the chain's head.
-    record: [u8; sk::MAX_RECORD],
-    record_len: u16,
+    pub record: [u8; sk::MAX_RECORD],
+    pub record_len: u16,
     /// An attach's or recovery's share set, for `crypt_block`.
-    share_set: [u8; sk::SHARE_SET_LEN],
-    share_set_len: u16,
+    pub share_set: [u8; sk::SHARE_SET_LEN],
+    pub share_set_len: u16,
     /// The attachment's expiry, Unix ms.
     pub expiry_ms: u64,
 }
@@ -256,7 +256,7 @@ impl KagiAttach {
         AttachNext::Done(self.answered(&r))
     }
 
-    fn refused(&mut self, status: u8, refusal: u8) -> AttachCode {
+    pub fn refused(&mut self, status: u8, refusal: u8) -> AttachCode {
         if status != svc::STATUS_REFUSED {
             return AttachCode::Failed;
         }
@@ -278,7 +278,7 @@ impl KagiAttach {
     }
 
     /// The attach, recovery or renewal itself, proven over the challenge.
-    fn ask<K: DeviceKey>(
+    pub fn ask<K: DeviceKey>(
         &mut self,
         key: &mut K,
         challenge: [u8; 32],
@@ -341,7 +341,7 @@ impl KagiAttach {
         request(op, &body[..bn], out)
     }
 
-    fn answered(&mut self, r: &svc::Reply<'_>) -> AttachCode {
+    pub fn answered(&mut self, r: &svc::Reply<'_>) -> AttachCode {
         let Ok(rec) = sk::Record::parse(r.record) else {
             return AttachCode::Failed;
         };
@@ -376,7 +376,7 @@ impl KagiAttach {
 
 /// A REQUEST payload: the envelope `svc::write_request` lays, without its
 /// three-byte header — `POST /storage-key` carries the payload alone.
-fn request(op: u8, body: &[u8], out: &mut [u8]) -> AttachNext {
+pub fn request(op: u8, body: &[u8], out: &mut [u8]) -> AttachNext {
     let mut frame = [0u8; 3 + 1 + svc::MAX_REQUEST];
     match svc::write_request(op, body, &mut frame) {
         Some(n) if n >= 3 && n - 3 <= out.len() => {

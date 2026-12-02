@@ -70,6 +70,10 @@ exempt = "a read-only projection at the graph edge — observed through the stor
 # start; every client's watch is served from them) — counted per instance
 # from `prefix` (tag 1) and `watch` (tag 7).
 [capacities]
+# The heap grows from its working set (the module's declared arena) to
+# this on demand: a whole object, its stamped copy and wire line, and a change-feed batch,
+# up to the largest object. Charged only as it is carved.
+heap_cap = 33554432
 demand_from_params = [
     { pool = "store_subs", tags = [1, 7] },
     { pool = "events", tags = [1, 7] },

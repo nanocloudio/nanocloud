@@ -28,7 +28,7 @@
 #   - the packet-policy chain (fluxor-netpolicy.yaml) is rendered
 #     (NANOCLOUD_NETPOLICY=1), and with the pod plane its `np_apply` writes
 #     the board's table beside the proxy's `px_apply`;
-#   - with the pod plane, the node's net_route writer (node_net): the
+#   - with the pod plane, the node's net_route writer (node_routes): the
 #     board's Pod CIDR as its segment row (ip realizes it), its peer routes,
 #     its held addresses (deliver only), and addresses of their own for its
 #     graph-backed Pods;
@@ -350,7 +350,7 @@ if podplane:
     if not m:
         sys.exit("render: fluxor-netpolicy.yaml has no np_apply")
     pod += m.group(1)
-    # The node's net_route writer (node_net, as nanocloud-graph.sh splices
+    # The node's net_route writer (node_routes, as nanocloud-graph.sh splices
     # it into a node): its segment from its Pod CIDR (svc_alloc's) — the row
     # ip TAKEs and realizes — its peer routes to every other node's, and the
     # load-balancer addresses it may answer for (`deliver` only, the board's
@@ -358,7 +358,7 @@ if podplane:
     # workloads reads `unsupported`). Its graph-backed Pods get addresses of
     # their own on it (`graph_pods`: ip attaches module workloads).
     cluster_cidr = os.environ.get("NANOCLOUD_CLUSTER_CIDR", "10.244.0.0/16")
-    pod += (f'  - name: node_net\n    type: node_net\n    node_name: "{node}"\n'
+    pod += (f'  - name: node_routes\n    type: node_routes\n    node_name: "{node}"\n'
             f'    cluster_cidr: "{cluster_cidr}"\n    graph_pods: "1"\n')
     if images:
         pod = pod.replace('    blobs: "/var/lib/nanocloud.io/image/blobs"\n', '    blobs: "/blobs"\n')
@@ -377,6 +377,11 @@ if images:
     pull_mods = (pull_mods.replace('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"')
                  .replace('dir: "/var/lib/nanocloud.io/image/blobs"', 'dir: "/blobs"')
                  .replace("__NODE_FACTS__", facts))
+    # No tree provider on metal: images run there as packs, never unpacked
+    # into a root, so image_unpack is left out and image_effect answers an
+    # assembly 501 (image_asm.plan: refused).
+    pull_mods = "".join(b for b in re.split(r"(?m)^(?=  - name: )", pull_mods)
+                        if not b.startswith("  - name: im_unpack\n"))
     extra.append("  # ── The image plane: packaging/debian/fluxor-imagepull.yaml, behind tls ──\n")
     extra.append(pull_mods.rstrip("\n") + "\n")
     extra.append("  - name: fetch_tls\n    type: tls\n    mode: 0\n    alpn_h1_only: 1\n"
@@ -389,6 +394,8 @@ if images:
         line = line if line.startswith("- from: ") else "- from: " + line
         if "linux_net." in line:
             continue  # fetch's net pair: through fetch_tls below
+        if "im_unpack." in line:
+            continue  # left out on metal (above)
         kube_edges += "  " + line.rstrip("\n") + "\n"
     kube_edges += ("  - from: ip.net_out\n    to: fetch_tls.cipher_in\n"
                    "  - from: fetch_tls.cipher_out\n    to: ip.net_in\n"
@@ -414,7 +421,7 @@ consumers.update({"certificate_endpoint", "token_mint"})
 consumers.update({"http"})
 # The disk: fat32's own step frees unlinked chains and completes fences with
 # synchronous NVMe commands, past 16 ms on this NVMe, and a terminated fat32
-# answers every FS call ENOSYS (the store quarantines). NOT nvme: with a
+# answers every FS call UNKNOWN_OP (the store quarantines). NOT nvme: with a
 # budget and `tolerate` on it the board boots dark.
 consumers.update({"fat32"})
 # The vault file: each of its requests is an FS call into fat32.

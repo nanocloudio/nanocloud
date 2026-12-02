@@ -2,11 +2,6 @@
 //! Chronicle graph. See `manifest.toml` for the wire and the rationale.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -22,19 +17,70 @@ use fluxor_rt::*;
 // stored bytes. The shared reader probes one byte past a full buffer and
 // REFUSES. `ListWalk` (paged, cursor-following) comes with it, which is what
 // OP_LIST needs.
-include!("../_shared/store.rs");
-include!("../_shared/json.rs");
-include!("../_shared/pathmod.rs");
-include!("../_shared/jsonq.rs");
-include!("../_shared/moment.rs");
-include!("../_shared/tomb.rs");
-include!("../_shared/jsonpatch.rs");
-include!("../_shared/rbac_cover.rs");
-include!("../_shared/labelsel.rs");
-include!("../_shared/views.rs");
-include!("../_shared/fieldset.rs");
-include!("../_shared/docschema.rs");
-include!("../_shared/epdoc.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod pathmod {
+    use super::*;
+    include!("../_shared/pathmod.rs");
+}
+pub use pathmod::*;
+pub mod jsonq {
+    use super::*;
+    include!("../_shared/jsonq.rs");
+}
+pub use jsonq::*;
+pub mod moment {
+    use super::*;
+    include!("../_shared/moment.rs");
+}
+pub use moment::*;
+pub mod tomb {
+    use super::*;
+    include!("../_shared/tomb.rs");
+}
+pub use tomb::*;
+pub mod jsonpatch {
+    use super::*;
+    include!("../_shared/jsonpatch.rs");
+}
+pub use jsonpatch::*;
+pub mod rbac_cover {
+    use super::*;
+    include!("../_shared/rbac_cover.rs");
+}
+pub use rbac_cover::*;
+pub mod labelsel {
+    use super::*;
+    include!("../_shared/labelsel.rs");
+}
+pub use labelsel::*;
+pub mod views {
+    include!("../_shared/views.rs");
+}
+pub use views::*;
+pub mod fieldset {
+    use super::*;
+    include!("../_shared/fieldset.rs");
+}
+pub use fieldset::*;
+pub mod docschema {
+    use super::*;
+    include!("../_shared/docschema.rs");
+}
+pub use docschema::*;
+pub mod epdoc {
+    use super::*;
+    include!("../_shared/epdoc.rs");
+}
+pub use epdoc::*;
 
 // Chronicle's decision engine, from its published cores — not restated. With a
 // `decision` param the connector DECIDES its own request: the record that
@@ -44,7 +90,7 @@ include!("../_shared/epdoc.rs");
 // module slots, which is what a control plane made of params runs out of
 // first. The engine is Chronicle's exactly: same container, same load scan,
 // same first-hit driver, same frame codec.
-mod dec {
+pub mod dec {
     include!("../../../target/fluxor/chronicle-common/vm_core.rs");
     include!("../../../target/fluxor/chronicle-common/pipeline_core.rs");
     include!("../../../target/fluxor/chronicle-common/decision_core.rs");
@@ -64,9 +110,6 @@ const WALL_FIELD: u8 = 60;
 /// Unix ms when the clock is trusted, else `m<mono ms>@<boot>`
 /// (`_shared/moment.rs`) — never a 1970 stamp from a clock not yet set.
 const MOMENT_FIELD: u8 = 62;
-
-/// `channel_peek` on a mailbox channel, which has no byte stream to peek.
-const CHAN_EINVAL: i32 = -22;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
@@ -855,11 +898,7 @@ fn reply_projected_from(
             // element: a Pod read for its readiness asks for
             // `status.conditions[type=Ready].status`, a Node for its
             // `status.addresses[type=InternalIP].address`.
-            #[allow(
-                clippy::manual_contains,
-                reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
-            )]
-            let query = !flat && one.iter().any(|&c| c == b'[');
+            let query = !flat && fluxor_rt::has_byte(one, b'[');
             let whole = one;
             let (one, modifier) = split_mod(one);
             let mut segs: [&[u8]; 6] = [&[]; 6];
@@ -1343,12 +1382,8 @@ unsafe fn ep_doc_write(
 /// whether to go on. Err(503) when a read is not answered yet, Err(500)
 /// when the walk fails.
 #[allow(
-    clippy::manual_contains,
-    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
-)]
-#[allow(
     clippy::too_many_arguments,
-    reason = "where the rows and Pods are, and what to read of them"
+    reason = "a list walk over one Service's endpoint rows: the row and Pod key prefixes, the namespace and tail, which addresses to read, and the row visitor"
 )]
 unsafe fn ep_walk(
     sys: &Store,
@@ -1369,7 +1404,7 @@ unsafe fn ep_walk(
         let kl = one.len().min(MAX_KEY);
         kb[..kl].copy_from_slice(&one[..kl]);
         let pod = kb.get(rkl..kl).unwrap_or(&[]);
-        if pod.is_empty() || pod.iter().any(|&c| c == b'/') {
+        if pod.is_empty() || fluxor_rt::has_byte(pod, b'/') {
             continue;
         }
         let mut v = [0u8; 512];
@@ -1445,11 +1480,7 @@ unsafe fn ep_memo_clear(s: &State, sys: &Store) {
 /// are handed to `f` in key order; the memo becomes this serve's rows.
 #[allow(
     clippy::too_many_arguments,
-    reason = "where the rows and Pods are, and what to read of them"
-)]
-#[allow(
-    clippy::manual_contains,
-    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
+    reason = "ep_walk's inputs plus the module state whose memo answers a repeat read of the same rows"
 )]
 unsafe fn ep_read_rows(
     s: &State,
@@ -1503,7 +1534,7 @@ unsafe fn ep_read_rows(
         let kl = one.len().min(MAX_KEY);
         kb[..kl].copy_from_slice(&one[..kl]);
         let pod = kb.get(rkl..kl).unwrap_or(&[]);
-        if pod.is_empty() || pod.iter().any(|&c| c == b'/') {
+        if pod.is_empty() || fluxor_rt::has_byte(pod, b'/') {
             continue;
         }
         // The memo is in key order too: skip rows since gone, take this
@@ -1630,7 +1661,7 @@ unsafe fn ep_build_rec(
 /// outgrow the buffer, so no number of endpoints is refused.
 #[allow(
     clippy::too_many_arguments,
-    reason = "where the rows and Pods are, and what to read of them"
+    reason = "ep_walk's inputs plus the rows already read into memory, when there are some"
 )]
 unsafe fn ep_rows(
     sys: &Store,
@@ -1906,10 +1937,6 @@ unsafe fn ep_docs(s: &State, outer: &Store, tail: &[u8]) -> i64 {
     status
 }
 
-#[allow(
-    clippy::manual_contains,
-    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
-)]
 unsafe fn ep_docs_plain(s: &State, sys: &Store, wr: &Store, tail: &[u8]) -> i64 {
     let spec = core::slice::from_raw_parts(s.ep_docs.as_ptr(), s.ep_docs_len as usize);
     let mut pre: [&[u8]; 5] = [&[]; 5];
@@ -1947,7 +1974,7 @@ unsafe fn ep_docs_plain(s: &State, sys: &Store, wr: &Store, tail: &[u8]) -> i64 
                     if let Some(l) = epd_str3(doc, b"metadata", b"labels", EPD_LABEL_SVC) {
                         if !l.is_empty()
                             && l != &tail[slash + 1..]
-                            && !l.iter().any(|&c| c == b'/')
+                            && !fluxor_rt::has_byte(l, b'/')
                             && slash + 1 + l.len() <= MAX_KEY
                         {
                             tb[slash + 1..slash + 1 + l.len()].copy_from_slice(l);
@@ -1989,10 +2016,6 @@ unsafe fn ep_docs_plain(s: &State, sys: &Store, wr: &Store, tail: &[u8]) -> i64 
 #[allow(
     clippy::too_many_arguments,
     reason = "the Service and the prefixes the op is given"
-)]
-#[allow(
-    clippy::manual_contains,
-    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
 )]
 unsafe fn ep_docs_of(
     s: &State,
@@ -2073,10 +2096,6 @@ unsafe fn ep_docs_of(
 #[allow(
     clippy::too_many_arguments,
     reason = "the Service, the prefixes the op is given and what pass 1 found"
-)]
-#[allow(
-    clippy::manual_contains,
-    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
 )]
 unsafe fn ep_docs_cut(
     s: &State,
@@ -2209,7 +2228,7 @@ unsafe fn ep_docs_cut(
             let kl = one.len().min(MAX_KEY);
             kb[..kl].copy_from_slice(&one[..kl]);
             let sname = kb.get(skp..kl).unwrap_or(&[]);
-            if sname.iter().any(|&c| c == b'/')
+            if fluxor_rt::has_byte(sname, b'/')
                 || (manage && epd_slice_current(sname, name, groups, primary))
             {
                 continue;
@@ -2557,14 +2576,10 @@ fn dec(v: u64, out: &mut [u8; 20]) -> usize {
 /// a number is wrong. Returns the stamped length, or None when the path is not
 /// two segments or the object has no such parent (the value is then answered
 /// unstamped, as it is stored).
-#[allow(
-    clippy::manual_contains,
-    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
-)]
 fn stamp_rv(value: &[u8], rv_path: &[u8], rev: u64, out: &mut [u8]) -> Option<usize> {
     let dot = rv_path.iter().position(|&b| b == b'.')?;
     let (k1, k2) = (&rv_path[..dot], &rv_path[dot + 1..]);
-    if k1.is_empty() || k2.is_empty() || k2.iter().any(|&b| b == b'.') {
+    if k1.is_empty() || k2.is_empty() || fluxor_rt::has_byte(k2, b'.') {
         return None;
     }
     let mut digits = [0u8; 20];
@@ -2705,7 +2720,7 @@ unsafe fn patch_object(
                     } else {
                         match code(put_cond(sys, key, doc, PRE_ETAG, rev)) {
                             0 => 200,
-                            ERR_EAGAIN => 0,
+                            answer::RETRY => 0,
                             _ => 500,
                         }
                     }
@@ -2805,7 +2820,7 @@ unsafe fn mark_deleting(sys: &Store, key: &[u8], obj: &[u8], sch: &[u8]) -> i64 
             rev,
         )) {
             0 => 200,
-            ERR_EAGAIN => 409,
+            answer::RETRY => 409,
             _ => 500,
         },
         Err(_) => 500,
@@ -2860,15 +2875,6 @@ fn dry_body<'a>(d: &'a mut [u8; MAX_VALUE], view: &[u8], sch: &[u8]) -> &'a [u8]
         }
     }
     &d[..n]
-}
-
-/// Whether `b` holds a `/`.
-#[allow(
-    clippy::manual_contains,
-    reason = "`<[u8]>::contains` lowers to memchr, which a PIC module cannot link"
-)]
-fn has_slash(b: &[u8]) -> bool {
-    b.iter().any(|&c| c == b'/')
 }
 
 /// Lower-case hex of `b` into `out`.
@@ -3057,8 +3063,8 @@ unsafe fn create_stamped(
                 } else {
                     match code(put_cond(sys, &fk[..kl], doc, PRE_ABSENT, 0)) {
                         0 => 200,
-                        ERR_EEXIST if generate => 0,
-                        ERR_EEXIST => 409,
+                        answer::EXISTS if generate => 0,
+                        answer::EXISTS => 409,
                         _ => 500,
                     }
                 };
@@ -3274,17 +3280,20 @@ fn same_identity(a: &[u8], b: &[u8], sch: &[u8]) -> bool {
 /// store_stamped's is ONE controller object on the heap at a time — read
 /// whole to be projected (a Pod's hash, a ReplicaSet's spec digest), or
 /// stamped and kept from the stored one: an object up to `DOC_MAX`, the
-/// API's largest (a whole read grows in place on a fresh heap). A write
-/// that SPLICES a template (`splice_value`) holds its source, the value
-/// and the stamp's copies at once, and is store_big's.
+/// API's largest (a whole read grows by doubling). A write that SPLICES a
+/// template (`splice_value`) holds its source, the value and the stamp's
+/// copies at once, and is store_big's.
+///
+/// This is the heap's working set: what is committed and charged at
+/// instantiation, room for an object past the stack buffer as most are.
+/// How far it may grow is the type's `[capacities] heap_cap` (store_big
+/// 16 MiB, store_stamped 4 MiB), carved only when an object needs it.
 #[allow(
     unexpected_cfgs,
     reason = "`big` and `stamp_heap` are store_big's and store_stamped's features; this file is also store_effect, whose build declares neither"
 )]
-const ARENA_BYTES: usize = if cfg!(feature = "big") {
-    16 << 20
-} else if cfg!(feature = "stamp_heap") {
-    4 << 20
+const ARENA_BYTES: usize = if cfg!(feature = "big") || cfg!(feature = "stamp_heap") {
+    64 << 10
 } else {
     0
 };
@@ -3572,10 +3581,6 @@ unsafe fn ptr_copy(dst: *mut u8, src: *const u8, n: usize) {
 
 fluxor_rt::module_facts! { state: State, arena: ARENA_BYTES }
 
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
-
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
 /// instance arena and syscall table.
@@ -3678,7 +3683,7 @@ pub unsafe extern "C" fn module_new(
 /// Take ONE whole record off `request_in` into `in_buf`: its length.
 ///
 /// Either edge shape delivers ONE whole record. A mailbox hands over a
-/// record per write and cannot be peeked (EINVAL). A byte stream is
+/// record per write and cannot be peeked (INVALID). A byte stream is
 /// self-framed, as a Chronicle engine frames it: peek, read the length out
 /// of the frame header, consume exactly that. The stream is what a producer
 /// that emits a page of records per step needs — a scan stalled a record at
@@ -3690,7 +3695,7 @@ unsafe fn take_request(s: &mut State, sys: &SyscallTable) -> Option<i32> {
         return None;
     }
     let pk = (sys.channel_peek)(s.request_in, s.in_buf.as_mut_ptr(), BUF);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(s.request_in, s.in_buf.as_mut_ptr(), BUF)
     } else if pk <= 0 {
         return None;
@@ -4298,7 +4303,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                         } else if want > 0 {
                             match code(delete_cond(sys, key, PRE_ETAG, want)) {
                                 0 => 200,
-                                ERR_EAGAIN => 409,
+                                answer::RETRY => 409,
                                 _ => 500,
                             }
                         } else if done(delete_value(sys, key)) {
@@ -4359,7 +4364,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 OP_CREATE => {
                     let status = match code(put_cond(sys, key, value, PRE_ABSENT, 0)) {
                         0 => 200,
-                        ERR_EEXIST => 409,
+                        answer::EXISTS => 409,
                         _ => 500,
                     };
                     if s.revision != 0 {
@@ -4477,7 +4482,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                             0 => 200,
                             // The key moved, or is gone: either way the
                             // client's copy is stale and it must re-read.
-                            ERR_EAGAIN | ERR_EEXIST => 409,
+                            answer::RETRY | answer::EXISTS => 409,
                             _ => 500,
                         }
                     };
@@ -4546,7 +4551,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                         // record that appeared since the read is not lost.
                         match code(put_cond(sys, key, &merged[..ml], PRE_ABSENT, 0)) {
                             0 => 200,
-                            ERR_EAGAIN | ERR_EEXIST => 409,
+                            answer::RETRY | answer::EXISTS => 409,
                             _ => 500,
                         }
                     } else if got.is_none() {
@@ -4563,7 +4568,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                     } else {
                         match code(put_cond(sys, key, &merged[..ml], PRE_ETAG, want)) {
                             0 => 200,
-                            ERR_EAGAIN | ERR_EEXIST => 409,
+                            answer::RETRY | answer::EXISTS => 409,
                             _ => 500,
                         }
                     };

@@ -31,7 +31,7 @@ const JP_DEPTH: u32 = 48;
 const JP_TOKENS: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum JpErr {
+pub enum JpErr {
     /// The output buffer is too small for the result.
     Full,
     /// The patch (or the document) is not the JSON its kind requires.
@@ -44,30 +44,30 @@ enum JpErr {
     Deep,
 }
 
-struct JpOut<'a> {
-    b: &'a mut [u8],
-    n: usize,
+pub struct JpOut<'a> {
+    pub b: &'a mut [u8],
+    pub n: usize,
 }
 
 impl<'a> JpOut<'a> {
-    fn new(b: &'a mut [u8]) -> Self {
+    pub fn new(b: &'a mut [u8]) -> Self {
         JpOut { b, n: 0 }
     }
-    fn put(&mut self, s: &[u8]) -> Result<(), JpErr> {
+    pub fn put(&mut self, s: &[u8]) -> Result<(), JpErr> {
         let end = self.n.checked_add(s.len()).ok_or(JpErr::Full)?;
         let dst = self.b.get_mut(self.n..end).ok_or(JpErr::Full)?;
         dst.copy_from_slice(s);
         self.n = end;
         Ok(())
     }
-    fn c(&mut self, c: u8) -> Result<(), JpErr> {
+    pub fn c(&mut self, c: u8) -> Result<(), JpErr> {
         let d = self.b.get_mut(self.n).ok_or(JpErr::Full)?;
         *d = c;
         self.n += 1;
         Ok(())
     }
     /// A member's key, quoted, and its colon — `k` as it was written.
-    fn key(&mut self, first: &mut bool, k: &[u8]) -> Result<(), JpErr> {
+    pub fn key(&mut self, first: &mut bool, k: &[u8]) -> Result<(), JpErr> {
         if !*first {
             self.c(b',')?;
         }
@@ -78,7 +78,7 @@ impl<'a> JpOut<'a> {
         self.c(b':')
     }
     /// A separator before an array element.
-    fn elem(&mut self, first: &mut bool) -> Result<(), JpErr> {
+    pub fn elem(&mut self, first: &mut bool) -> Result<(), JpErr> {
         if !*first {
             self.c(b',')?;
         }
@@ -88,7 +88,7 @@ impl<'a> JpOut<'a> {
 }
 
 /// `v` without surrounding whitespace.
-fn jp_trim(v: &[u8]) -> &[u8] {
+pub fn jp_trim(v: &[u8]) -> &[u8] {
     let s = j_ws(v, 0);
     let mut e = v.len();
     while e > s && j_is_ws(v[e - 1]) {
@@ -98,7 +98,7 @@ fn jp_trim(v: &[u8]) -> &[u8] {
 }
 
 /// The first byte of a value: `{`, `[`, `"`, `n` (null), or a scalar's.
-fn jp_kind(v: &[u8]) -> u8 {
+pub fn jp_kind(v: &[u8]) -> u8 {
     let i = j_ws(v, 0);
     if i < v.len() {
         v[i]
@@ -107,18 +107,18 @@ fn jp_kind(v: &[u8]) -> u8 {
     }
 }
 
-fn jp_is_null(v: &[u8]) -> bool {
+pub fn jp_is_null(v: &[u8]) -> bool {
     jp_trim(v) == b"null"
 }
 
 /// An object's members: `(key as written, value)`, in order.
-struct JpMembers<'a> {
-    b: &'a [u8],
-    i: usize,
-    bad: bool,
+pub struct JpMembers<'a> {
+    pub b: &'a [u8],
+    pub i: usize,
+    pub bad: bool,
 }
 
-fn jp_members(obj: &[u8]) -> JpMembers<'_> {
+pub fn jp_members(obj: &[u8]) -> JpMembers<'_> {
     let i = j_ws(obj, 0);
     let ok = i < obj.len() && obj[i] == b'{';
     JpMembers {
@@ -177,13 +177,13 @@ impl<'a> Iterator for JpMembers<'a> {
 }
 
 /// An array's elements, in order.
-struct JpElems<'a> {
-    b: &'a [u8],
-    i: usize,
-    bad: bool,
+pub struct JpElems<'a> {
+    pub b: &'a [u8],
+    pub i: usize,
+    pub bad: bool,
 }
 
-fn jp_elems(arr: &[u8]) -> JpElems<'_> {
+pub fn jp_elems(arr: &[u8]) -> JpElems<'_> {
     let i = j_ws(arr, 0);
     let ok = i < arr.len() && arr[i] == b'[';
     JpElems {
@@ -217,13 +217,13 @@ impl<'a> Iterator for JpElems<'a> {
 }
 
 /// The value of member `key` of object `obj`.
-fn jp_get<'a>(obj: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+pub fn jp_get<'a>(obj: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     jp_members(obj).find(|(k, _)| *k == key).map(|(_, v)| v)
 }
 
 /// Structural JSON equality: objects regardless of member order, everything
 /// else as written (whitespace aside).
-fn jp_equal(a: &[u8], b: &[u8], depth: u32) -> bool {
+pub fn jp_equal(a: &[u8], b: &[u8], depth: u32) -> bool {
     if depth > JP_DEPTH {
         return false;
     }
@@ -272,22 +272,22 @@ fn jp_equal(a: &[u8], b: &[u8], depth: u32) -> bool {
 /// the list of members an object keeps, `delete` the prefix of a member that
 /// lists scalars to drop from a set, and `prefix` what every directive member
 /// starts with (never data). Empty names: no directives.
-struct JpSmp<'k> {
-    keys: &'k [u8],
-    patch: &'k [u8],
-    retain: &'k [u8],
-    delete: &'k [u8],
-    prefix: &'k [u8],
+pub struct JpSmp<'k> {
+    pub keys: &'k [u8],
+    pub patch: &'k [u8],
+    pub retain: &'k [u8],
+    pub delete: &'k [u8],
+    pub prefix: &'k [u8],
 }
 
 /// What the schema says about list `list` inside an element of `parent`.
-enum JpList<'k> {
+pub enum JpList<'k> {
     Atomic,
     Keyed(&'k [u8]),
     Set,
 }
 
-fn jp_smp_key<'k>(smp: &JpSmp<'k>, list: &[u8], parent: &[u8]) -> JpList<'k> {
+pub fn jp_smp_key<'k>(smp: &JpSmp<'k>, list: &[u8], parent: &[u8]) -> JpList<'k> {
     let mut general = JpList::Atomic;
     for entry in smp.keys.split(|&c| c == b',') {
         let entry = jp_trim(entry);
@@ -340,7 +340,7 @@ fn jp_patch_directive<'v>(s: &JpSmp, v: &'v [u8]) -> Option<&'v [u8]> {
 /// Apply merge `patch` to `target` (absent: `None`), writing the result.
 /// `smp` selects strategic merge; `parent` is the nearest enclosing list's
 /// name (strategic merge's context for a list inside an element).
-fn jp_merge(
+pub fn jp_merge(
     target: Option<&[u8]>,
     patch: &[u8],
     o: &mut JpOut,
@@ -640,7 +640,7 @@ fn jp_ptr(p: &[u8]) -> Result<JpPtr<'_>, JpErr> {
 }
 
 impl JpPtr<'_> {
-    fn tok(&self, i: usize) -> &[u8] {
+    pub fn tok(&self, i: usize) -> &[u8] {
         let (s, e) = self.t[i];
         &self.p[s as usize..e as usize]
     }
@@ -840,7 +840,7 @@ fn jp_edit(
 }
 
 /// A JSON string member's content (`"op":"add"` → `add`).
-fn jp_str<'a>(obj: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+pub fn jp_str<'a>(obj: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     let v = jp_trim(jp_get(obj, key)?);
     if v.len() >= 2 && v[0] == b'"' && v[v.len() - 1] == b'"' {
         Some(&v[1..v.len() - 1])
@@ -862,7 +862,7 @@ fn jp_thirds(work: &mut [u8]) -> Result<(&mut [u8], &mut [u8], &mut [u8]), JpErr
 /// Apply the RFC 6902 operations in `patch` to `doc`. `work` is split in
 /// three: the document ping-pongs between two thirds, and a moved or copied
 /// value is held in the third. Returns the result's `(offset, len)` in `work`.
-fn jp_json(doc: &[u8], patch: &[u8], work: &mut [u8]) -> Result<(usize, usize), JpErr> {
+pub fn jp_json(doc: &[u8], patch: &[u8], work: &mut [u8]) -> Result<(usize, usize), JpErr> {
     let third = work.len() / 3;
     if jp_kind(patch) != b'[' {
         return Err(JpErr::Malformed);

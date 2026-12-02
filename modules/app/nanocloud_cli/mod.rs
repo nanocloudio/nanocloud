@@ -27,11 +27,6 @@
 //!   nanocloud help                       # lists commands
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -39,8 +34,16 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/json.rs");
-include!("../_shared/store.rs");
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
 
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
@@ -49,7 +52,6 @@ const OBJ_RANGE_GET: u32 = abi::registry::storage_object::RANGE_GET;
 const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const PORT_OUTPUT: u8 = 1;
-const STEP_DONE: i32 = 1;
 
 const MAX_VALUE: usize = 4096;
 
@@ -261,7 +263,7 @@ unsafe fn refused_exit(s: &mut State, sys: &SyscallTable, rc: i32) -> StepReturn
 // ---- store ----
 
 /// Keys under `prefix`, counted over every page. A page the store has not
-/// answered yet (`EAGAIN`) leaves the count short, and the pass waiting
+/// answered yet (`RETRY`) leaves the count short, and the pass waiting
 /// ([`Store::waiting`]): the command is served again and answers then. A
 /// page refused for good leaves it short too, and the pass refused
 /// ([`Store::refusal`]): the command fails ([`refused_exit`]).
@@ -535,7 +537,7 @@ unsafe fn cmd_rollout_undo(sys: &Store, subpath: &[u8], out: &mut [u8]) -> (usiz
 /// stdout channel (a full-cluster dump exceeds the fixed out buffer).
 ///
 /// The lines go out as the command is served, so a command served again (a
-/// read the store had not answered, `EAGAIN`) must not say them twice: the
+/// read the store had not answered, `RETRY`) must not say them twice: the
 /// serve replays its reads as first seen, so its lines come in the same
 /// order, and the first `*sent` of them were said by an earlier serve.
 /// `line` counts this serve's.
@@ -616,7 +618,7 @@ unsafe fn watch_step(s: &mut State, sys: &SyscallTable) -> StepReturn {
         return StepReturn::Done;
     };
     // The listing's hash over every page first: a page the store has not
-    // answered yet (`EAGAIN`) says nothing this step, rather than a short
+    // answered yet (`RETRY`) says nothing this step, rather than a short
     // listing as a change.
     let st = Store::plain(sys, &s.nag);
     let mut walk = ListWalk::new(prefix);
@@ -1053,7 +1055,7 @@ fn status_is_terminal(doc: &[u8]) -> bool {
 /// the whole stream, so a tail trimmed meanwhile is neither re-sent nor
 /// misread), then stop once
 /// the sandbox status is terminal (or the step backstop trips). Returns the
-/// module_step result (0 = keep streaming, STEP_DONE = finished).
+/// module_step result (`Continue` while streaming, `Done` once finished).
 unsafe fn stream_step(s: &mut State, sys: &SyscallTable) -> StepReturn {
     let st = Store::plain(sys, &s.nag);
     s.stream_steps += 1;
@@ -1089,7 +1091,7 @@ unsafe fn stream_step(s: &mut State, sys: &SyscallTable) -> StepReturn {
         return refused_exit(s, sys, rc);
     }
     if st.waiting() || t1 != t2 {
-        // Not answered yet (`EAGAIN`), or written meanwhile: asked next step.
+        // Not answered yet (`RETRY`), or written meanwhile: asked next step.
         return StepReturn::Continue;
     }
     // No tally (a log written before it was kept): the tail is the stream.
@@ -1238,7 +1240,7 @@ unsafe fn exec_poll_step(s: &mut State, sys: &SyscallTable) -> StepReturn {
 const STORE_READY_WAIT_MS: u64 = 30_000;
 
 /// Whether the store answers a read: a GET of the root found, or answered
-/// absent as the contract answers absence (`ENXIO`/`ENOENT`) — `Found`.
+/// absent as the contract answers absence (`NOT_FOUND`) — `Found`.
 /// The contract's "not yet" is not an answer (`Pending`): the command waits
 /// for one, then says the store never came up. A refusal that is final
 /// (`Refused`) is the store's answer, and the command fails on it at once.
@@ -1347,7 +1349,7 @@ unsafe fn tty_step(s: &mut State, sys: &SyscallTable) -> StepReturn {
     if s.tty_pending_len > 0 {
         let mut inkey = [0u8; MAX_KEY];
         let ik = build_tty_key(id, b"in", &mut inkey);
-        // A probe not answered yet (`EAGAIN`) leaves `st` waiting, and the
+        // A probe not answered yet (`RETRY`) leaves `st` waiting, and the
         // write after it answers `Pending` unasked: owed, asked next step.
         if ik != 0 && (s.tty_in_owed != 0 || !exists(&st, &inkey[..ik])) {
             let pl = s.tty_pending_len as usize;
@@ -1549,7 +1551,7 @@ unsafe fn cmd_create(
             p = append(out, p, subpath);
             (append(out, p, b"\" created\n"), 0)
         }
-        ERR_EEXIST => {
+        answer::EXISTS => {
             let mut p = append(out, 0, resource);
             p = append(out, p, b" \"");
             p = append(out, p, subpath);
@@ -1653,10 +1655,6 @@ fn split_argv(rec: &[u8], out: &mut [(usize, usize); 16]) -> usize {
 }
 
 fluxor_rt::module_facts! { state: State }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 #[no_mangle]
 #[link_section = ".text.module_new"]

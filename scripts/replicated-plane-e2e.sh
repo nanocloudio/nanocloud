@@ -264,7 +264,7 @@ for r in $REPLICAS; do
 done
 start() { # start <replica>
   env -C "$D/$1" FLUXOR_LOG="${NC_LOG:-warn}" "$FLUXOR_RUNTIME" \
-    --image "$D/$1/node.img" >>"$D/$1/run.log" 2>&1 &
+    --image "$D/$1/node.img" $(nc_node_roots "$D/$1") >>"$D/$1/run.log" 2>&1 &
   PID[$1]=$!
 }
 # What a replica holds at <key> (the store's own name), read from it.

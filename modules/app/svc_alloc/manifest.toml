@@ -14,7 +14,7 @@ hardware_targets = ["bcm2712", "linux"]
 #       (default 30000-32767), written into `spec.ports[i].nodePort`
 #   type LoadBalancer, its loadBalancerClass unset, with `lb_pool` set
 #       one address of the pool, recorded by Service at
-#       `/lb-addr/<ns>/<name>` = `ip=<a.b.c.d>` — what the proxy and node_net
+#       `/lb-addr/<ns>/<name>` = `ip=<a.b.c.d>` — what the proxy and node_routes
 #       read — and said in its `status.loadBalancer` as
 #       `{"ingress":[{"ip":"<a.b.c.d>"}]}` (`{}` while it has none): the
 #       cell is its own load balancer, as k3s's ServiceLB is. A Service
@@ -56,12 +56,12 @@ hardware_targets = ["bcm2712", "linux"]
 # `/ipam/podcidr/<index>` (the block's position, the Node's name as the
 # claim's value) — claimed, released and allocated in the same order. A Node
 # whose podCIDR a renewal did not carry back is given its own claim's block
-# again, never a second one. node_net writes the node's segment from it.
+# again, never a second one. node_routes writes the node's segment from it.
 #
 # A port two Services both name (written so by hand) is claimed by the first
 # and said once for the other; its traffic is the proxy's to merge.
-# A write the store answers EINPROGRESS is asked again, byte-identical, before
-# anything else; a read answered EAGAIN drops the pass and runs it again.
+# A write the store answers IN_PROGRESS is asked again, byte-identical, before
+# anything else; a read answered RETRY drops the pass and runs it again.
 #
 # Parameters:
 # | Tag | Name       | Type | Default     | Description |

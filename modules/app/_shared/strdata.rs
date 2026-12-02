@@ -11,7 +11,7 @@
 // it reads members with `jp_members` and writes with `JpOut`.
 
 /// The `(from, to)` of the first rule whose prefix `key` lies under.
-fn sd_rule<'a>(fold: &'a [u8], key: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+pub fn sd_rule<'a>(fold: &'a [u8], key: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
     for rule in fold.split(|&b| b == b',') {
         let rule = jp_trim(rule);
         let Some(bar) = rule.iter().position(|&b| b == b'|') else {
@@ -178,7 +178,7 @@ const SD_VALUE_MAX: usize = 1 << 20;
 /// nothing, so they are dropped rather than refused. The folded patch
 /// merged over the stored object is the object upstream stores.
 /// `scratch` holds one decoded value at a time.
-fn sd_fold(
+pub fn sd_fold(
     doc: &[u8],
     from: &[u8],
     to: &[u8],
@@ -284,7 +284,7 @@ fn sd_fold(
 /// is kept: one naming a path below `/<from>` finds no such member in a
 /// stored object (it is never stored), and fails as upstream's does.
 /// `Ok(false)` when no operation adds `/<from>`.
-fn sd_fold_json_patch(
+pub fn sd_fold_json_patch(
     patch: &[u8],
     from: &[u8],
     to: &[u8],

@@ -9,11 +9,6 @@
 //! graph's effectors and writes their outcomes back. Records are the
 //! pipelines' own, whole (`_shared/volume_relay.rs`).
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -24,7 +19,6 @@ use fluxor_rt::*;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
-const OBJ_HEAD: u32 = abi::registry::storage_object::HEAD;
 const OBJ_RANGE_GET: u32 = abi::registry::storage_object::RANGE_GET;
 const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
@@ -32,10 +26,17 @@ const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
 const MAX_VALUE: usize = 4096;
 
-include!("../_shared/store.rs");
-include!("../_shared/volume_relay.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod volume_relay {
+    include!("../_shared/volume_relay.rs");
+}
+pub use volume_relay::*;
 
-const CHAN_EINVAL: i32 = -22;
 const REC: usize = 4096;
 /// A request record's value: `req=` and the effect, then `;out=` and the
 /// outcome, both as hex.
@@ -136,7 +137,7 @@ struct State {
     effect: [u8; REC],
     effect_len: u16,
     /// An effect taken from the chains whose address read was not answered
-    /// yet (`EAGAIN`): addressed again next step, before any new one.
+    /// yet (`RETRY`): addressed again next step, before any new one.
     held: [u8; REC],
     held_len: u16,
     /// Scratch, kept off the stack.
@@ -170,7 +171,7 @@ fluxor_rt::define_params! {
             }
         };
     2, side, u8, 0, enum { plane=0, node=1 }
-        => |s, d, len| { s.side = p_u8(d, len, 0, 0); };
+        => |s, d, len| { s.side = p_u8(d, len, 0, SIDE_PLANE); };
     // How often waiting requests are read again (a change wakes them
     // sooner).
     3, poll_ms, u32, 200
@@ -182,10 +183,6 @@ fluxor_rt::define_params! {
 }
 
 fluxor_rt::module_facts! { state: State }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
@@ -296,7 +293,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         }
         let waited = issue(s, sys, now, swept);
         let waited = serve(s, sys, now, swept) | waited;
-        // A pass whose reads were not all answered (`EAGAIN`) runs again
+        // A pass whose reads were not all answered (`RETRY`) runs again
         // next step rather than at the next sweep.
         s.woken = u8::from(waited);
         let sum = s
@@ -376,7 +373,7 @@ unsafe fn take(
         return None;
     }
     let pk = (sys.channel_peek)(chan, out.as_mut_ptr(), REC);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(chan, out.as_mut_ptr(), REC)
     } else if pk <= 0 {
         return None;
@@ -406,7 +403,7 @@ fn rl_frame_len(data: &[u8]) -> Option<usize> {
 
 // ── issuing: this graph's chains' effects, to the other side ─────────
 
-/// True when a read of the pass was not answered yet (`EAGAIN`).
+/// True when a read of the pass was not answered yet (`RETRY`).
 unsafe fn issue(s: &mut State, sys: &SyscallTable, now: u64, swept: bool) -> bool {
     let store = Store::plain(sys, &s.nag);
     // A new effect, into a free slot: the held one first.
@@ -498,7 +495,7 @@ unsafe fn issue(s: &mut State, sys: &SyscallTable, now: u64, swept: bool) -> boo
 }
 
 /// Address effect `s.rec[..n]` and stage its request in slot `i`. False
-/// when the address could not be read yet (`EAGAIN`): nothing was staged,
+/// when the address could not be read yet (`RETRY`): nothing was staged,
 /// and the caller holds the effect for the next step. An address the store
 /// refused for good drops the effect (true): its chain's timeout answers it.
 unsafe fn start_issue(s: &mut State, store: &Store, i: usize, n: usize, now: u64) -> bool {
@@ -601,7 +598,7 @@ unsafe fn give_up(s: &mut State, sys: &SyscallTable, i: usize) {
 
 // ── serving: the other side's requests, through this graph's effectors ─
 
-/// True when a read of the pass was not answered yet (`EAGAIN`).
+/// True when a read of the pass was not answered yet (`RETRY`).
 unsafe fn serve(s: &mut State, sys: &SyscallTable, now: u64, swept: bool) -> bool {
     let store = Store::plain(sys, &s.nag);
     // Outcomes from the effectors: a served request's (by its id) is

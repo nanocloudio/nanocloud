@@ -30,7 +30,7 @@
 // Every cell is a string, pre-rendered, so a client prints it as sent.
 
 /// The column spec for `kind` (`Header:cell,…`), else the `*` entry's.
-fn tbl_spec<'a>(spec: &'a [u8], kind: &[u8]) -> &'a [u8] {
+pub fn tbl_spec<'a>(spec: &'a [u8], kind: &[u8]) -> &'a [u8] {
     let mut any: &[u8] = &[];
     for ent in spec.split(|&b| b == b';') {
         if let Some(eq) = ent.iter().position(|&b| b == b'=') {
@@ -78,7 +78,7 @@ fn tbl_with(out: &mut [u8], at: &mut usize, f: impl FnOnce(&mut [u8]) -> Option<
 }
 
 /// The table's head through the rows' opening.
-fn tbl_head(sch: &[u8], cols: &[u8], out: &mut [u8], at: &mut usize) -> bool {
+pub fn tbl_head(sch: &[u8], cols: &[u8], out: &mut [u8], at: &mut usize) -> bool {
     let Some((pre, post)) = tbl_split(sch_get(sch, b"table.head"), b"{{cols}}") else {
         return false;
     };
@@ -98,7 +98,7 @@ fn tbl_head(sch: &[u8], cols: &[u8], out: &mut [u8], at: &mut usize) -> bool {
 }
 
 /// What closes a table that is not a list.
-fn tbl_end(sch: &[u8], out: &mut [u8], at: &mut usize) -> bool {
+pub fn tbl_end(sch: &[u8], out: &mut [u8], at: &mut usize) -> bool {
     put(out, at, sch_get(sch, b"table.end"))
 }
 
@@ -381,7 +381,7 @@ enum PodReason<'a> {
 }
 
 impl PodReason<'_> {
-    fn as_slice(&self) -> &[u8] {
+    pub fn as_slice(&self) -> &[u8] {
         match self {
             PodReason::Of(b) => b,
             PodReason::Exit(b, n) => b.get(..*n).unwrap_or(&[]),
@@ -449,12 +449,8 @@ fn tbl_pod_reason(obj: &[u8]) -> PodReason<'_> {
 }
 
 /// One cell's text for `cell` over `obj`.
-#[allow(
-    clippy::manual_contains,
-    reason = "`<[u8]>::contains` lowers to memchr, which the PIC link cannot resolve"
-)]
 fn tbl_cell(cell: &[u8], obj: &[u8], now_ms: u64, out: &mut [u8], at: &mut usize) -> bool {
-    if !cell.iter().any(|&b| b == b'@') {
+    if !fluxor_rt::has_byte(cell, b'@') {
         return tbl_value(cell, b"<none>", obj, out, at);
     }
     let mut i = 0usize;
@@ -486,7 +482,7 @@ fn tbl_cell(cell: &[u8], obj: &[u8], now_ms: u64, out: &mut [u8], at: &mut usize
 
 /// One row: the schema's `table.row` around the cells, its other holes the
 /// object's.
-fn tbl_row(
+pub fn tbl_row(
     sch: &[u8],
     cols: &[u8],
     obj: &[u8],

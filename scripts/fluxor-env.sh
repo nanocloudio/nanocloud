@@ -27,6 +27,64 @@ NC_HOST_TRIPLE="${NC_HOST_TRIPLE:-aarch64-unknown-linux-gnu}"
 # store. A unit or environment file setting one has a setting silently dropped.
 NC_RETIRED_RUNTIME_ENV='FLUXOR_(STORE_DIR|STATE_DIR|MOUNT_ROOT|RUN_DIR|INSTANCE|PLAN|TUNABLE_DIR|NET_POLICY_DRYRUN|FACTS_DIR|HOST_CGROUP_ROOT|PARAM_STORE|DRAIN_MS|PROC_[A-Z_]+|EXEC|EXEC_LOG_STDERR|CA_BUNDLE)='
 
+# What a `capabilities.add` may grant: every capability nanocloud's Pod API
+# names (podres.rs `pr_cap_number`), as nanocloud.service's ceiling.
+NC_CAP_CEILING="CHOWN,DAC_OVERRIDE,DAC_READ_SEARCH,FOWNER,FSETID,KILL,SETGID,SETUID,SETPCAP,LINUX_IMMUTABLE,NET_BIND_SERVICE,NET_BROADCAST,NET_ADMIN,NET_RAW,IPC_LOCK,IPC_OWNER,SYS_MODULE,SYS_RAWIO,SYS_CHROOT,SYS_PTRACE,SYS_PACCT,SYS_ADMIN,SYS_BOOT,SYS_NICE,SYS_RESOURCE,SYS_TIME,SYS_TTY_CONFIG,MKNOD,LEASE,AUDIT_WRITE,AUDIT_CONTROL,SETFCAP,MAC_OVERRIDE,MAC_ADMIN,SYSLOG,WAKE_ALARM,BLOCK_SUSPEND,AUDIT_READ,PERFMON,BPF,CHECKPOINT_RESTORE"
+
+# nc_root_runtime_flags <source-root>...
+#   The fluxor-linux flags of a runtime an e2e starts as root. The runtime
+#   drops to a service identity once its spawner is up: this user's, so the
+#   run's files stay this user's. The workload provider (`fluxor-provider`,
+#   holding no file capability) mounts workload roots and volumes only from
+#   beneath its source roots, which it must be able to traverse: each root
+#   named is given to the provider's group. Image trees are built under
+#   `<first source root>/rootfs` (the runtime's `--tree-root`, made by the
+#   spawner, never pre-made), which the e2e's `/config/image` `rootfs=`
+#   names. No null sandbox is allowed, as on a node (nanocloud.service), and
+#   the same capability ceiling. Needs the node users (`sudo make
+#   node-users` in fluxor).
+nc_root_runtime_flags() {
+  local d
+  nc_node_users || return 1
+  for d in "$@"; do
+    sudo -n chgrp fluxor-provider "$d" && sudo -n chmod g+rx "$d" \
+      || { echo "FAIL: cannot give $d to fluxor-provider's group (no node users?)" >&2; return 1; }
+    printf -- '--workload-source-root=%s ' "$d"
+  done
+  printf -- '--tree-root=%s/rootfs --workload-cap-ceiling=%s --service-user=%s:%s\n' \
+    "$1" "$NC_CAP_CEILING" "$(id -u)" "$(id -g)"
+}
+
+# nc_node_roots <dir>
+#   The roots a runtime an e2e starts unprivileged serves its workloads
+#   from, under <dir>: the volume provider's mount root (made here: the
+#   provider refuses a missing or unwritable one) and the tree root image
+#   layers are unpacked into (the spawner's to make). The defaults, under
+#   /var/lib/fluxor, are root's, as a node's packaging makes them.
+nc_node_roots() {
+  mkdir -p "$1/mnt" || return 1
+  printf -- '--mount-root=%s/mnt --tree-root=%s/trees\n' "$1" "$1"
+}
+
+# nc_node_users
+#   Whether this host has the users a runtime started as root drops to: the
+#   runtime's own (`fluxor`) and its host providers' (`fluxor-provider`,
+#   `fluxor-secret`). A node started as root is a `rooted` node
+#   (fluxor/.context/rfc_rootless_workloads.md): it splits root across three
+#   distinct identities and refuses to share them, so an e2e that starts a
+#   runtime as root needs them, as a node's packaging creates them. Until the
+#   RFC's `user` privilege mode lands, there is no rootless way to run it.
+#   Says how to make them when they are missing.
+nc_node_users() {
+  local u missing=""
+  for u in fluxor fluxor-provider fluxor-secret; do
+    id -u "$u" >/dev/null 2>&1 || missing="$missing $u"
+  done
+  [ -z "$missing" ] && return 0
+  echo "this host has no node users ($missing ): run \`sudo make node-users\` in fluxor" >&2
+  return 1
+}
+
 # nc_fluxor_runtime <project-root>
 #   Print the synced runtime path, running `fluxor sync` once if it is
 #   not materialised yet. Fails (non-zero, message on stderr) if sync
@@ -148,6 +206,10 @@ PY
 #   on a node) at <dir>/owners, and the vault's disk image (`vault.img`, in
 #   the node's state directory) at <dir>/vault.img.
 nc_node_paths() {
+  # The workloads' roots exist before the node starts, as the unit makes
+  # them (nanocloud.service's `install -d … owners`): owner_fs builds each
+  # workload's root beneath it and does not make it.
+  mkdir -p -m 0700 "$2/owners" || return 1
   python3 - "$1" "$2" "$3" <<'PY'
 import sys
 src, d, out = sys.argv[1:]

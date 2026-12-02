@@ -16,13 +16,18 @@ timer_class = "wall_clock"
 # the bootstrap-token format, `<id>.<secret>` (`[a-z0-9]{6}.[a-z0-9]{16}`,
 # from the CSPRNG), good for `claim_ttl_s`:
 #   /device-claim-of/<ns>/<name> = {"uid","id","token","prefix"}
-#        the token itself, for the Device's firmware (below); written first,
-#        so the token is never lost between writes, and emptied once redeemed
+#        the token itself, for the Device's claim (CLAIM, below); written
+#        first, so the token is never lost between writes, and emptied once
+#        redeemed
 #   /device-claims/<id> = {"ns","name","uid","secret":<sha256 hex>,"exp",
 #        "prefix","key":""}
 #        the offer a redemption is checked against: the secret only as a hash
 #   status = {"phase":"Claimable","identity":{"spiffeId"},"mqtt":{"broker",
 #        "topicPrefix"},"conditions":[]}
+# `mqtt.broker` is `mqtts://<authority>` of the namespace's broker record,
+# /device-brokers/<ns> (device_broker's: {"phase":"Ready"|"Pending",
+# "authority","serverName","ca","port"}), once it is Ready, and the `broker`
+# param until then; the sweep rewrites it when the record changes.
 # `prefix` is `t/<opaque>/devices/<name>/`, `<opaque>` 16 hex digits of the
 # SHA-256 of the namespace's `metadata.uid`: unique across cells and
 # namespaces, and naming neither. A Device recreated under its name (another
@@ -55,7 +60,9 @@ timer_class = "wall_clock"
 #      must certify the point that was proved;
 #   6. /device-csrs/device-<id> = the CSR, `status.certificate` the PEM leaf
 #      (base64) and an `Approved` condition; then the Device's status
-#      (`Enrolled`, the key's fingerprint, the certificate's `notAfter`);
+#      (`Enrolled`, the key's fingerprint, the certificate's `notAfter`,
+#      `lastSeen`: when this enrollment was, RFC 3339, kept in the claim as
+#      `seen` and stamped on the status by the sweep);
 #      then the token emptied from /device-claim-of/; then 201 with the CSR.
 #   A failure answers 503 and the same request is the remedy: every step
 #   reads before it writes and goes past what is already done.
@@ -73,17 +80,52 @@ timer_class = "wall_clock"
 # holds the key could renew while it was valid. 201 and the CSR; nothing is
 # kept but the claim's facts.
 #
+# CLAIM. On `claim_in`, the API chain's record after authorization
+# (apiplane.plan `Authzed`, between `scoped` and `gate`): a record still
+# PENDING (`c_verdict` 33 = 0) whose grant probe answered 200 (field 2), whose
+# `c_resource` (38) is `devices/claim` and whose key (32) is a
+# /devices.nanocloud.io/ one is this module's; every other record goes on to
+# `claim_out` untouched. So RBAC decides who reads a claim, under its own
+# resource: `get` on `devices` does not reach it. Answered with `c_verdict`
+# the status and `c_reason` (36) the body, which `gate` and the rest pass on
+# as any decided request's:
+#
+#   GET /apis/nanocloud.io/v1/namespaces/<ns>/devices/<name>/claim
+#   200 {"apiVersion":"nanocloud.io/v1","kind":"DeviceClaim",
+#        "device":{"namespace","name","uid"},"expires":<the token's, RFC 3339>,
+#        "provision":{"device.name","enroll.authority","enroll.server_name",
+#        "enroll.ca","enroll.token","mqtt.authority","mqtt.server_name",
+#        "mqtt.ca","mqtt.topic_prefix","mqtt.client_id"}}
+#        every value a string, the CAs PEM; once the token is redeemed,
+#        `enroll.token` "" and without `expires` (the board re-enrolls by
+#        key; the key stays, since a board's `${provision:…}` of a missing
+#        key leaves its module unconstructed, and an empty one is no token).
+#   503 (a Status with details.retryAfterSeconds 5; the HTTP front adds
+#        `Retry-After` to every 503) until the claim is minted, the
+#        namespace's broker record reads Ready, and the API's CA is known;
+#        and while `enroll_authority` or the record's `authority` is not a
+#        `host:port` a board can dial (unset, or a placeholder left
+#        unrendered): a claim never hands out an empty authority.
+#   404 no such Device, or one without `spec.class`; 409 a revoked one;
+#   405 any verb but get. A read: nothing is written.
+# `enroll.*` are this module's params: `enroll_authority` (host:port a board
+# dials; the packaged graph renders it per node, nanocloud-graph.sh's
+# NANOCLOUD_DEVICE_ADDRESS and the API's port), `enroll_server_name` (the
+# name the API's certificate carries, a DNS name: the board's `tls`
+# verifies a name, never an address) and
+# `enroll_ca` (PEM, or "${file:<pem>}"); with `enroll_ca` unset the CA is the
+# authority's own, asked once of `request_out` (`GET /pki/ca`). `mqtt.*` are
+# the broker record's; the topic prefix is the claim's.
+#
 # LIFETIME. Asked of the authority (`lifetime_s`) from the Device's
 # `spec.certificate.lifetime` (a day when unset), clamped to
 # `min_lifetime_s`/`max_lifetime_s`; the claim and the Device's status record
 # what the certificate issued lasts (`certificateLifetime`), and an authority
 # that issued another lifetime is said in the log.
 #
-# NOT YET, and said where it would be: renewal under the device's own
-# certificate needs the API to take client certificates beside bearer tokens
-# (fluxor `tls` cannot ask for an optional one yet); the token is kept in the clear in the control-plane store
-# (as an enrollment grant is) rather than sealed, until the firmware
-# subresource that reads it exists; a deleted Device's offer is not swept.
+# NOT YET, and said where it would be: the token is kept in the clear in the
+# control-plane store (as an enrollment grant is) rather than KEK-sealed; a
+# deleted Device's offer is not swept.
 
 [[ports]]
 name = "record_in"
@@ -117,6 +159,22 @@ buffer_size = 16384
 max_record = 8192
 [ports.facts]
 binding = ["http"]
+
+# The claim seam (CLAIM above): unwired, no claim is answered here.
+[[ports]]
+name = "claim_in"
+direction = "input"
+content_type = "OctetStream"
+buffer_size = 16384
+max_record = 8192
+framed = true
+
+[[ports]]
+name = "claim_out"
+direction = "output"
+content_type = "OctetStream"
+buffer_size = 16384
+max_record = 8192
 [[resources]]
 requires_contract = "storage.object"
 access = "write"

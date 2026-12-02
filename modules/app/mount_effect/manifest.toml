@@ -4,8 +4,8 @@ description = "The encrypted-volume claim chain's mount actuator — a Mnt recor
 type = "Transformer"
 entry = "mod.rs"
 edition = "2021"
-# A Linux node, because its mounts are made through the node's host mount service (`host_mount`) and
-# its helpers run through the host command runner (`host_process`), which only the Linux platform serves.
+# A Linux node, because its devices are checked, made and mounted by the node's volume provider
+# (`host_mount`, served by `linux_volume`), which only a Linux node graph carries.
 hardware_targets = ["linux"]
 
 # The privileged mount actuator of `volume_claim.plan` (docs/design/
@@ -14,15 +14,18 @@ hardware_targets = ["linux"]
 #
 # MOUNT (50): dev, fs, mkfs ("1" or "").
 #   1. Without the mount privilege, nothing runs: priv = 0.
-#   2. mkfs "1" on a device with no filesystem signature (`blkid -p` exits
-#      2): `mkfs -t <fs>` without discarding the device (ext*: -E nodiscard,
-#      xfs: -K), its exit status in mkfs. Otherwise
-#      `fsck -p <dev>`, its exit status in fsck.
-#   3. A make or check that failed ends it there; otherwise the platform
+#   2. mkfs "1": the provider's `MKFS` makes a filesystem without discarding
+#      the device, its exit status in mkfs (a refusal by its magnitude); a
+#      device that already holds a signature (`EXISTS`) is checked instead.
+#      Otherwise `FSCK` (fsck -p), its exit status in fsck (8 when the
+#      provider could not run it, its refusal in code). A device the
+#      provider's policy refuses (`DENIED`: an undeclared network block
+#      device) answers priv = 0.
+#   3. A make or check that failed ends it there; otherwise the volume provider
 #      mounts dev under `<mount root>/<claim>`, `nodev,nosuid`; code is 0 or
-#      the kernel's errno, dir the mount point.
+#      the provider's answer, dir the mount point.
 # UNMOUNT (51): the claim's directory. was = 1 when something was mounted
-#   there, code 0 or the errno that kept it mounted.
+#   there, code 0 or the answer that kept it mounted.
 # Every other op is dropped unanswered.
 #
 # In (`request_in`, a Chronicle record): 1 cid 2 op 3 key (the claim)
@@ -30,17 +33,16 @@ hardware_targets = ["linux"]
 # Out (`response_out`): 1 cid 2 op 3 key 4 priv 5 fsck 6 code 7 dir 8 was
 #   9 mkfs (each -1 when it did not run), 254 carry.
 #
-# The mount surface is the platform's (`host_mount`): the root, the block
-# device check and the nodev,nosuid flags are its policy. The tools run
-# through the process executor, so the node's grant must allow `blkid`,
-# `mkfs` and `fsck` (the runtime's `--proc-allow`). One request at a time; a tool,
-# and the platform's mount or unmount, runs across steps and is polled,
-# never waited on.
+# The mount surface is the volume provider's (`host_mount`): the root, the
+# block device check (dev an absolute path resolving to a block device
+# beneath /dev), the node-volume declaration and the nodev,nosuid flags are
+# its policy, and it runs the device tools itself from its own tool
+# directory. One request at a time; a make, a check, a mount or an unmount
+# runs across steps and is asked again, never waited on.
 timer_class = "agnostic"
-# MOUNT and UMOUNT change the host's mounts; the tools run as host
-# processes (`host_process.exec`). ROOT and CAPS come with the claimed
-# `host_mount`.
-grants = ["host_mount.mount", "host_process.exec"]
+# MKFS, FSCK, MOUNT and UMOUNT change the host's devices and mounts. ROOT
+# and CAPS come with the claimed `host_mount`.
+grants = ["host_mount.mount"]
 
 [[ports]]
 name = "request_in"

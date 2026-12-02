@@ -3,11 +3,6 @@
 
 #![no_std]
 #![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
-#![allow(
     clippy::duplicate_mod,
     reason = "the PIC build #[path]-remounts shared lattice wire source"
 )]
@@ -19,23 +14,54 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/store.rs");
-include!("../_shared/views.rs");
-include!("../_shared/json.rs");
-include!("../_shared/moment.rs");
-include!("../_shared/tomb.rs");
-include!("../_shared/podlive.rs");
-include!("../_shared/jsonpatch.rs");
-include!("../_shared/strdata.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod views {
+    include!("../_shared/views.rs");
+}
+pub use views::*;
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod moment {
+    use super::*;
+    include!("../_shared/moment.rs");
+}
+pub use moment::*;
+pub mod tomb {
+    use super::*;
+    include!("../_shared/tomb.rs");
+}
+pub use tomb::*;
+pub mod podlive {
+    use super::*;
+    include!("../_shared/podlive.rs");
+}
+pub use podlive::*;
+pub mod jsonpatch {
+    use super::*;
+    include!("../_shared/jsonpatch.rs");
+}
+pub use jsonpatch::*;
+pub mod strdata {
+    use super::*;
+    include!("../_shared/strdata.rs");
+}
+pub use strdata::*;
 
 // lattice's JSON document wire, from its published source — the channel
 // contract its dialect reads, not restated here.
 #[path = "../../../target/fluxor/lattice-common/doc_exec.rs"]
-mod doc_exec;
+pub mod doc_exec;
 #[path = "../../../target/fluxor/lattice-common/doc_json.rs"]
-mod doc_json;
+pub mod doc_json;
 #[path = "../../../target/fluxor/lattice-common/wire.rs"]
-mod wire;
+pub mod wire;
 
 use doc_exec::{
     FieldWriter, DIALECT_KUBERNETES, FLAG_DRY_RUN, FLAG_FORCE, OUT_BUSY, OUT_COMPACTED,
@@ -50,7 +76,7 @@ use doc_json::{
 // Chronicle's decision engine, from its published cores, as store_effect
 // fuses it: the arriving record is the decision's input and the outcome it
 // constructs is the request.
-mod dec {
+pub mod dec {
     include!("../../../target/fluxor/chronicle-common/vm_core.rs");
     include!("../../../target/fluxor/chronicle-common/pipeline_core.rs");
     include!("../../../target/fluxor/chronicle-common/decision_core.rs");
@@ -59,9 +85,6 @@ mod dec {
 
 const DEC_CONT: usize = dec::MAX_CONTAINER_BIN_FULL;
 
-/// `channel_peek` on a mailbox channel, which has no byte stream to peek.
-const CHAN_EINVAL: i32 = -22;
-
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
@@ -69,7 +92,6 @@ const OBJ_RANGE_GET: u32 = abi::registry::storage_object::RANGE_GET;
 const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
-const MAX_VALUE: usize = 4096;
 const MAX_PREFIX: usize = 64;
 
 const PORT_INPUT: u8 = 0;
@@ -465,7 +487,7 @@ impl State {
             }
             let buf = self.in_buf.as_mut_ptr();
             let pk = (sys.channel_peek)(chan, buf, BUF);
-            let n = if pk == CHAN_EINVAL {
+            let n = if pk == answer::INVALID {
                 (sys.channel_read)(chan, buf, BUF)
             } else if pk <= 0 {
                 return None;
@@ -1391,10 +1413,6 @@ mod params_def {
 }
 
 fluxor_rt::module_facts! { state: State, arena: ARENA }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned

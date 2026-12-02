@@ -87,7 +87,7 @@ PY
 #
 # Every image E2E names a fixed port, and the stub takes it with SO_REUSEADDR
 # alone, so a second run of the same script cannot bind it: that stub dies of
-# EADDRINUSE. A readiness probe that only asks whether SOMETHING answers on the
+# ADDRESS_IN_USE. A readiness probe that only asks whether SOMETHING answers on the
 # port is then answered by the FIRST run's registry — and this run spends its
 # whole length pulling another run's $D/reg, which does not hold the manifests
 # it just pushed. Every assembly fails, `fails` climbs, and nothing says why.
@@ -225,14 +225,19 @@ for old, new in (('authority: "registry.nanocloud.io:5000"', f'authority: "{regi
                  ('label: "registry.nanocloud.io:5000"', f'label: "{registry}"'),
                  ('dir: "/var/lib/nanocloud.io/image/blobs"', f'dir: "{blobs}"'),
                  ("facts: '__NODE_FACTS__'", f"facts: '{facts}'"),
-                 ('root: "/var/lib/nanocloud.io/image/rootfs"',
-                  f'root: "{os.environ.get("IP_ROOTFS", "/var/lib/nanocloud.io/image/rootfs")}"')):
+                 # image_unpack reads the same blob cache fetch writes.
+                 ('blobs: "/var/lib/nanocloud.io/image/blobs"', f'blobs: "{blobs}"')):
     assert img.count(old) == 1, old
     img = img.replace(old, new)
 if sandbox:
     keep = lambda n: n.startswith(("pj_", "pl_", "pr_", "pi_")) and n != "pi_bad"
 else:
     keep = lambda n: n.startswith("pi_") and n != "pi_bad"
+    # No sandbox block, so no volume provider to build trees: image_unpack is
+    # left out, and image_effect answers an assembly 501 (refused). A pull
+    # alone is what these graphs test.
+    img = "".join(b for b in re.split(r"(?m)^(?=  - name: )", img) if not b.startswith("  - name: im_unpack\n"))
+    iw = [(a, b) for a, b in iw if "im_unpack" not in (a.split(".")[0], b.split(".")[0])]
 kube, kw = parts(f"{root}/packaging/debian/fluxor-podlifecycle.yaml", keep)
 kube = "".join(kube).replace('    blobs: "/var/lib/nanocloud.io/image/blobs"\n', f'    blobs: "{blobs}"\n')
 mods = img + kube
@@ -256,11 +261,14 @@ PY
 # nc_build_workload's store dir), in the background.
 ip_boot() {
   if [ "${IP_SUDO:-0}" = 1 ]; then
+    local policy
+    policy="$(nc_root_runtime_flags "$D")" || return 1
+    # shellcheck disable=SC2086 # the flags are words
     sudo -n env FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
-      --image "$D/node.img" >>"$D/run.log" 2>&1 &
+      --image "$D/node.img" $policy >>"$D/run.log" 2>&1 &
   else
     env FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
-      --image "$D/node.img" >>"$D/run.log" 2>&1 &
+      --image "$D/node.img" --tree-root "$D/rootfs" >>"$D/run.log" 2>&1 &
   fi
   IP_RUNTIME=$!
 }

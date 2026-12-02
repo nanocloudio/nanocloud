@@ -4,7 +4,7 @@
 #   fluxor rig test --rig pi5-a --scenario packaging/rig/pi5-clean.scenario.toml
 #
 # The board boots dark with a deadline on nvme; fat32 needs its budget or it
-# answers ENOSYS once terminated (standards: rig step budgets).
+# answers UNKNOWN_OP once terminated (standards: rig step budgets).
 target: pi5
 tick_us: 1000
 platform:
@@ -27,7 +27,7 @@ modules:
     # The root directory itself: FAT32 directories never shrink, and a
     # root grown through thousands of create/unlink cycles (every WAL
     # segment and store run) is walked past the provider's scan budget
-    # on every open — E_AGAIN forever, the store never serving
+    # on every open — RETRY forever, the store never serving
     # (2026-10-10, after ~30k log entries). Truncate it to one cluster.
     # Gated on the volume id (pi5-a's NVMe: `vol=AD8B-FACC`); a
     # different disk refuses, by design.

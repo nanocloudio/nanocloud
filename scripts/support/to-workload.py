@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """A base graph as a workload image's graph.
 
-A workload's `wiring:` is written as a base graph's — `module.port` ends, and
-the node's network as the platform's `linux_net` (or `ip`), each module wired
-to it a lane of its own (fluxor `--emit=workload`) — so this moves the graph's
-modules and wiring under `workloads:` as they are, but for what a workload
-cannot hold:
+A workload's `wiring:` is written as a base graph's — `module.port` ends —
+but for the node's network, which a workload names by its role, `node_net`,
+each module wired to it a lane of its own (fluxor `--emit=workload`). This
+moves the graph's modules and wiring under `workloads:`, the base graph's
+platform network ends (`linux_net`, `ip`) renamed `node_net`, but for what a
+workload cannot hold:
 
     to-workload.py <graph.yaml> <out.yaml> [--variant <module>=<variant>]... [--drop <module>]... [--param <module>.<key>=<value>]... [--endpoint <tcp|udp>/<port>]... <module-dir>...
 
@@ -34,6 +35,8 @@ import sys
 import yaml
 
 PLATFORM_NET = ("linux_net", "ip")
+# The node network's end in a workload's wiring.
+NODE_NET = "node_net"
 
 
 def manifest(dirs, mtype):
@@ -116,7 +119,12 @@ def main():
         for end, other in ((fm, tm), (tm, fm)):
             if end in PLATFORM_NET and other not in lanes:
                 lanes.append(other)
-        wiring.append(dict(e))
+        e = dict(e)
+        if fm in PLATFORM_NET:
+            e["from"] = f"{NODE_NET}.{fp}"
+        if tm in PLATFORM_NET:
+            e["to"] = f"{NODE_NET}.{tp}"
+        wiring.append(e)
     work = []
     for m in mods:
         m = dict(m)

@@ -54,7 +54,7 @@
 
 /// What kind of object the write stores.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum CvKind {
+pub enum CvKind {
     Role,
     ClusterRole,
     RoleBinding,
@@ -63,7 +63,7 @@ enum CvKind {
 }
 
 /// The kind a resource name writes, if it is one the check guards.
-fn cv_kind(resource: &[u8]) -> Option<CvKind> {
+pub fn cv_kind(resource: &[u8]) -> Option<CvKind> {
     match resource {
         b"roles" => Some(CvKind::Role),
         b"clusterroles" => Some(CvKind::ClusterRole),
@@ -76,7 +76,7 @@ fn cv_kind(resource: &[u8]) -> Option<CvKind> {
 
 /// The check's answer.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum CvVerdict {
+pub enum CvVerdict {
     /// Every permission is held, or the writer may escalate / bind.
     Allowed,
     /// A permission is not held; the reason (a Status) is written.
@@ -103,14 +103,20 @@ const CV_TUPLES: u32 = 4096;
 /// A probed grant key.
 const CV_KEY: usize = 512;
 
-struct CvNames {
-    buf: [u8; CV_NAMES_BYTES],
-    end: [u16; CV_NAMES],
-    n: usize,
+pub struct CvNames {
+    pub buf: [u8; CV_NAMES_BYTES],
+    pub end: [u16; CV_NAMES],
+    pub n: usize,
+}
+
+impl Default for CvNames {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CvNames {
-    fn new() -> Self {
+    pub fn new() -> Self {
         CvNames {
             buf: [0; CV_NAMES_BYTES],
             end: [0; CV_NAMES],
@@ -118,7 +124,7 @@ impl CvNames {
         }
     }
     /// Keep `name`; false when past the bound.
-    fn push(&mut self, name: &[u8]) -> bool {
+    pub fn push(&mut self, name: &[u8]) -> bool {
         let at = if self.n == 0 {
             0
         } else {
@@ -132,18 +138,18 @@ impl CvNames {
         self.n += 1;
         true
     }
-    fn get(&self, i: usize) -> &[u8] {
+    pub fn get(&self, i: usize) -> &[u8] {
         let s = if i == 0 { 0 } else { self.end[i - 1] as usize };
         &self.buf[s..self.end[i] as usize]
     }
-    fn has(&self, name: &[u8]) -> bool {
+    pub fn has(&self, name: &[u8]) -> bool {
         (0..self.n).any(|i| self.get(i) == name)
     }
 }
 
 /// The store, as the check reads it. `None` from any call: the store did not
 /// answer (not yet, or refused) — the check decides nothing.
-trait CvStore {
+pub trait CvStore {
     type Obj: AsRef<[u8]>;
     /// Whether `key` exists.
     fn has(&mut self, key: &[u8]) -> Option<bool>;
@@ -157,14 +163,14 @@ trait CvStore {
 /// Where the check reads: `<grants>|<roles>|<clusterroles>|<agg>` — the
 /// grant index, the two role collections and the aggregation rows.
 #[derive(Clone, Copy)]
-struct CvPrefixes<'a> {
-    grants: &'a [u8],
-    roles: &'a [u8],
-    croles: &'a [u8],
-    agg: &'a [u8],
+pub struct CvPrefixes<'a> {
+    pub grants: &'a [u8],
+    pub roles: &'a [u8],
+    pub croles: &'a [u8],
+    pub agg: &'a [u8],
 }
 
-fn cv_prefixes(spec: &[u8]) -> Option<CvPrefixes<'_>> {
+pub fn cv_prefixes(spec: &[u8]) -> Option<CvPrefixes<'_>> {
     let mut it = spec.split(|&c| c == b'|');
     let p = CvPrefixes {
         grants: it.next()?,
@@ -179,18 +185,18 @@ fn cv_prefixes(spec: &[u8]) -> Option<CvPrefixes<'_>> {
 }
 
 /// One write to check.
-struct CvReq<'a> {
-    pre: CvPrefixes<'a>,
+pub struct CvReq<'a> {
+    pub pre: CvPrefixes<'a>,
     /// The writer's identity, as the grant index keys it.
-    id: &'a [u8],
+    pub id: &'a [u8],
     /// The object's namespace (empty: cluster-scoped).
-    ns: &'a [u8],
-    kind: CvKind,
+    pub ns: &'a [u8],
+    pub kind: CvKind,
     /// The object as it will be stored (`cv_final`).
-    obj: &'a [u8],
+    pub obj: &'a [u8],
     /// The name the path gives (a replace or a patch), when the object
     /// states none.
-    name: &'a [u8],
+    pub name: &'a [u8],
 }
 
 const CV_RBAC: &[u8] = b"rbac.authorization.k8s.io";
@@ -199,15 +205,11 @@ const CV_RBAC: &[u8] = b"rbac.authorization.k8s.io";
 /// ways: a duplicated key (which copy would the store's readers see?) or a
 /// key written with an escape (`"rules"` is `rules` to a JSON decoder,
 /// and not to a reader comparing bytes).
-#[allow(
-    clippy::manual_contains,
-    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
-)]
 fn cv_get<'a>(obj: &'a [u8], key: &[u8]) -> Result<Option<&'a [u8]>, CvVerdict> {
     let mut m = jp_members(obj);
     let mut got = None;
     for (k, v) in &mut m {
-        if k.iter().any(|&c| c == b'\\') {
+        if fluxor_rt::has_byte(k, b'\\') {
             return Err(CvVerdict::Malformed);
         }
         if k == key {
@@ -288,13 +290,13 @@ struct CvMiss {
 }
 
 impl CvMiss {
-    fn new() -> Self {
+    pub fn new() -> Self {
         CvMiss {
             buf: [0; 512],
             n: 0,
         }
     }
-    fn put(&mut self, s: &[u8]) {
+    pub fn put(&mut self, s: &[u8]) {
         let k = s.len().min(self.buf.len() - self.n);
         self.buf[self.n..self.n + k].copy_from_slice(&s[..k]);
         self.n += k;
@@ -302,7 +304,7 @@ impl CvMiss {
     /// `{APIGroups:["g"], Resources:["r"], ResourceNames:["n"], Verbs:["v"]}`
     /// or `{NonResourceURLs:["u"], Verbs:["v"]}`, its quotes escaped for a
     /// JSON string.
-    fn set(&mut self, verb: &[u8], group: &[u8], res: &[u8], name: &[u8], url: bool) {
+    pub fn set(&mut self, verb: &[u8], group: &[u8], res: &[u8], name: &[u8], url: bool) {
         self.n = 0;
         if url {
             self.put(b"{NonResourceURLs:[\\\"");
@@ -336,7 +338,7 @@ impl<S: CvStore> CvRun<'_, S> {
     /// Whether the writer holds (scope, verb, group, res, name): any grant
     /// the API plane's probe for it would find — each part exact or `*`, a
     /// `~` never widened (apiplane.plan `authz`, store_effect EXISTS_ANY).
-    fn held(
+    pub fn held(
         &mut self,
         scope: &[u8],
         verb: &[u8],
@@ -402,7 +404,7 @@ impl<S: CvStore> CvRun<'_, S> {
     /// Every permission `rules` (a JSON array of PolicyRules) grants, held at
     /// `scope`; `urls`: its nonResourceURLs rules grant (cluster-wide only).
     /// `Ok(false)` at the first not held, named in `self.miss`.
-    fn rules(&mut self, rules: &[u8], scope: &[u8], urls: bool) -> Result<bool, CvVerdict> {
+    pub fn rules(&mut self, rules: &[u8], scope: &[u8], urls: bool) -> Result<bool, CvVerdict> {
         if jp_kind(rules) != b'[' {
             return Err(CvVerdict::Malformed);
         }
@@ -421,7 +423,7 @@ impl<S: CvStore> CvRun<'_, S> {
         Ok(true)
     }
 
-    fn rule(&mut self, rule: &[u8], scope: &[u8], urls: bool) -> Result<bool, CvVerdict> {
+    pub fn rule(&mut self, rule: &[u8], scope: &[u8], urls: bool) -> Result<bool, CvVerdict> {
         let (verbs, any_verb) = cv_list(rule, b"verbs")?;
         let res_present = cv_get(rule, b"resources")?.is_some();
         let groups_present = cv_get(rule, b"apiGroups")?.is_some();
@@ -486,7 +488,7 @@ impl<S: CvStore> CvRun<'_, S> {
     /// `rbac.authorization.k8s.io`, `res`, `name`) at `scope`: the escalate
     /// / bind exceptions. A list, not an array of names: a module holds no
     /// table of pointers (it is loaded unrelocated).
-    fn may(
+    pub fn may(
         &mut self,
         scope: &[u8],
         verbs: &[u8],
@@ -572,7 +574,7 @@ const CV_FULL: &[u8] = b"[{\"apiGroups\":[\"*\"],\"resources\":[\"*\"],\"verbs\"
 
 /// Is the write `r` within what its writer holds? On `Refused` and
 /// `RoleMissing`, `why` holds the Status to answer.
-fn cv_check<S: CvStore>(st: &mut S, r: &CvReq, why: &mut JpOut) -> CvVerdict {
+pub fn cv_check<S: CvStore>(st: &mut S, r: &CvReq, why: &mut JpOut) -> CvVerdict {
     match cv_check_inner(st, r, why) {
         Ok(v) | Err(v) => v,
     }
@@ -840,7 +842,7 @@ fn cv_smp() -> JpSmp<'static> {
 /// by it — 13 merge, 15 strategic, 16 apply (an absent object is the body),
 /// 14 JSON Patch. `work` holds the result; a JSON Patch needs three times
 /// the document. Returns the result's bytes.
-fn cv_final<'o>(
+pub fn cv_final<'o>(
     how: i64,
     body: &'o [u8],
     stored: Option<&[u8]>,

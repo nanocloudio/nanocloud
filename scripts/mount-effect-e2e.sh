@@ -60,6 +60,10 @@ modules:
     port: $1
     require_peer: 0
     channels: "OctetStream:bytes:16384"
+  # The host's volume provider: the device ops and mounts mount_effect asks
+  # of host_mount. The loop device is no network block device, so no node
+  # volume is declared.
+  - name: linux_volume
   - name: mount_effect
 wiring:
   - from: linux_net.net_out
@@ -77,7 +81,10 @@ free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",
 run_node() { # run_node <as: root|user> <port>
   graph "$2" "$D/node-$1.yaml"
   local env=(FLUXOR_PROJECT_ROOT="$ROOT" PATH="/usr/sbin:/sbin:$PATH" HOME="$HOME")
-  local flags=(--runtime-flag=--mount-root="$D/mnt" --runtime-flag=--proc-allow=blkid,mkfs,fsck)
+  local flags=(--runtime-flag=--mount-root="$D/mnt" --runtime-flag=--tree-root="$D/trees")
+  # As root the runtime drops to a service identity once its spawner is up:
+  # this user's, so the run's files under $D stay this user's.
+  [ "$1" = root ] && flags+=(--runtime-flag=--service-user="$(id -u):$(id -g)")
   if [ "$1" = root ]; then
     sudo -n env "${env[@]}" "$(command -v fluxor)" run "$D/node-$1.yaml" "${flags[@]}" > "$D/node.log" 2>&1 < /dev/null &
   else

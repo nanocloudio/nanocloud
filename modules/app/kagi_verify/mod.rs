@@ -7,11 +7,6 @@
 //! nothing. Whether a verified subject may perform the request is params.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -20,16 +15,25 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/store.rs");
-include!("../_shared/exchange_call.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod exchange_call {
+    use super::*;
+    include!("../_shared/exchange_call.rs");
+}
+pub use exchange_call::*;
 
 // kagi owns the identity protocols, so it owns the wire and the way a typed
 // operation is called. Compiled from its published tree rather than restated
 // here, so there is one definition of what a verify request is.
 #[path = "../../../target/fluxor/kagi-common/auth_wire.rs"]
-mod auth_wire;
+pub mod auth_wire;
 #[path = "../../../target/fluxor/kagi-common/typed_exchange.rs"]
-mod typed_exchange;
+pub mod typed_exchange;
 use auth_wire::{VerifiedIdentity, VerifyRequest};
 
 /// Chronicle record-frame value types (`pipeline_core.rs`).
@@ -310,10 +314,6 @@ fn build_reply(out: &mut [u8], id: Option<&VerifiedIdentity>, held: &[u8]) -> us
 // ---- module ABI ----
 
 fluxor_rt::module_facts! { state: State }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned

@@ -166,7 +166,7 @@ start
 await /ipam-lease/podn "10.244.7.8"
 await /ipam-lease/podt "10.244.9.6"
 # No /sandboxes/ here for either: a request naming its node is that node's
-# to release (node_net), never this store's view of sandboxes.
+# to release (node_routes), never this store's view of sandboxes.
 sleep 2
 stop
 expect podn "10.244.7.8"

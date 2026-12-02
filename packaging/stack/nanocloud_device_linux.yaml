@@ -1,0 +1,92 @@
+# `nanocloud_device` for a Linux process host: the same device, the same
+# provisioned keys and the same exports, run as a virtual board
+# (`fluxor run <graph> --provision <record>`). Two members differ, because
+# a published stack holds no target-conditional module:
+#
+#   - the vault's blocks are a host file (`file_block`, `vault`), not the
+#     RP flash data store;
+#   - there is no `sntp`: the host's clock is the wall clock both tls
+#     sessions check.
+#
+# `net_in`/`net_out` are wired to the host's `linux_net`.
+stack: nanocloud_device_linux
+version: 0.1.0
+description: nanocloud_device on a Linux process host — a virtual board whose key lives in a host file.
+
+params:
+  vault:
+    type: string
+    default: device-vault.img
+    description: The host file holding the vault's sealed records (the device key).
+  command_topic:
+    type: string
+    default: cmd
+    description: The subscription, relative to the board's topic prefix.
+
+exports:
+  received: mqtt.app_out
+  publish: mqtt.app_in
+  net_in: [tls_api.cipher_in, tls_mqtt.cipher_in]
+  net_out: [tls_api.cipher_out, tls_mqtt.cipher_out]
+
+modules:
+  - name: vault_disk
+    type: file_block
+    path: ${param:vault}
+    volume: platform
+    blocks: 32
+
+  - name: key_vault
+    image: 8192
+    seal: none
+
+  - name: tls_api
+    type: tls
+    mode: 0
+    peer_auth: ca_dns
+    verify_hostname: ${provision:enroll.server_name}
+    trust: ${provision:enroll.ca}
+    clock_policy: require
+
+  - name: tls_mqtt
+    type: tls
+    mode: 0
+    peer_auth: ca_dns
+    verify_hostname: ${provision:mqtt.server_name}
+    trust: ${provision:mqtt.ca}
+    identity_label: device
+    identity_request: csr
+    identity_subject: ${provision:device.name}
+    clock_policy: require
+
+  - name: enroll
+    type: device_enroll
+    authority: ${provision:enroll.authority}
+    host: ${provision:enroll.server_name}
+    ca: ${provision:enroll.ca}
+    token: ${provision:enroll.token}
+
+  - name: mqtt
+    type: mqtt_client
+    authority: ${provision:mqtt.authority}
+    client_id: ${provision:mqtt.client_id}
+    topic_prefix: ${provision:mqtt.topic_prefix}
+    subscribe_topic: ${param:command_topic}
+    publish_retain: 1
+    keepalive_s: 60
+
+wiring:
+  - from: vault_disk.blocks
+    to: key_vault.blocks
+  - from: tls_api.clear_out
+    to: enroll.net_in
+  - from: enroll.net_out
+    to: tls_api.clear_in
+  - from: tls_mqtt.identity_req
+    to: enroll.csr
+  - from: enroll.cert
+    to: tls_mqtt.identity_cert
+  - from: tls_mqtt.clear_out
+    to: mqtt.net_in
+  - from: mqtt.net_out
+    to: tls_mqtt.clear_in

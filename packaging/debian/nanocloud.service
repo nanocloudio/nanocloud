@@ -34,35 +34,78 @@ Environment=FLUXOR_PROJECT_ROOT=/usr/lib/nanocloud/fluxor
 # across restarts, removed once its workload's owner is released.
 # Each Pod's volumes (emptyDir, Secret, ConfigMap, projected, downward API),
 # one directory per Pod under the platform's mount root, bound into its
-# containers by the runtime and removed once the Pod is gone. Under the
-# node's own state, not the platform's default. Its modes are set by
-# `host_mount` (an emptyDir without fsGroup is 0777 exactly); no tool is
-# spawned, so the node allows no host process (no `--proc-allow`). The
-# runtime takes the mount root as its `--mount-root` flag (ExecStart).
+# containers by the workload provider and removed once the Pod is gone.
+# Under the node's own state, not the platform's default. Its modes are set
+# by the volume provider's `host_mount` (an emptyDir without fsGroup is 0777
+# exactly); no tool is spawned, so the node allows no node command (no
+# `--proc-allow`). The spawner hands the volume and workload providers the
+# mount root from the `--mount-root` flag (ExecStart).
+# The service starts the runtime as root, and the runtime drops every
+# privilege once its spawner is up, running as `fluxor` (postinst makes the
+# node's users): what it writes itself is that user's. The spawner starts
+# each host provider under its own identity with exactly the privilege its
+# record names — `fluxor-provider` for the net, volume and workload
+# providers — and holds the node's policy for them, read from these flags.
+#
 # The store holds Secrets, minted tokens and (in vault.img) the sealed keys,
 # and the store writes its files 0644: the DIRECTORY is what keeps them from
-# every other local user, so it is 0700 on every start — an upgrade from a
-# 0755 store is closed too. Not a service-wide UMask: pod processes inherit
-# the service's umask, and a container's files are not ours to restrict.
-ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/nanocloud.io/control-plane/store
+# every other local user, so it is 0700 and `fluxor`'s on every start — an
+# upgrade from a 0755 store is closed too. Not a service-wide UMask: pod
+# processes inherit the service's umask, and a container's files are not
+# ours to restrict.
+ExecStartPre=/usr/bin/install -d -m 0700 -o fluxor -g fluxor /var/lib/nanocloud.io/control-plane/store
 ExecStartPre=/bin/chmod 0700 /var/lib/nanocloud.io/control-plane/store
-ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/nanocloud.io/control-plane/store/lattice
-ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/nanocloud.io/owners
-ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/nanocloud.io/mounts
+ExecStartPre=/usr/bin/install -d -m 0700 -o fluxor -g fluxor /var/lib/nanocloud.io/control-plane/store/lattice
+ExecStartPre=/usr/bin/install -d -m 0700 -o fluxor -g fluxor /var/lib/nanocloud.io/owners
+# The image cache: blobs the pull writes (the runtime's, through its `fs`),
+# and trees/, the tree root (`--tree-root`): where fluxor's image_unpack has
+# the volume provider build each image's root and publish it whole, and the
+# workload provider mounts it from. The providers' alone, closed to others
+# (the provider refuses a tree root others may reach), and on a nosuid,
+# nodev mount of its own, so nothing an image ships is setuid on the host
+# or a device.
+ExecStartPre=/usr/bin/install -d -m 0750 -o fluxor -g fluxor-provider /var/lib/nanocloud.io/image
+ExecStartPre=/usr/bin/install -d -m 0750 -o fluxor -g fluxor /var/lib/nanocloud.io/image/blobs
+ExecStartPre=/usr/bin/install -d -m 0700 -o fluxor-provider -g fluxor-provider /var/lib/nanocloud.io/image/trees
+ExecStartPre=/bin/sh -c 'T=/var/lib/nanocloud.io/image/trees; mountpoint -q "$T" || mount --bind "$T" "$T"; mount -o remount,bind,nosuid,nodev "$T"'
+# The mount root is root's; the volume provider mounts beneath it, and the
+# workload provider (no file capability) traverses it by its group.
+ExecStartPre=/usr/bin/install -d -m 0750 -o root -g fluxor-provider /var/lib/nanocloud.io/mounts
 RuntimeDirectory=nanocloud
-RuntimeDirectoryMode=0700
+RuntimeDirectoryMode=0750
 # The runtime's instance state (its `--state-dir` flag): it holds the instance lock
 # for the runtime's life, and the instance tag every host object the node
 # makes (links, routes, packet-policy tables, held addresses, tunables) is
 # named by is a digest of this path, so it is stable across restarts and a
 # restart's boot reclaim finds its previous life's objects. Distinct from the
-# store directory above.
-StateDirectory=nanocloud.io/instance
-StateDirectoryMode=0700
+# store directory above. The runtime's, and the net provider's, which keeps
+# its host state there.
+ExecStartPre=/usr/bin/install -d -m 0770 -o fluxor -g fluxor-provider /var/lib/nanocloud.io/instance
 ExecStartPre=/usr/lib/nanocloud/nanocloud-graph.sh /etc/nanocloud.io/fluxor /run/nanocloud/graph.yaml
+ExecStartPre=/bin/chgrp -R fluxor /run/nanocloud
+# The workload provider's policy: a workload's root and volumes lie beneath
+# the mount root or the tree root (the provider's default source roots), and
+# nothing else is mounted into one (a hostPath elsewhere is refused). Its ids are
+# `fluxor-provider`'s subuid range (the default). Every workload runs in
+# namespaces of its own: no null sandbox is allowed.
+#
+# Its control groups: the provider owns `workloads/` beneath this service's
+# own delegated group (Delegate=yes), a sandbox's limits and PAUSE in a group
+# of each sandbox's. The service's processes live in its `supervisor`
+# subgroup (DelegateSubgroup=), so the service's group itself holds none and
+# can enable controllers for its children (cgroup v2: processes only in
+# leaves). The path is the unit's group in system.slice.
+#
+# A `capabilities.add` may grant what nanocloud's Pod API accepts: every
+# capability it names (podres.rs `pr_cap_number`, CHOWN..CHECKPOINT_RESTORE,
+# `ALL` being all of them), held inside the workload's own user namespace.
 ExecStart=/usr/bin/fluxor run /run/nanocloud/graph.yaml \
     --runtime-flag=--mount-root=/var/lib/nanocloud.io/mounts \
-    --runtime-flag=--state-dir=/var/lib/nanocloud.io/instance
+    --runtime-flag=--state-dir=/var/lib/nanocloud.io/instance \
+    --runtime-flag=--service-user=fluxor \
+    --runtime-flag=--tree-root=/var/lib/nanocloud.io/image/trees \
+    --runtime-flag=--cgroup-root=/sys/fs/cgroup/system.slice/nanocloud.service \
+    --runtime-flag=--workload-cap-ceiling=CHOWN,DAC_OVERRIDE,DAC_READ_SEARCH,FOWNER,FSETID,KILL,SETGID,SETUID,SETPCAP,LINUX_IMMUTABLE,NET_BIND_SERVICE,NET_BROADCAST,NET_ADMIN,NET_RAW,IPC_LOCK,IPC_OWNER,SYS_MODULE,SYS_RAWIO,SYS_CHROOT,SYS_PTRACE,SYS_PACCT,SYS_ADMIN,SYS_BOOT,SYS_NICE,SYS_RESOURCE,SYS_TIME,SYS_TTY_CONFIG,MKNOD,LEASE,AUDIT_WRITE,AUDIT_CONTROL,SETFCAP,MAC_OVERRIDE,MAC_ADMIN,SYSLOG,WAKE_ALARM,BLOCK_SUSPEND,AUDIT_READ,PERFMON,BPF,CHECKPOINT_RESTORE
 # Once the runtime is gone, collect what its instance left on the host: the
 # net provider's reclaim, as the provider is the one that made it. `+` runs it
 # with full privileges: without root a packet-policy table cannot be removed
@@ -79,6 +122,7 @@ RestartSec=5
 LimitNOFILE=1048576
 KillMode=control-group
 Delegate=yes
+DelegateSubgroup=supervisor
 
 [Install]
 WantedBy=multi-user.target

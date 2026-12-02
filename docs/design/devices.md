@@ -12,20 +12,20 @@ kind: Device
 metadata: {name: sensor-1, namespace: workshop}
 spec:
   class: pico2w                      # a customer Device: adopted by claim
-  wifi: {secretRef: {name: workshop-wifi}}   # Secret type nanocloud.io/wifi
   certificate:
     lifetime: 24h                    # the default; clamped by the cell
     maxOffline: 720h                 # optional; unset = re-enroll however late
   revoked: false                     # true: no redemption, no re-enrollment
 status:
   phase: Enrolled                    # Claimable, Enrolled, Revoked
+  lastSeen: "2026-12-06T18:00:30Z"   # its latest enrollment or re-enrollment
   identity:
     spiffeId: spiffe://<td>/device/workshop/sensor-1
     keyFingerprint: sha256:<hex>     # of the 65-byte P-256 point
     certificateNotAfter: "2026-12-07T18:00:30Z"
     certificateLifetime: 24h         # what the certificate issued lasts
   mqtt:
-    broker: <device_pki's `broker` param>
+    broker: mqtts://192.168.1.20:18831   # the namespace's broker, once Ready
     topicPrefix: t/<16 hex>/devices/sensor-1/
   conditions: [{type: Claimed, status: "True"}, {type: CertificateValid, status: "True"}]
 ```
@@ -41,10 +41,13 @@ across namespaces and cells, naming neither.
    `[a-z0-9]{6}.[a-z0-9]{16}`, from the CSPRNG), good for 24 hours. The offer it
    is checked against, `/device-claims/<id>`, holds the secret only as a hash and
    names the Device's namespace, name and uid. The Device reads `Claimable`.
-2. **Firmware.** `GET …/devices/<name>/firmware` is to return the class's signed
-   image and a config block: the WiFi settings from the Secret `spec.wifi`
-   names, the token, the enrollment URL, the cell's CA and the broker. Today it
-   answers **501**, saying why (below).
+2. **Claim.** `GET …/devices/<name>/claim` returns a `DeviceClaim`: the
+   token and everything else a board needs (the API and broker endpoints, their
+   CA and server names, the topic prefix) as a flat `provision` map that `fluxor
+   provision` writes into the board's provisioning record (below). The customer
+   builds their own graph, which includes the `nanocloud_device` stack; the
+   cell never builds or serves an image, and Wi-Fi settings never reach it. The
+   board's side is Acorn's `docs/design/device-provisioning.md`.
 3. **Redeem.** On first boot the device makes a P-256 key and sends one request:
 
    ```http
@@ -67,6 +70,81 @@ across namespaces and cells, naming neither.
 
 A Device deleted and created again under its name is a new uid: it is minted a
 new token and the earlier one is withdrawn (401).
+
+`status.lastSeen` is when the Device last enrolled or re-enrolled (RFC 3339):
+the cheap liveness there is until the broker reports a connection.
+
+## The claim
+
+```http
+GET /apis/nanocloud.io/v1/namespaces/workshop/devices/sensor-1/claim
+```
+
+```json
+{"apiVersion":"nanocloud.io/v1","kind":"DeviceClaim",
+ "device":{"namespace":"workshop","name":"sensor-1","uid":"<uid>"},
+ "expires":"2026-12-02T10:00:00Z",
+ "provision":{
+   "device.name":"sensor-1",
+   "enroll.authority":"192.168.1.20:7443",
+   "enroll.server_name":"kubernetes.default.svc.cluster.local",
+   "enroll.ca":"-----BEGIN CERTIFICATE-----\n…","enroll.token":"abc123.0123456789abcdef",
+   "mqtt.authority":"192.168.1.20:18831","mqtt.server_name":"mqtt.<td>",
+   "mqtt.ca":"-----BEGIN CERTIFICATE-----\n…",
+   "mqtt.topic_prefix":"t/<16 hex>/devices/sensor-1/","mqtt.client_id":"sensor-1"}}
+```
+
+Every value is a string and the CAs are PEM. `expires` is the token's expiry.
+Once the token is redeemed `enroll.token` is `""` and `expires` is omitted, and
+the claim still provisions the same board, which re-enrolls by its key. The
+key stays, empty: on the board a `${provision:enroll.token}` whose key is
+missing leaves the whole `device_enroll` module unconstructed, while an empty
+value writes no param entry, which is no token. It is a read with
+no side effects, answered by `device_pki` on the request path after `rbac`
+(between `scoped` and `gate`), under its own RBAC resource `devices/claim`:
+`get` on `devices` does not reach it (403). A Device of any `spec.class` is
+claimed alike: a board (`pico2w`) or a customer's tool (`host`).
+
+- `enroll.*` are `device_pki`'s params: `enroll_authority` (the API's
+  `host:port` as a board dials it), `enroll_server_name` (the name its
+  certificate carries; `kubernetes.default.svc.cluster.local` in the packaged
+  graph) and `enroll_ca` (PEM, or `"${file:<pem>}"`). With `enroll_ca` unset
+  the CA is the cell authority's own, asked once of `certificate_endpoint`
+  (`GET /pki/ca`): the one the API's certificate chains to when the node's
+  peer trust is the authority.
+- **Where a board dials** is rendered per node, as every other per-host
+  value of the packaged graph is (`nanocloud-graph.sh`, from
+  `/etc/nanocloud.io/cluster.env` or the environment):
+  `NANOCLOUD_DEVICE_ADDRESS`, by default `NANOCLOUD_NODE_ADDRESS` (the
+  source address of the node's default route). `enroll_authority` is
+  `<it>:<the API's port>` (the template's `http` port, 7443), and on a node
+  that runs Pods `device_broker`'s `broker_host`/`broker_node` are it and
+  this node (`NANOCLOUD_DEVICE_BROKER_HOST`/`_NODE` name another: a control
+  plane that runs no Pods leaves the brokers off without them). With no
+  address the values render empty and the claim answers 503.
+- **Names, not addresses.** `enroll.server_name` and `mqtt.server_name` are
+  DNS names, each in its certificate's SAN: the board's `tls` takes them as
+  `verify_hostname`, which must be a name (an address there is refused at
+  construction) and is matched against `dNSName`s alone. So a board dials
+  the address and checks the name. For any other client that dials the
+  address and checks it (mosquitto, `openssl -verify_ip`, kubectl at
+  `https://<ip>`), the API's and the brokers' certificates also carry that
+  address as an `iPAddress` SAN when it is IPv4 (node_pki's `ip`,
+  device_broker's `broker_host`; kagi's `certificate_endpoint` issues them
+  under `ip_sans: 1`).
+- `mqtt.*` are the namespace's broker record (`/device-brokers/<ns>`, below);
+  the topic prefix is the claim's.
+- **503** with `Retry-After` until the broker record reads `Ready`, the claim
+  is minted, the API's CA is known, and `enroll_authority` and the record's
+  `authority` are each a dialable `host:port` (never an empty one, a bare
+  host, port 0 or an unrendered placeholder); the Status says which, and `details.retryAfterSeconds` 5, which the
+  HTTP front carries as `Retry-After: 5` (a 503 whose Status names no wait
+  gets the front's default, 1). **404** for no such Device or one without `spec.class`,
+  **409** for a revoked one, **405** for any verb but `get`.
+
+The same record gives the Device's `status.mqtt.broker`, `mqtts://<authority>`,
+once it is `Ready`; until then the status names `device_pki`'s `broker` param
+(empty in the packaged graph).
 
 ## Lifetime, and never stranded
 
@@ -131,31 +209,127 @@ only the join's ServiceAccount may write them. Anywhere else a named key is
 certified by nothing (`device.plan`).
 
 `scripts/device-adoption-e2e.sh` proves all of the above on the packaged control
-plane with openssl as the device, the lifetime by the certificates issued (a
+plane with openssl as the device: `enroll_authority` rendered per node (the
+address given, the node's own by default, empty with none), the claim (503
+until a broker record it seeds reads Ready and while that names no dialable
+authority, 403 to a caller that may only get Devices, a TLS dial with its
+`enroll.*` reaching the API, the API's certificate verified as `127.0.0.1` by
+its iPAddress SAN, no token once redeemed, a `host` Device
+claimed alike), `lastSeen`, the lifetime by the certificates issued (a
 day by default, the floor and the ceiling), `maxOffline` by setting the claim's
 recorded `notAfter` in the past, and expiry for real: with the floors lowered in
 its graph, a 90 s certificate renewed under itself over mTLS, then refused at the
 handshake once expired, and its key re-enrolled. `scripts/device-e2e.sh` proves
 the `nanocloud-peers` path.
 
+## The broker (device_broker)
+
+`device_broker` (`modules/app/device_broker`) gives a namespace its MQTT
+broker when the namespace has its first customer Device (a `spec.class`,
+outside `nanocloud-peers`). Every second it walks the Devices and brings each
+such namespace one write closer to:
+
+1. **A port** from `broker_ports` (`<lo>-<hi>`), claimed with a create that
+   only one claimant wins (`/device-broker-ports/<port>` = the namespace),
+   and the record device_pki reads:
+
+   ```json
+   /device-brokers/<ns> = {"phase":"Pending"|"Ready","authority":"<broker_host>:<port>",
+                           "serverName":"mqtt.<td>","ca":"<PEM>","port":<u16>,
+                           "pod":"nanocloud-brokers/<ns>"}
+   ```
+
+   `ca` is the cell CA, the one that also signs `nanocloud.io/device`
+   certificates, so a board trusts its broker by the CA it enrolled under.
+   `pod` is an addition to the contract; readers ignore it.
+2. **A server certificate.** A P-256 key drawn in the module, certified by
+   kagi's `certificate_endpoint`, the cell CA (one instance per vault key:
+   its `dns_suffix` is `.local`, which covers both the API's
+   `kubernetes.default.svc.cluster.local` and `mqtt.nanocloud.local`; a
+   trust domain outside `.local` needs it widened): `DNS:mqtt.<td>`,
+   `IP:<broker_host>` when that is an IPv4 address (a client dialling the
+   address checks it; a board checks the name), and the URI SAN the
+   endpoint gives every leaf, `spiffe://<td>/device/nanocloud-brokers/<ns>`,
+   under no customer's prefix. It is the Secret `nanocloud-brokers/<ns>-tls`
+   (`tls.crt` leaf and CA, `tls.key`, `ca.crt`; the names it carries in its
+   `nanocloud.io/device-broker-sans` annotation), issued again with a new key
+   in the last third of `cert_lifetime_s` (90 days) or when `broker_host` or
+   those names change. The key sits in the store's clear, as a claim token
+   does, until KEK sealing exists.
+3. **The Pod** `nanocloud-brokers/<ns>`: `runtimeClassName: fluxor`, the
+   image `broker_image` (the same for every namespace), `LISTEN_PORT` the
+   port and the port again as its container's `ports` (`containerPort`,
+   TCP), `SERVER_CERT`, `SERVER_KEY` and `CLIENT_CA` the Secret's files at
+   `/run/broker` (the Secret lent read-only), `DEVICE_URI`
+   `spiffe://<td>/device/<ns>/`, and `spec.nodeName` `broker_node`, the node
+   `broker_host` addresses. A Pod whose `nanocloud.io/device-broker-spec`
+   annotation no longer matches (an image, port, trust domain or node
+   changed) is deleted and made again.
+4. **Ready** while the Pod is Running; `Pending` otherwise.
+
+Every step reads before it writes, so a restart re-converges. A broker is
+not removed when its namespace's last Device goes.
+
+**Why `nanocloud-brokers`, not the customer's namespace.** The broker's Pod
+and the Secret holding its key are the cell's. In a namespace no customer
+Policy names, the customer can neither see nor change them whatever their
+Policy grants in their own namespace, the Pod is outside their quota, and
+deleting their objects cannot take the broker with it. Isolation between
+tenants is the broker per namespace and its `DEVICE_URI`: `tls` admits a
+client only under `spiffe://<td>/device/<ns>/` and chained to the cell CA.
+
+**One image, the port the Pod's.** A graph Pod listens only where it is
+granted (the node's `net.endpoint` admission), and Pods of the node share its
+addresses, so each broker needs its own port and its own grant. The grant is
+the Pod's: `pod_resolve` records a graph Pod's container `ports` in its node
+record (`/pod-specs/<uid>`, aligned `protocols=`/`ports=`), and the node's
+`workload_effect` grants them at CREATE beside whatever the image (or Graph)
+declares itself (each once, at most 8; ports it cannot state are the Pod's
+config error, said before any CREATE). The image is Quantum's
+`quantum-tenant-broker` package graph as a workload (`fluxor build
+--emit=workload`) with every param, its `listen_port` among them, bound to
+the Pod's environment, and no endpoint of its own: built once, it serves
+every namespace on the port its Pod names.
+
+**Params** (`packaging/debian/fluxor-controlplane.yaml`): `broker_host` (the
+address boards dial, rendered per node; empty leaves the module idle),
+`broker_ports` (`18831-18930`), `broker_image`
+(`nanocloud/quantum-tenant-broker:1`), `broker_namespace`
+(`nanocloud-brokers`), `broker_node` (rendered per node), `trust_domain`,
+`cert_lifetime_s`.
+
+Not yet: an IPv6 `broker_host` gets no iPAddress SAN (the authority issues
+IPv4 ones); renewing on a new cell CA (a vault that cannot keep keys mints
+one each boot, and the broker's certificate is not reissued for it);
+removing an unused broker.
+
+`scripts/device-broker-e2e.sh` proves it on the packaged control plane with
+the node's graph-pod slice: two namespaces each get a port, a certificate
+naming `mqtt.<td>` and the node's address, and a running broker, both from
+the one image (`LISTEN_PORT` and the container port their own); the broker
+verifies as `mqtt.<td>` and as `127.0.0.1` (`openssl -verify_ip`, and
+mosquitto checking the address it dials); a certificate redeemed for
+`workshop` connects over mTLS and a retained command on
+`t/<16 hex>/devices/x/cmd` reaches a subscriber; `other`'s certificate, and
+none, are refused; and after a power cut the record reads Ready again on the
+same port with the same certificate.
+
 ## Not yet
 
-- **Firmware (501).** Fluxor now gives a pico2w a durable vault (`vault_store`
-  on the flash data store), a network clock (`sntp` on RP2350) and an MQTT client
-  over TLS with a vault-held identity (`examples/mqtt_publisher/pico2w_tls.yaml`).
-  What it does not give is the proof this signer takes: `tls` asks for its
-  identity's certificate with the bare public key (`identity_req`), and a vault
-  key is its module type's alone, so nothing on the device can sign the PKCS#10.
-  The image waits on `tls` emitting a certificate request signed by that key
-  (or the vault lending the key's signature to a named module). Then: a device
-  graph with an adoption client (the claim token as Bearer, the CSR, the answer
-  on `identity_cert`), its config in the RP parameter store, and the
-  subresource writing that sector's UF2 blocks beside the class's image. It is
-  a read with no side effects, under its own RBAC resource `devices/firmware`.
+- **The board (MVP, Acorn `.context/planning/mvp-final-push.md`).** The claim
+  and the broker are built (above). `device_enroll` (re-enroll by key, else
+  redeem the token; the answer on `identity_cert`), `cmd_switch` and the
+  `nanocloud_device` stacks are written and host-tested, and Acorn's
+  `scripts/mvp-e2e.sh` runs the whole flow with a Linux board. The pico2w
+  image fits with both `tls` instances the `stream_client` variant and `ip`
+  `small_table`: 231,056 B of state against 245,760 B. Not yet run on a
+  board (A5). Per-board values come
+  from Fluxor's provisioning record by key name, not the RP parameter store,
+  which keys overrides by module index.
 - **The token sealed.** `/device-claim-of/<ns>/<name>` keeps the token in the
   control-plane store until redeemed, as an enrollment grant is kept, readable
-  by the plane's own graph alone; it is to be KEK-sealed when the firmware
-  subresource that reads it exists.
+  by the plane's own graph alone and answered by the claim; it is to be
+  KEK-sealed (after the MVP).
 - **Cleanup.** A deleted Device's offer, claim and key index are not swept (a
   recreated one is a new uid, which they do not match).
 - **kubectl.** `/apis` lists `certificates.k8s.io`, so stock kubectl maps the

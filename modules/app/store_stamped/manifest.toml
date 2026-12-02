@@ -74,4 +74,8 @@ exempt = "a read-only store effect at the graph edge — observed through the st
 # never subscribes (it creates no event and opens no subscription). Declared
 # so the graph's subscription demand is stated by every store consumer.
 [capacities]
+# The heap grows from its working set (the module's declared arena) to
+# this on demand: one controller object read whole or stamped,
+# up to the largest object. Charged only as it is carved.
+heap_cap = 4194304
 store_subscriptions = 0

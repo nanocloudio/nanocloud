@@ -126,7 +126,7 @@ fn rc_member<'a>(obj: &'a [u8], at: &mut usize) -> Option<(&'a [u8], &'a [u8])> 
 /// holds for `registry` (`host[:port]`), into `out` as `base64(user:password)`
 /// — `scratch` holds the decoded config. None when the Secret is not an
 /// image pull Secret or names no such registry.
-fn rc_basic_for(
+pub fn rc_basic_for(
     secret: &[u8],
     registry: &[u8],
     scratch: &mut [u8],
@@ -179,7 +179,7 @@ fn rc_config(
 
 /// An `/image-pull-auth/<uid>` record (`rk=<pull>;s=<ns>/<name>,<name>…`):
 /// whether it is for `pull`, and its namespace and its Secrets' names.
-fn rc_record<'a>(rec: &'a [u8], pull: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+pub fn rc_record<'a>(rec: &'a [u8], pull: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
     let mut rk: &[u8] = &[];
     let mut s: &[u8] = &[];
     for part in rec.split(|&c| c == b';') {

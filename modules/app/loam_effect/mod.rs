@@ -8,11 +8,6 @@
 //! keeps the session up, and maps names and outcomes.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -24,29 +19,31 @@ use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
 
 #[path = "../../../target/fluxor/loam-common/mechanics/loam_admin_wire.rs"]
-mod admin;
+pub mod admin;
 #[path = "../../../target/fluxor/loam-common/mechanics/admin_client.rs"]
-mod admin_client;
+pub mod admin_client;
 #[path = "../../../target/fluxor/loam-common/mechanics/loam_body_wire.rs"]
-mod body_wire;
+pub mod body_wire;
 #[path = "../../../target/fluxor/loam-common/mechanics/loam_limits.rs"]
-mod limits;
+pub mod limits;
 #[path = "../../../target/fluxor/loam-common/mechanics/loam_volume_map_wire.rs"]
-mod map;
+pub mod map;
 #[path = "../../../target/fluxor/loam-common/mechanics/loam_wire.rs"]
-mod wire;
+pub mod wire;
 
 use admin_client as ac;
 
-include!("../_shared/loam_ops.rs");
+pub mod loam_ops {
+    use super::*;
+    include!("../_shared/loam_ops.rs");
+}
+pub use loam_ops::*;
 
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
 const CARRY_FIELD: u8 = 254;
 const PORT_INPUT: u8 = 0;
 const PORT_OUTPUT: u8 = 1;
-/// `channel_peek` on a mailbox channel, which has no byte stream to peek.
-const CHAN_EINVAL: i32 = -22;
 
 const REC: usize = 8192;
 /// The largest request: a full root page and its header.
@@ -369,10 +366,6 @@ pub const NET_IN_ACCEPTS_RECORD: usize = abi::contracts::net::datagram::TRANSPOR
 /// `admin_out` carries one request fragment per `CMD_SEND`, what
 /// `tls.clear_in` accepts.
 pub const NET_OUT_MAX_RECORD: usize = 8197;
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
@@ -926,14 +919,14 @@ unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) {
 }
 
 /// Take one whole record off `request_in` into `held`: a mailbox cannot be
-/// peeked (EINVAL) and is read whole; a byte stream is self-framed.
+/// peeked (INVALID) and is read whole; a byte stream is self-framed.
 unsafe fn take_record(s: &mut State, sys: &SyscallTable) -> Option<usize> {
     let poll = (sys.channel_poll)(s.request_in, POLL_IN);
     if poll <= 0 || ((poll as u32) & POLL_IN) == 0 {
         return None;
     }
     let pk = (sys.channel_peek)(s.request_in, s.held.as_mut_ptr(), REC);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(s.request_in, s.held.as_mut_ptr(), REC)
     } else if pk <= 0 {
         return None;

@@ -2,7 +2,7 @@
 # budget (32 sectors, ~512 short names) with 1500 files, then boot the
 # control plane over that root with no wipe (pi5-controlplane + the
 # driver). The store, its log and a tenant's log all walk the grown root
-# at once — the shape that answered E_AGAIN forever before fat32 parked
+# at once — the shape that answered RETRY forever before fat32 parked
 # yielded walks (fluxor ae8c0f7e).
 #
 #   fluxor rig test --rig pi5-a --scenario packaging/rig/pi5-grow.scenario.toml

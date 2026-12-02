@@ -5,11 +5,6 @@
 //! record. It decides nothing and knows no endpoint.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -18,8 +13,15 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/json.rs");
-include!("../_shared/exchange_call.rs");
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod exchange_call {
+    use super::*;
+    include!("../_shared/exchange_call.rs");
+}
+pub use exchange_call::*;
 
 /// Chronicle record-frame value types (`pipeline_core.rs`).
 const TY_BYTES: u8 = 0;
@@ -33,8 +35,6 @@ const MAX_PATH: usize = 512;
 const MAX_BODY: usize = 4096;
 const MAX_PATHS: usize = 8;
 const MAX_PATHS_SPEC: usize = 256;
-/// `channel_peek` on a mailbox channel, which has no byte stream to peek.
-const CHAN_EINVAL: i32 = -22;
 
 const CARRY_LO: u8 = 30;
 const CARRY_HI: u8 = 39;
@@ -250,10 +250,6 @@ fn build_reply(out: &mut [u8], held: &[u8], status: i64, body: &[u8], paths: &[u
 
 fluxor_rt::module_facts! { state: State }
 
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
-
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
 /// instance arena and syscall table; `params` is the config TLV blob (may be
@@ -424,14 +420,14 @@ unsafe fn reply(s: &mut State, sys: &SyscallTable, status: i64, body: &[u8]) {
 }
 
 /// Take one whole record off `request_in` into `held`: a mailbox cannot be
-/// peeked (EINVAL) and is read whole; a byte stream is self-framed.
+/// peeked (INVALID) and is read whole; a byte stream is self-framed.
 unsafe fn take_record(s: &mut State, sys: &SyscallTable) -> Option<usize> {
     let poll = (sys.channel_poll)(s.request_in, POLL_IN);
     if poll <= 0 || ((poll as u32) & POLL_IN) == 0 {
         return None;
     }
     let pk = (sys.channel_peek)(s.request_in, s.held.as_mut_ptr(), BUF);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(s.request_in, s.held.as_mut_ptr(), BUF)
     } else if pk <= 0 {
         return None;

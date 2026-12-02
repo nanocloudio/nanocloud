@@ -44,13 +44,16 @@ FLUXOR_RUNTIME="${REPO_ROOT}/target/${FLUXOR_TARGET}/release/fluxor-linux"
 # The host providers the runtime starts beside itself, found beside it: every
 # one fluxor publishes, so any graph the node is given finds the provider its
 # host modules name — the network (`linux_net`: sockets, routes, policy,
-# workload addresses), PKCS#11 key custody, the window, audio playback, GPU,
-# terminal, input-event and raw-ethernet providers. A provider runs only when a
-# graph instantiates its module. The playback provider links ALSA's library
-# (Recommends: below), the others libc alone.
-FLUXOR_PROVIDERS=(fluxor-provider-net fluxor-provider-hsm fluxor-provider-window
-    fluxor-provider-playback fluxor-provider-gpu fluxor-provider-terminal
-    fluxor-provider-evdev fluxor-provider-eth)
+# workload addresses), the workloads (`linux_workload`: host-process
+# workloads and their sessions), the volumes (`linux_volume`: mounts, NBD
+# attach, mkfs/fsck and the volume files), PKCS#11 key custody, the window,
+# audio playback, GPU, terminal, input-event and raw-ethernet providers. A
+# provider runs only when a graph instantiates its module. The playback
+# provider links ALSA's library (Recommends: below), the others libc alone;
+# the volume provider runs nbd-client from /usr/sbin for encrypted volumes.
+FLUXOR_PROVIDERS=(fluxor-provider-net fluxor-provider-workload fluxor-provider-volume
+    fluxor-provider-hsm fluxor-provider-window fluxor-provider-playback
+    fluxor-provider-gpu fluxor-provider-terminal fluxor-provider-evdev fluxor-provider-eth)
 NANO_MODULES="${REPO_ROOT}/target/fluxor/${MODULE_ABI}/modules"
 FLUXOR_MODULES="${NANO_MODULES}"
 
@@ -138,10 +141,6 @@ install -Dm644 "${SCRIPT_DIR}/fluxor-cli-app.fluxor.toml" "${STAGING_ROOT}/usr/s
 install -Dm644 "${SCRIPT_DIR}/fluxor-cli.yaml"           "${STAGING_ROOT}/usr/share/nanocloud/fluxor/cli/linux.yaml.in"
 install -Dm644 "${SCRIPT_DIR}/nanocloud-profile.sh"       "${STAGING_ROOT}/etc/profile.d/nanocloud.sh"
 
-# The image-assembly effect script: run as a host workload by the sandbox runtime
-# when image_asm.plan projects an assembly job.
-install -Dm755 "${SCRIPT_DIR}/assemble-image.sh"          "${STAGING_ROOT}/usr/lib/nanocloud/assemble-image.sh"
-
 # The fluxor ABI this package's runtime and modules are built against: the
 # node's `nanocloud.io/fluxor-abi` label (nanocloud-graph.sh).
 mkdir -p "${STAGING_ROOT}/usr/share/nanocloud"
@@ -175,8 +174,8 @@ Section: admin
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: Nanocloud Authors <support@nanocloud.io>
-Depends: systemd (>= 245), ca-certificates
-Recommends: libasound2t64 | libasound2
+Depends: systemd (>= 254), ca-certificates, passwd
+Recommends: libasound2t64 | libasound2, nbd-client
 Installed-Size: ${INSTALLED_SIZE}
 Description: Nanocloud — a fluxor-native Kubernetes control plane
  Nanocloud is a Kubernetes control plane composed entirely of fluxor PIC

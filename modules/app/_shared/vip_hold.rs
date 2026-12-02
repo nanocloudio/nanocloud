@@ -1,17 +1,17 @@
-// The node's load-balancer address ownership: node_net's own hold and an
+// The node's load-balancer address ownership: node_routes's own hold and an
 // address controller's, decided in one place.
 //
-// node_net is the single writer of the host's held-address table (net.route
+// node_routes is the single writer of the host's held-address table (net.route
 // HOLD). It answers for a Service's load-balancer address in one of two ways:
 //
 // - **its own hold** (legacy): a claim `/net-hold/<addr>` = `node=<n>`,
 //   created under ABSENT by an eligible node, given up when the node may no
 //   longer answer, taken over from a node that is not ready;
 // - **the controller's**: an address controller on this node (any module
-//   speaking Fluxor's `addr_ctl` contract to node_net) drives the
+//   speaking Fluxor's `addr_ctl` contract to node_routes) drives the
 //   address through Fluxor's `addr_ctl` contract (ADDR_ADD disarmed, ADDR_ARM
-//   and ADDR_FENCE under the install token node_net minted, ADDR_DEL), the
-//   same frames it sends Fluxor `ip` on bare metal, and node_net realises
+//   and ADDR_FENCE under the install token node_routes minted, ADDR_DEL), the
+//   same frames it sends Fluxor `ip` on bare metal, and node_routes realises
 //   them in the HOLD table and answers on `addr_evt`.
 //
 // The rules, which keep every address at one owner or none only across a
@@ -49,9 +49,9 @@
 //   (nothing is torn down for want of frames), and a mark whose node is not
 //   ready is removed, so the own-hold rules resume for the address.
 //
-// Pure, no_std, zero-alloc; the I/O is node_net's.
+// Pure, no_std, zero-alloc; the I/O is node_routes's.
 
-/// Addresses the controller may hold here at once (node_net's table).
+/// Addresses the controller may hold here at once (node_routes's table).
 pub const VH_MAX: usize = 32;
 /// Events queued for `addr_evt`, the largest of which is an ADDED frame.
 pub const VH_EVQ: usize = 8;
@@ -68,7 +68,7 @@ pub const VH_MSG_REFUSED: u8 = abi::registry::msg::identity::MSG_ADDR_REFUSED;
 pub const VH_REFUSE_NOT_FOUND: u8 = 1;
 pub const VH_REFUSE_TOKEN: u8 = 2;
 pub const VH_REFUSE_TABLE_FULL: u8 = 5;
-/// node_net hands the row to the host provider; it cannot prove the wire.
+/// node_routes hands the row to the host provider; it cannot prove the wire.
 pub const VH_CUTOFF_RING_HANDOFF: u8 = 0;
 
 /// The claim `/net-hold/<addr>` as last read.
@@ -219,7 +219,7 @@ impl VipHold {
         self.entries.iter().find(|e| e.used != 0 && e.addr == addr)
     }
 
-    fn index(&self, addr: u32) -> Option<usize> {
+    pub fn index(&self, addr: u32) -> Option<usize> {
         self.entries
             .iter()
             .position(|e| e.used != 0 && e.addr == addr)
@@ -269,7 +269,7 @@ impl VipHold {
         }
     }
 
-    fn refuse(&mut self, slot: &[u8], op: u8, reason: u8) {
+    pub fn refuse(&mut self, slot: &[u8], op: u8, reason: u8) {
         let mut p = [0u8; 18];
         p[..16].copy_from_slice(&slot[..16]);
         p[16] = op;
@@ -277,7 +277,7 @@ impl VipHold {
         self.push_ev(VH_MSG_REFUSED, &p);
     }
 
-    fn owe(&mut self, addr: u32, w: VhWrite) {
+    pub fn owe(&mut self, addr: u32, w: VhWrite) {
         let code = match w {
             VhWrite::Unclaim => 1,
             VhWrite::Unmark => 2,
@@ -343,7 +343,7 @@ impl VipHold {
             return;
         };
         let Some(addr) = vh_addr(p) else {
-            // Not an IPv4 address in its slot: nothing node_net holds.
+            // Not an IPv4 address in its slot: nothing node_routes holds.
             self.refuse(p, op, VH_REFUSE_NOT_FOUND);
             return;
         };
@@ -359,7 +359,7 @@ impl VipHold {
         }
     }
 
-    fn add(&mut self, addr: u32, prefix_len: u8, claim: VhClaim, token: [u8; 16]) {
+    pub fn add(&mut self, addr: u32, prefix_len: u8, claim: VhClaim, token: [u8; 16]) {
         let i = match self.index(addr) {
             Some(i) => i,
             None => match self.entries.iter().position(|e| e.used == 0) {
@@ -431,7 +431,7 @@ impl VipHold {
         }
     }
 
-    fn fence(&mut self, addr: u32, tok: &[u8]) {
+    pub fn fence(&mut self, addr: u32, tok: &[u8]) {
         let Some(i) = self.index(addr) else {
             self.refuse(&slot_of(addr), VH_ADDR_FENCE, VH_REFUSE_NOT_FOUND);
             return;
@@ -453,7 +453,7 @@ impl VipHold {
         self.push_ev(VH_MSG_FENCED, &p);
     }
 
-    fn del(&mut self, addr: u32) {
+    pub fn del(&mut self, addr: u32) {
         let Some(i) = self.index(addr) else {
             // A clean-slate delete of an address the controller never
             // added here: nothing of its to remove, and the node's own
@@ -589,7 +589,7 @@ impl VipHold {
                 row: self.own_row(eligible, claim),
                 write: VhWrite::Unmark,
             },
-            // Our own mark without an entry (node_net restarted under a
+            // Our own mark without an entry (node_routes restarted under a
             // live controller, or a lost write): the hold resumes; the
             // controller re-marks when it adds again.
             VhMark::Ours => VhDecision {
@@ -608,7 +608,7 @@ impl VipHold {
         }
     }
 
-    /// The row node_net's own hold puts in the table: armed with the claim,
+    /// The row node_routes's own hold puts in the table: armed with the claim,
     /// fenced without it.
     fn own_row(&self, eligible: bool, claim: VhClaim) -> Option<bool> {
         Some(eligible && claim == VhClaim::Ours)

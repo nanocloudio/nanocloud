@@ -7,16 +7,12 @@
 //! kagi_attach_ops.rs`, carried to the storage-key endpoint through the
 //! graph's HTTP client. This module keeps the instances, their lanes, the
 //! recipient each `crypt_block` announced, the share sets released to it and
-//! the renewal chain, and runs `nbd-client` through the process executor.
+//! the renewal chain, and attaches, flushes and detaches the volume's
+//! network block device through the node's volume provider (`host_mount`).
 //! The share set never leaves the node: it goes from Kagi's answer to the
 //! instance's control input.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -26,22 +22,26 @@ use fluxor_abi as abi;
 
 use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
-include!("../_shared/exchange_call.rs");
+pub mod exchange_call {
+    use super::*;
+    include!("../_shared/exchange_call.rs");
+}
+pub use exchange_call::*;
 
 #[path = "../../../target/fluxor/kagi-common/auth_wire.rs"]
-mod auth_wire;
-use abi::platform::linux::host_process as hp;
+pub mod auth_wire;
+use abi::platform::linux::host_mount as hm;
 #[path = "../../../target/fluxor/kagi-common/issuer_key.rs"]
-mod issuer_key;
+pub mod issuer_key;
 use abi::contracts::key_vault;
 #[path = "../../../target/fluxor/kagi-common/state_wire.rs"]
-mod state_wire;
+pub mod state_wire;
 #[path = "../../../target/fluxor/kagi-common/storage_key.rs"]
-mod storage_key;
+pub mod storage_key;
 #[path = "../../../target/fluxor/kagi-common/storage_key_service.rs"]
-mod storage_key_service;
+pub mod storage_key_service;
 #[path = "../../../target/fluxor/kagi-common/time_policy.rs"]
-mod time_policy;
+pub mod time_policy;
 use abi::contracts::workload as wl;
 
 use storage_key as sk;
@@ -49,17 +49,30 @@ use storage_key_service as svc;
 
 // The volume graph composes and encodes with `fluxor_contracts`, the crate
 // the module build links.
-include!("../_shared/kagi_attach_ops.rs");
-include!("../_shared/volume_graph.rs");
-include!("../_shared/pem.rs");
+pub mod kagi_attach_ops {
+    use super::*;
+    include!("../_shared/kagi_attach_ops.rs");
+}
+pub use kagi_attach_ops::*;
+pub mod volume_graph {
+    include!("../_shared/volume_graph.rs");
+}
+pub use volume_graph::*;
+pub mod pem {
+    include!("../_shared/pem.rs");
+}
+pub use pem::b64_decode;
+pub use pem::*;
 
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
 const CARRY_FIELD: u8 = 254;
 const PORT_INPUT: u8 = 0;
 const PORT_OUTPUT: u8 = 1;
-const CHAN_EINVAL: i32 = -22;
-const EACCES: i32 = 13;
+/// The volume subgraph's status record carries its refusal as a positive
+/// magnitude (that record's wire, not a Fluxor answer): 13 is access
+/// refused.
+const STATUS_DENIED: i32 = 13;
 
 const REC: usize = 8192;
 /// Volumes this node serves at once.
@@ -97,12 +110,13 @@ const RD_DONE: u8 = 4;
 const FS_OPEN: u32 = abi::registry::fs::OPEN;
 const FS_READ: u32 = abi::registry::fs::READ;
 const FS_CLOSE: u32 = abi::registry::fs::CLOSE;
-const FS_EAGAIN: i32 = -11;
-const FS_EINPROGRESS: i32 = -36;
-const WL_EINPROGRESS: i32 = -36;
-const WL_EEXIST: i32 = -17;
 const STATUS_LEN: usize = 40;
-const CMD: usize = 256;
+/// The I/O timeout an attached device is given, in seconds: a server that
+/// stops answering fails the device's I/O with IO_FAILED rather than holding it,
+/// and everything touching the mount, in uninterruptible sleep.
+const NBD_TIMEOUT_S: u16 = 30;
+/// The longest device op request: `NBD_ATTACH`'s head and a device path.
+const DEV_REQ: usize = 8 + 24;
 /// The storage-key endpoint's path, on the HTTP client's pinned authority.
 const KAGI_PATH: &[u8] = b"/storage-key";
 
@@ -152,14 +166,14 @@ const W_SHARE_SET: u8 = 2;
 const W_ERASE: u8 = 3;
 /// The storage-key endpoint's answer.
 const W_KAGI: u8 = 4;
-/// A tool's exit.
+/// A device op's answer from the volume provider (`host_mount`).
 const W_TOOL: u8 = 5;
 /// The node's capability and credential files, read across steps
 /// (`GRAPH_START`).
 const W_CAP: u8 = 6;
 /// The volume graph's CREATE, asked once per step until it decides: a
 /// graph backend stages a subgraph a batch of modules per call
-/// (`EINPROGRESS`), so the step stays short while the kernel works.
+/// (`IN_PROGRESS`), so the step stays short while the kernel works.
 const W_CREATE: u8 = 7;
 
 /// FXST states.
@@ -344,8 +358,12 @@ struct State {
     r_n: i64,
     r_1: [u8; 16],
     r_1_len: u8,
-    proc_h: i32,
-    drain: [u8; 512],
+    /// The device op in flight (`host_mount::NBD_ATTACH`, `FLUSH`,
+    /// `NBD_DETACH`) and its request, sent again unchanged until the
+    /// provider answers it.
+    dev_op: u32,
+    dev_req: [u8; DEV_REQ],
+    dev_req_len: u8,
     attach: KagiAttach,
     /// The storage-key exchange in flight, through the HTTP client.
     call: Call,
@@ -466,7 +484,7 @@ enum CapRead {
 }
 
 /// One step of reading the file at `path` whole into `dst`. The fs provider
-/// never waits on its device inside a call: `EAGAIN` means nothing moved,
+/// never waits on its device inside a call: `RETRY` means nothing moved,
 /// so the read is resumed on a later step (`fd`, `filled` held), never
 /// restarted and never taken for its end. Bytes are taken while they move;
 /// a short count advances by what moved.
@@ -486,7 +504,7 @@ unsafe fn read_whole(
         };
         d.copy_from_slice(src);
         let h = (sys.provider_call)(-1, FS_OPEN, p.as_mut_ptr(), pl, core::ptr::null_mut(), 0);
-        if h == FS_EAGAIN || h == FS_EINPROGRESS {
+        if h == answer::RETRY || h == answer::IN_PROGRESS {
             return CapRead::Pending;
         }
         if h < 0 {
@@ -508,7 +526,7 @@ unsafe fn read_whole(
             dst.as_mut_ptr().add(got),
             room,
         );
-        if n == FS_EAGAIN || n == FS_EINPROGRESS {
+        if n == answer::RETRY || n == answer::IN_PROGRESS {
             *filled = got as u32;
             return CapRead::Pending;
         }
@@ -527,7 +545,7 @@ unsafe fn read_whole(
         // At the ceiling: one byte past it refuses the file, not cuts it.
         let mut probe = [0u8; 1];
         let n = (sys.provider_call)(h, FS_READ, core::ptr::null_mut(), 0, probe.as_mut_ptr(), 1);
-        if n == FS_EAGAIN || n == FS_EINPROGRESS {
+        if n == answer::RETRY || n == answer::IN_PROGRESS {
             return CapRead::Pending;
         }
         if n != 0 {
@@ -862,10 +880,6 @@ impl DeviceKey for Signer<'_> {
 
 fluxor_rt::module_facts! { state: State }
 
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
-
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
 /// instance arena and syscall table; `params` is the config TLV blob.
@@ -894,7 +908,6 @@ pub unsafe extern "C" fn module_new(
     s.request_out = -1;
     s.response_in = -1;
     s.call.reset();
-    s.proc_h = -1;
     s.cap_fd = -1;
     s.cap_filled = 0;
     s.rd_stage = RD_CAP;
@@ -1160,29 +1173,21 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
                 answer(s, sys, Outcome::Ok);
                 return;
             }
-            let mut port = [0u8; 10];
-            let pn = write_decimal(u64::from(s.nbd_port_base) + slot as u64, &mut port);
+            // This node's own export on the loopback address, attached
+            // to its declared node volume: `[port:u16][block_size:u32]
+            // [timeout_s:u16][dev]`.
+            let Ok(port) = u16::try_from(u64::from(s.nbd_port_base) + slot as u64) else {
+                answer(s, sys, Outcome::Failed);
+                return;
+            };
+            let mut req = [0u8; DEV_REQ];
+            req[0..2].copy_from_slice(&port.to_le_bytes());
+            req[2..6].copy_from_slice(&s.block_size.to_le_bytes());
+            req[6..8].copy_from_slice(&NBD_TIMEOUT_S.to_le_bytes());
             let mut dev = [0u8; 24];
             let dn = dev_path(inst.nbd_index, &mut dev);
-            let mut bs = [0u8; 10];
-            let bn = write_decimal(u64::from(s.block_size), &mut bs);
-            spawn(
-                s,
-                sys,
-                &[
-                    b"nbd-client",
-                    b"-b",
-                    &bs[..bn],
-                    // A server that stops answering fails the device's I/O
-                    // with EIO rather than holding it, and everything
-                    // touching the mount, in uninterruptible sleep.
-                    b"-timeout",
-                    b"30",
-                    b"127.0.0.1",
-                    &port[..pn],
-                    &dev[..dn],
-                ],
-            );
+            req[8..8 + dn].copy_from_slice(&dev[..dn]);
+            device_op(s, sys, hm::NBD_ATTACH, &req[..8 + dn]);
         }
         OP_FLUSH => {
             let inst = s.inst[slot];
@@ -1192,7 +1197,7 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
             }
             let mut dev = [0u8; 24];
             let dn = dev_path(inst.nbd_index, &mut dev);
-            spawn(s, sys, &[b"blockdev", b"--flushbufs", &dev[..dn]]);
+            device_op(s, sys, hm::FLUSH, &dev[..dn]);
         }
         OP_NBD_STOP => {
             let inst = s.inst[slot];
@@ -1202,7 +1207,7 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
             }
             let mut dev = [0u8; 24];
             let dn = dev_path(inst.nbd_index, &mut dev);
-            spawn(s, sys, &[b"nbd-client", b"-d", &dev[..dn]]);
+            device_op(s, sys, hm::NBD_DETACH, &dev[..dn]);
         }
         OP_GRAPH_DESTROY => {
             destroy(s, sys, slot);
@@ -1379,8 +1384,8 @@ unsafe fn start_graph(s: &mut State, sys: &SyscallTable, rec: &[u8]) {
     create_step(s, sys);
 }
 
-/// One ask of the volume graph's CREATE. `EINPROGRESS`: a batch staged,
-/// asked again next step with the same spec. `EEXIST`: an attach of this
+/// One ask of the volume graph's CREATE. `IN_PROGRESS`: a batch staged,
+/// asked again next step with the same spec. `EXISTS`: an attach of this
 /// generation that never finished still holds the identity; it is destroyed
 /// by identity once and the spec asked again next step. Decided, the
 /// workload starts and its slot is seated.
@@ -1393,10 +1398,10 @@ unsafe fn create_step(s: &mut State, sys: &SyscallTable) {
         core::ptr::null_mut(),
         0,
     );
-    if handle == WL_EINPROGRESS {
+    if handle == answer::IN_PROGRESS {
         return;
     }
-    if handle == WL_EEXIST && !s.c_destroyed {
+    if handle == answer::EXISTS && !s.c_destroyed {
         let mut id = [0u8; 16];
         id.copy_from_slice(&s.spec[0..16]);
         (sys.provider_call)(
@@ -1469,7 +1474,7 @@ unsafe fn wl_call(sys: &SyscallTable, handle: i32, op: u32) -> i32 {
 }
 
 /// The channel of this module's lane `key` into the workload `handle`
-/// (`wl::LANE`), in direction `dir`: its handle, or a negative errno.
+/// (`wl::LANE`), in direction `dir`: its handle, or a negative answer.
 unsafe fn wl_lane(sys: &SyscallTable, handle: i32, key: u8, dir: u8) -> i32 {
     let mut arg = [key, dir];
     (sys.provider_call)(
@@ -1747,20 +1752,20 @@ unsafe fn pump(s: &mut State, sys: &SyscallTable) {
             if inst.has_status {
                 let st = &inst.status;
                 let state = st[4];
-                let errno = i32::from_le_bytes(st[20..24].try_into().unwrap());
+                let refusal = i32::from_le_bytes(st[20..24].try_into().unwrap());
                 let awaited = u32::from_le_bytes(st[16..20].try_into().unwrap());
                 let out = match state {
-                    ST_READY | ST_ROTATING if errno == 0 => Some(Outcome::Ready),
-                    ST_AWAITING | ST_READY | ST_ROTATING if errno == EACCES => {
+                    ST_READY | ST_ROTATING if refusal == 0 => Some(Outcome::Ready),
+                    ST_AWAITING | ST_READY | ST_ROTATING if refusal == STATUS_DENIED => {
                         Some(Outcome::Eacces)
                     }
                     // A share set for an epoch the container no longer needs.
                     ST_READY | ST_ROTATING | ST_AWAITING
-                        if errno != 0 && awaited != s.epoch && s.op == OP_CB_BUNDLE =>
+                        if refusal != 0 && awaited != s.epoch && s.op == OP_CB_BUNDLE =>
                     {
                         Some(Outcome::Stale)
                     }
-                    ST_FAILED if errno == EACCES => Some(Outcome::Eacces),
+                    ST_FAILED if refusal == STATUS_DENIED => Some(Outcome::Eacces),
                     ST_FAILED => Some(Outcome::Failed),
                     _ => None,
                 };
@@ -1802,107 +1807,53 @@ unsafe fn pump(s: &mut State, sys: &SyscallTable) {
         _ => {}
     }
     if s.busy != 0 && dev_millis(sys).saturating_sub(s.started) > u64::from(s.timeout_ms) {
-        if s.proc_h >= 0 {
-            (sys.provider_call)(
-                s.proc_h,
-                hp::PROC_CLOSE,
-                core::ptr::null_mut(),
-                0,
-                core::ptr::null_mut(),
-                0,
-            );
-            s.proc_h = -1;
-        }
+        // A device op still running is left to the provider, which drops
+        // an answer nobody collects.
         answer(s, sys, Outcome::Unavailable);
     }
 }
 
-/// Run a tool through the process executor; its exit decides the effect.
-unsafe fn spawn(s: &mut State, sys: &SyscallTable, words: &[&[u8]]) {
-    let mut cmd = [0u8; CMD];
-    let mut n = 0usize;
-    for w in words {
-        if n + w.len() + 1 > CMD {
-            answer(s, sys, Outcome::Failed);
-            return;
-        }
-        if n > 0 {
-            cmd[n] = b' ';
-            n += 1;
-        }
-        cmd[n..n + w.len()].copy_from_slice(w);
-        n += w.len();
-    }
-    let h = (sys.provider_call)(
-        -1,
-        hp::PROC_SPAWN,
-        core::ptr::null_mut(),
-        0,
-        cmd.as_mut_ptr(),
-        n,
-    );
-    if h < 0 {
-        log(
-            sys,
-            1,
-            b"[volume_host] a tool did not start (the node's allowlist?)",
-        );
+/// Ask the volume provider for a device op; its answer decides the effect.
+/// The request is kept, as the provider answers `RETRY` until the same
+/// request finds the work done.
+unsafe fn device_op(s: &mut State, sys: &SyscallTable, op: u32, req: &[u8]) {
+    if req.len() > DEV_REQ {
         answer(s, sys, Outcome::Failed);
         return;
     }
-    s.proc_h = h;
+    s.dev_op = op;
+    s.dev_req[..req.len()].copy_from_slice(req);
+    s.dev_req_len = req.len() as u8;
     s.wait = W_TOOL;
+    poll_tool(s, sys);
 }
 
 unsafe fn poll_tool(s: &mut State, sys: &SyscallTable) {
-    let _ = (sys.provider_call)(
-        s.proc_h,
-        hp::PROC_READ,
-        s.drain.as_mut_ptr(),
-        s.drain.len(),
+    let rc = (sys.provider_call)(
+        -1,
+        s.dev_op,
         core::ptr::null_mut(),
         0,
+        s.dev_req.as_mut_ptr(),
+        s.dev_req_len as usize,
     );
-    let mut code = [0u8; 4];
-    let running = (sys.provider_call)(
-        s.proc_h,
-        hp::PROC_STATUS,
-        code.as_mut_ptr(),
-        4,
-        core::ptr::null_mut(),
-        0,
-    );
-    if running == 1 {
+    if rc == answer::RETRY {
         if dev_millis(sys).saturating_sub(s.started) > u64::from(s.timeout_ms) {
-            (sys.provider_call)(
-                s.proc_h,
-                hp::PROC_CLOSE,
-                core::ptr::null_mut(),
-                0,
-                core::ptr::null_mut(),
-                0,
-            );
-            s.proc_h = -1;
             answer(s, sys, Outcome::Unavailable);
         }
         return;
     }
-    let _ = (sys.provider_call)(
-        s.proc_h,
-        hp::PROC_CLOSE,
-        core::ptr::null_mut(),
-        0,
-        core::ptr::null_mut(),
-        0,
-    );
-    s.proc_h = -1;
-    let exit = if running == 0 {
-        i32::from_le_bytes(code)
-    } else {
-        -1
-    };
     let slot = s.slot as usize;
-    if exit != 0 {
+    if rc != 0 {
+        // The tool's exit status, or the provider's refusal (a device this
+        // node image does not declare a node volume, one that is no block
+        // device).
+        let m: &[u8] = if rc < 0 {
+            b"[volume_host] the volume provider refused a device op (a node volume the image does not declare?)"
+        } else {
+            b"[volume_host] a device op's tool failed"
+        };
+        log(sys, 1, m);
         answer(s, sys, Outcome::Failed);
         return;
     }
@@ -1988,7 +1939,7 @@ unsafe fn take_record(s: &mut State, sys: &SyscallTable) -> Option<usize> {
         return None;
     }
     let pk = (sys.channel_peek)(s.request_in, s.held.as_mut_ptr(), REC);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(s.request_in, s.held.as_mut_ptr(), REC)
     } else if pk <= 0 {
         return None;

@@ -20,10 +20,10 @@
 // `name` (the object's final name), or `#<json>` — a literal JSON value.
 
 /// Segments a schema path may have.
-const SCH_SEGS: usize = 8;
+pub const SCH_SEGS: usize = 8;
 
 /// The value of directive `name`, or empty.
-fn sch_get<'a>(schema: &'a [u8], name: &[u8]) -> &'a [u8] {
+pub fn sch_get<'a>(schema: &'a [u8], name: &[u8]) -> &'a [u8] {
     for ent in schema.split(|&b| b == b';') {
         let ent = jp_trim(ent);
         if let Some(eq) = ent.iter().position(|&b| b == b'=') {
@@ -36,7 +36,7 @@ fn sch_get<'a>(schema: &'a [u8], name: &[u8]) -> &'a [u8] {
 }
 
 /// A path's segments into `segs`; their count (0: malformed or too deep).
-fn sch_segs<'a>(path: &'a [u8], segs: &mut [&'a [u8]; SCH_SEGS]) -> usize {
+pub fn sch_segs<'a>(path: &'a [u8], segs: &mut [&'a [u8]; SCH_SEGS]) -> usize {
     let mut n = 0usize;
     let mut i = 0usize;
     while i < path.len() {
@@ -72,7 +72,7 @@ fn sch_segs<'a>(path: &'a [u8], segs: &mut [&'a [u8]; SCH_SEGS]) -> usize {
 }
 
 /// The raw value at `path` in `doc`.
-fn sch_at<'d>(doc: &'d [u8], path: &[u8]) -> Option<&'d [u8]> {
+pub fn sch_at<'d>(doc: &'d [u8], path: &[u8]) -> Option<&'d [u8]> {
     let mut segs: [&[u8]; SCH_SEGS] = [&[]; SCH_SEGS];
     let n = sch_segs(path, &mut segs);
     if n == 0 {
@@ -86,19 +86,19 @@ fn sch_at<'d>(doc: &'d [u8], path: &[u8]) -> Option<&'d [u8]> {
 }
 
 /// Whether the value at `path` is set: present, not null, not empty.
-fn sch_set(doc: &[u8], path: &[u8]) -> bool {
+pub fn sch_set(doc: &[u8], path: &[u8]) -> bool {
     sch_at(doc, path).is_some_and(|v| !v.is_empty() && v != b"null" && v != b"\"\"")
 }
 
 /// Values a generator draws on.
-struct SchGen<'a> {
-    uuid: &'a [u8],
-    now: &'a [u8],
-    name: &'a [u8],
+pub struct SchGen<'a> {
+    pub uuid: &'a [u8],
+    pub now: &'a [u8],
+    pub name: &'a [u8],
 }
 
 /// A merge patch setting `path` to the raw JSON `val`, into `o`.
-fn sch_one(path: &[u8], val: &[u8], o: &mut JpOut) -> Result<(), JpErr> {
+pub fn sch_one(path: &[u8], val: &[u8], o: &mut JpOut) -> Result<(), JpErr> {
     let mut segs: [&[u8]; SCH_SEGS] = [&[]; SCH_SEGS];
     let n = sch_segs(path, &mut segs);
     if n == 0 {
@@ -158,7 +158,7 @@ fn sch_gen_value(gen: &[u8], g: &SchGen, out: &mut [u8]) -> Result<usize, JpErr>
 }
 
 /// An empty merge patch in `acc`; its length.
-fn sch_empty(acc: &mut [u8]) -> Result<usize, JpErr> {
+pub fn sch_empty(acc: &mut [u8]) -> Result<usize, JpErr> {
     let d = acc.get_mut(..2).ok_or(JpErr::Full)?;
     d.copy_from_slice(b"{}");
     Ok(2)
@@ -166,7 +166,7 @@ fn sch_empty(acc: &mut [u8]) -> Result<usize, JpErr> {
 
 /// Every `<path>:<gen>` of `list` folded into the merge patch `acc[..n]`;
 /// the new length.
-fn sch_stamps(list: &[u8], g: &SchGen, acc: &mut [u8], n: usize) -> Result<usize, JpErr> {
+pub fn sch_stamps(list: &[u8], g: &SchGen, acc: &mut [u8], n: usize) -> Result<usize, JpErr> {
     let mut n = n;
     let mut tmp = [0u8; 1024];
     for ent in list.split(|&b| b == b',') {
@@ -187,7 +187,7 @@ fn sch_stamps(list: &[u8], g: &SchGen, acc: &mut [u8], n: usize) -> Result<usize
 
 /// Every path of `list` that `from` sets, carried as one merge patch into
 /// `acc` (appended to what is there); the new length.
-fn sch_keeps(list: &[u8], from: &[u8], acc: &mut [u8], n: usize) -> Result<usize, JpErr> {
+pub fn sch_keeps(list: &[u8], from: &[u8], acc: &mut [u8], n: usize) -> Result<usize, JpErr> {
     let mut n = n;
     let mut tmp = [0u8; 1024];
     for path in list.split(|&b| b == b',') {
@@ -205,7 +205,7 @@ fn sch_keeps(list: &[u8], from: &[u8], acc: &mut [u8], n: usize) -> Result<usize
 }
 
 /// Whether `a` and `b` agree on every path of `list` (both absent agrees).
-fn sch_same(list: &[u8], a: &[u8], b: &[u8]) -> bool {
+pub fn sch_same(list: &[u8], a: &[u8], b: &[u8]) -> bool {
     list.split(|&c| c == b',').all(|path| {
         let path = jp_trim(path);
         path.is_empty() || sch_at(a, path) == sch_at(b, path)
@@ -213,21 +213,17 @@ fn sch_same(list: &[u8], a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Whether the list at `path` holds anything.
-fn sch_nonempty(doc: &[u8], path: &[u8]) -> bool {
+pub fn sch_nonempty(doc: &[u8], path: &[u8]) -> bool {
     !path.is_empty() && sch_at(doc, path).is_some_and(|v| jp_elems(v).next().is_some())
 }
 
-#[allow(
-    clippy::manual_contains,
-    reason = "`<[u8]>::contains` lowers to memchr, which the PIC link cannot resolve"
-)]
 /// The `named` directive for `key`: (the path, its generator) when `key` is
 /// `<prefix><one segment>`.
-fn sch_named<'a>(named: &'a [u8], key: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+pub fn sch_named<'a>(named: &'a [u8], key: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
     let bar = named.iter().position(|&b| b == b'|')?;
     let (prefix, rest) = (&named[..bar], &named[bar + 1..]);
     let tail = key.strip_prefix(prefix)?;
-    if tail.is_empty() || tail.iter().any(|&b| b == b'/') {
+    if tail.is_empty() || fluxor_rt::has_byte(tail, b'/') {
         return None;
     }
     let c = rest.iter().rposition(|&b| b == b':')?;
@@ -235,7 +231,7 @@ fn sch_named<'a>(named: &'a [u8], key: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
 }
 
 /// The first path of a `<path>:<gen>,…` list: the mark of `deleting`.
-fn sch_first_path(list: &[u8]) -> &[u8] {
+pub fn sch_first_path(list: &[u8]) -> &[u8] {
     let first = list.split(|&b| b == b',').next().unwrap_or(&[]);
     let first = jp_trim(first);
     match first.iter().rposition(|&b| b == b':') {
@@ -262,7 +258,7 @@ fn sch_first_path(list: &[u8]) -> &[u8] {
 // `{{pairs:<path>}}` is an object's members as `k=v,k=v` (inside a string).
 
 /// How a view reads.
-enum SchView<'a> {
+pub enum SchView<'a> {
     Template(&'a [u8]),
     /// `<lit>|<path>|<lit>|<path>…`, the key's parts in turn.
     Text(&'a [u8]),
@@ -283,7 +279,7 @@ fn sch_dir<'a>(sch: &'a [u8], kind: &[u8], name: &[u8]) -> &'a [u8] {
 }
 
 /// How view `name` reads.
-fn sch_view<'a>(sch: &'a [u8], name: &[u8]) -> SchView<'a> {
+pub fn sch_view<'a>(sch: &'a [u8], name: &[u8]) -> SchView<'a> {
     let d = sch_dir(sch, b"view", name);
     if let Some(t) = d.strip_prefix(b"tpl:") {
         return SchView::Template(t);
@@ -297,7 +293,7 @@ fn sch_view<'a>(sch: &'a [u8], name: &[u8]) -> SchView<'a> {
 }
 
 /// Template `tpl` rendered over `doc` into `out`; its length.
-fn sch_render(tpl: &[u8], doc: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn sch_render(tpl: &[u8], doc: &[u8], out: &mut [u8]) -> Option<usize> {
     let mut o = JpOut::new(out);
     let mut i = 0usize;
     while i < tpl.len() {
@@ -345,7 +341,7 @@ fn sch_render(tpl: &[u8], doc: &[u8], out: &mut [u8]) -> Option<usize> {
 /// `write` paths from `body`, and `body`'s revision at `rv` (the write's
 /// precondition). `None` when the view is not written this way or `body`
 /// sets none of its paths.
-fn sch_view_patch(
+pub fn sch_view_patch(
     sch: &[u8],
     name: &[u8],
     rv: &[u8],
@@ -383,7 +379,7 @@ fn sch_view_patch(
 //   list.tail=<tpl>   what closes a list: {{rv}}, {{continue}}
 
 /// `tpl` with its holes filled from `vars` into `out`; its length.
-fn sch_fill(tpl: &[u8], vars: &[(&[u8], &[u8])], out: &mut [u8]) -> Option<usize> {
+pub fn sch_fill(tpl: &[u8], vars: &[(&[u8], &[u8])], out: &mut [u8]) -> Option<usize> {
     let var = |name: &[u8]| -> &[u8] {
         vars.iter()
             .find(|(n, _)| *n == name)
@@ -422,7 +418,7 @@ fn sch_fill(tpl: &[u8], vars: &[(&[u8], &[u8])], out: &mut [u8]) -> Option<usize
 
 /// The `event` template split around `{{object}}`, filled for `t`: the part
 /// before the object into `pre`, after it into `post`; their lengths.
-fn sch_event(sch: &[u8], t: &[u8], pre: &mut [u8], post: &mut [u8]) -> Option<(usize, usize)> {
+pub fn sch_event(sch: &[u8], t: &[u8], pre: &mut [u8], post: &mut [u8]) -> Option<(usize, usize)> {
     let tpl = sch_get(sch, b"event");
     let hole = b"{{object}}";
     let at = tpl.windows(hole.len()).position(|w| w == hole)?;
@@ -440,7 +436,7 @@ fn sch_event(sch: &[u8], t: &[u8], pre: &mut [u8], post: &mut [u8]) -> Option<(u
 //   smp.prefix=<prefix>    what every directive member starts with
 
 /// The strategic-merge schema `keys` with the schema's directive names.
-fn jp_smp<'k>(keys: &'k [u8], sch: &'k [u8]) -> JpSmp<'k> {
+pub fn jp_smp<'k>(keys: &'k [u8], sch: &'k [u8]) -> JpSmp<'k> {
     JpSmp {
         keys,
         patch: sch_get(sch, b"smp.patch"),
@@ -451,7 +447,7 @@ fn jp_smp<'k>(keys: &'k [u8], sch: &'k [u8]) -> JpSmp<'k> {
 }
 
 /// `path`'s objects opened (`{"a":{"b":`) into `o`, for a value to follow.
-fn sch_open(path: &[u8], o: &mut JpOut) -> Result<usize, JpErr> {
+pub fn sch_open(path: &[u8], o: &mut JpOut) -> Result<usize, JpErr> {
     let mut segs: [&[u8]; SCH_SEGS] = [&[]; SCH_SEGS];
     let n = sch_segs(path, &mut segs);
     if n == 0 {
@@ -466,7 +462,7 @@ fn sch_open(path: &[u8], o: &mut JpOut) -> Result<usize, JpErr> {
 }
 
 /// Close what `sch_open` opened (`n` objects).
-fn sch_close(n: usize, o: &mut JpOut) -> Result<(), JpErr> {
+pub fn sch_close(n: usize, o: &mut JpOut) -> Result<(), JpErr> {
     for _ in 0..n {
         o.c(b'}')?;
     }
@@ -474,7 +470,7 @@ fn sch_close(n: usize, o: &mut JpOut) -> Result<(), JpErr> {
 }
 
 /// `tpl` filled from `vars`, appended to `o`.
-fn sch_fill_out(tpl: &[u8], vars: &[(&[u8], &[u8])], o: &mut JpOut) -> Result<(), JpErr> {
+pub fn sch_fill_out(tpl: &[u8], vars: &[(&[u8], &[u8])], o: &mut JpOut) -> Result<(), JpErr> {
     let n = {
         let dst = o.b.get_mut(o.n..).ok_or(JpErr::Full)?;
         sch_fill(tpl, vars, dst).ok_or(JpErr::Full)?
@@ -484,7 +480,7 @@ fn sch_fill_out(tpl: &[u8], vars: &[(&[u8], &[u8])], o: &mut JpOut) -> Result<()
 }
 
 /// `tpl` split around the hole `hole`.
-fn sch_split<'a>(tpl: &'a [u8], hole: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+pub fn sch_split<'a>(tpl: &'a [u8], hole: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
     let at = tpl.windows(hole.len()).position(|w| w == hole)?;
     Some((&tpl[..at], &tpl[at + hole.len()..]))
 }

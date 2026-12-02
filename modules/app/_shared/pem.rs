@@ -10,7 +10,7 @@
 /// first PRIVATE KEY, EC PRIVATE KEY or RSA PRIVATE KEY; other blocks (EC
 /// PARAMETERS) passed over. Its length; `None` for anything else, or what
 /// does not fit.
-fn pem_or_der(raw: &[u8], key: bool, out: &mut [u8]) -> Option<usize> {
+pub fn pem_or_der(raw: &[u8], key: bool, out: &mut [u8]) -> Option<usize> {
     const BEGIN: &[u8] = b"-----BEGIN ";
     const END: &[u8] = b"-----END ";
     let starts = |at: usize, pat: &[u8]| raw.get(at..at + pat.len()) == Some(pat);
@@ -65,7 +65,7 @@ fn pem_or_der(raw: &[u8], key: bool, out: &mut [u8]) -> Option<usize> {
 /// Base64 (whitespace passed over, `=` padding ending it) appended to
 /// `out` from `at`; the new end. `None` for a byte outside the alphabet or
 /// what does not fit.
-fn b64_decode(src: &[u8], out: &mut [u8], mut at: usize) -> Option<usize> {
+pub fn b64_decode(src: &[u8], out: &mut [u8], mut at: usize) -> Option<usize> {
     let mut acc = 0u32;
     let mut bits = 0u32;
     for &c in src {

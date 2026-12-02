@@ -53,14 +53,14 @@ enum JsSt {
 }
 
 #[derive(Clone, Copy)]
-struct JsFrame {
+pub struct JsFrame {
     /// `{` or `[`.
-    kind: u8,
+    pub kind: u8,
     /// The segment this frame's CURRENT child is at: its key, or its index.
-    key: [u8; JS_KEY],
-    key_len: u8,
-    key_cut: bool,
-    index: u32,
+    pub key: [u8; JS_KEY],
+    pub key_len: u8,
+    pub key_cut: bool,
+    pub index: u32,
 }
 
 const JS_FRAME_EMPTY: JsFrame = JsFrame {
@@ -104,7 +104,7 @@ struct JsonStream<'w> {
 
 impl<'w> JsonStream<'w> {
     /// A scan for `paths` (dotted; at most `JS_WANT`, the rest ignored).
-    fn new(paths: &[&'w [u8]]) -> Self {
+    pub fn new(paths: &[&'w [u8]]) -> Self {
         let mut want: [&'w [u8]; JS_WANT] = [&[]; JS_WANT];
         let mut nwant = 0usize;
         for p in paths.iter().take(JS_WANT) {
@@ -125,7 +125,7 @@ impl<'w> JsonStream<'w> {
 
     /// The captured value of path `i`: `Some` once seen whole, `None` when
     /// absent (or truncated — see [`JsonStream::truncated`]).
-    fn get(&self, i: usize) -> Option<&[u8]> {
+    pub fn get(&self, i: usize) -> Option<&[u8]> {
         let c = self.caps.get(i)?;
         if c.state != 2 {
             return None;
@@ -139,12 +139,12 @@ impl<'w> JsonStream<'w> {
     }
 
     /// Was path `i`'s value longer than a capture holds?
-    fn truncated(&self, i: usize) -> bool {
+    pub fn truncated(&self, i: usize) -> bool {
         self.caps.get(i).is_some_and(|c| c.state == 3)
     }
 
     /// Does the current position (the stack's segments) name `path`?
-    fn at(&self, path: &[u8]) -> bool {
+    pub fn at(&self, path: &[u8]) -> bool {
         if self.depth > JS_DEPTH {
             return false;
         }
@@ -199,7 +199,7 @@ impl<'w> JsonStream<'w> {
         }
     }
 
-    fn push(&mut self, kind: u8) {
+    pub fn push(&mut self, kind: u8) {
         if self.depth >= JS_MAX_DEPTH {
             self.st = JsSt::Done;
             return;
@@ -220,13 +220,13 @@ impl<'w> JsonStream<'w> {
     }
 
     /// Feed the next chunk of the document.
-    fn feed(&mut self, chunk: &[u8]) {
+    pub fn feed(&mut self, chunk: &[u8]) {
         for &c in chunk {
             self.byte(c);
         }
     }
 
-    fn byte(&mut self, c: u8) {
+    pub fn byte(&mut self, c: u8) {
         let ws = matches!(c, b' ' | b'\t' | b'\n' | b'\r');
         match self.st {
             JsSt::Done => {}
@@ -351,7 +351,7 @@ impl<'w> JsonStream<'w> {
     }
 
     /// The container of `kind` closes: the value it was ends.
-    fn close(&mut self, kind: u8) {
+    pub fn close(&mut self, kind: u8) {
         if self.top_kind() != Some(kind) {
             self.st = JsSt::Done;
             return;
@@ -365,7 +365,7 @@ impl<'w> JsonStream<'w> {
         };
     }
 
-    fn top(&mut self) -> Option<&mut JsFrame> {
+    pub fn top(&mut self) -> Option<&mut JsFrame> {
         if self.depth == 0 || self.depth > JS_DEPTH {
             return None;
         }

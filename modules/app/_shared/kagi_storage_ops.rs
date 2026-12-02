@@ -104,10 +104,10 @@ pub struct Effect<'a> {
 /// The provisioning vault: the volume key's custody while it is split.
 pub trait Vault {
     /// A fresh 32-byte volume key that may be split: a handle, or a
-    /// negative errno.
+    /// negative answer.
     fn generate(&mut self) -> i32;
     /// `SHARE_SPLIT` of `handle` under `arg`, the three envelopes into
-    /// `out`. 0, or a negative errno.
+    /// `out`. 0, or a negative answer.
     fn split(
         &mut self,
         handle: i32,
@@ -120,11 +120,11 @@ pub trait Vault {
 /// The three custody envelopes, in share-index order: what `SHARE_SPLIT`
 /// writes.
 pub const ENVELOPES: usize = key_vault::share::split::OUT_LEN;
-const _: () = assert!(ENVELOPES == 3 * sk::ENVELOPE_LEN);
+pub const _: () = assert!(ENVELOPES == 3 * sk::ENVELOPE_LEN);
 /// The three custodians' recovery public keys, in share-index order.
 pub const CUSTODIANS: usize = 3 * sk::PUBLIC_LEN;
 /// Creations held between a create or rotation and its record set.
-const HELD: usize = 4;
+pub const HELD: usize = 4;
 /// Grants seen, by resource.
 const SEEN: usize = 8;
 /// Retirements made, remembered.
@@ -140,20 +140,20 @@ const S_ASKED: u8 = 1;
 const S_REGRANT_FRESH: u8 = 2;
 
 #[derive(Clone, Copy)]
-struct Held {
-    used: bool,
-    age: u32,
-    resource: [u8; 16],
-    epoch: u32,
-    creation: [u8; sk::MAX_RECORD],
-    creation_len: u16,
+pub struct Held {
+    pub used: bool,
+    pub age: u32,
+    pub resource: [u8; 16],
+    pub epoch: u32,
+    pub creation: [u8; sk::MAX_RECORD],
+    pub creation_len: u16,
     /// The vault's handle to the split key, or -1.
-    handle: i32,
-    envelopes: [u8; ENVELOPES],
-    split: bool,
+    pub handle: i32,
+    pub envelopes: [u8; ENVELOPES],
+    pub split: bool,
     /// The set Kagi recorded, once it has.
-    set: [u8; 16],
-    recorded: bool,
+    pub set: [u8; 16],
+    pub recorded: bool,
 }
 
 const NO_HELD: Held = Held {
@@ -172,18 +172,18 @@ const NO_HELD: Held = Held {
 
 /// What the last grant or ticket record for a resource said.
 #[derive(Clone, Copy)]
-struct Seen {
-    used: bool,
-    age: u32,
-    resource: [u8; 16],
-    device: [u8; sk::MAX_ID],
-    device_len: u8,
-    revoked: bool,
-    has_policy: bool,
-    custody: u8,
-    min_vault_custody: u8,
-    min_assurance: u8,
-    lifetime: u32,
+pub struct Seen {
+    pub used: bool,
+    pub age: u32,
+    pub resource: [u8; 16],
+    pub device: [u8; sk::MAX_ID],
+    pub device_len: u8,
+    pub revoked: bool,
+    pub has_policy: bool,
+    pub custody: u8,
+    pub min_vault_custody: u8,
+    pub min_assurance: u8,
+    pub lifetime: u32,
 }
 
 const NO_SEEN: Seen = Seen {
@@ -201,34 +201,34 @@ const NO_SEEN: Seen = Seen {
 };
 
 pub struct KagiStorage {
-    custodians: [u8; CUSTODIANS],
-    aead: u16,
-    actor: [u8; MAX_ACTOR],
-    actor_len: u8,
-    held: [Held; HELD],
-    seen: [Seen; SEEN],
-    retired: [([u8; 16], u32); RETIRED],
-    retired_at: u8,
-    age: u32,
+    pub custodians: [u8; CUSTODIANS],
+    pub aead: u16,
+    pub actor: [u8; MAX_ACTOR],
+    pub actor_len: u8,
+    pub held: [Held; HELD],
+    pub seen: [Seen; SEEN],
+    pub retired: [([u8; 16], u32); RETIRED],
+    pub retired_at: u8,
+    pub age: u32,
 
     // The effect in flight.
-    op: i64,
-    stage: u8,
-    resource: [u8; 16],
-    epoch: u32,
-    device: [u8; sk::MAX_ID],
-    device_len: u8,
-    job_actor: [u8; MAX_ACTOR],
-    job_actor_len: u8,
-    custody: u8,
-    min_vault_custody: u8,
-    lifetime: u32,
+    pub op: i64,
+    pub stage: u8,
+    pub resource: [u8; 16],
+    pub epoch: u32,
+    pub device: [u8; sk::MAX_ID],
+    pub device_len: u8,
+    pub job_actor: [u8; MAX_ACTOR],
+    pub job_actor_len: u8,
+    pub custody: u8,
+    pub min_vault_custody: u8,
+    pub lifetime: u32,
     /// Kagi's refusal code when it refused, else 0.
     pub refusal: u8,
     /// The result field (11 set, 12 grant, 14 r1) and its value.
     pub result_field: u8,
-    result: [u8; RESULT_CAP],
-    result_len: u8,
+    pub result: [u8; RESULT_CAP],
+    pub result_len: u8,
 }
 
 impl KagiStorage {
@@ -497,7 +497,7 @@ impl KagiStorage {
         self.ask(kagi, &body[..n], out)
     }
 
-    fn ask(&mut self, kagi: u8, body: &[u8], out: &mut [u8]) -> Next {
+    pub fn ask(&mut self, kagi: u8, body: &[u8], out: &mut [u8]) -> Next {
         match svc::write_request(kagi, body, out) {
             Some(n) => {
                 if self.stage == S_IDLE {
@@ -724,7 +724,7 @@ impl KagiStorage {
 
     /// `VAULT_SPLIT`: a fresh key in the vault, split under the held
     /// creation into three custody envelopes held for the record set.
-    fn split<V: Vault>(&mut self, epoch: Option<u32>, vault: &mut V) -> Code {
+    pub fn split<V: Vault>(&mut self, epoch: Option<u32>, vault: &mut V) -> Code {
         let Some(epoch) = epoch else {
             return Code::Failed;
         };
@@ -760,7 +760,7 @@ impl KagiStorage {
 
     /// `VAULT_DESTROY`: the vault's key handle goes. Once the set is
     /// recorded, nothing for the epoch is held any longer.
-    fn destroy<V: Vault>(&mut self, epoch: Option<u32>, vault: &mut V) -> Code {
+    pub fn destroy<V: Vault>(&mut self, epoch: Option<u32>, vault: &mut V) -> Code {
         let Some(epoch) = epoch else {
             return Code::Failed;
         };
@@ -789,7 +789,7 @@ impl KagiStorage {
     /// the key already split under it; a new one for the resource and epoch
     /// replaces it; otherwise the oldest held is dropped, its vault handle
     /// destroyed with it.
-    fn hold<V: Vault>(&mut self, epoch: u32, creation: &[u8], vault: &mut V) -> bool {
+    pub fn hold<V: Vault>(&mut self, epoch: u32, creation: &[u8], vault: &mut V) -> bool {
         if creation.len() > sk::MAX_RECORD {
             return false;
         }
@@ -952,7 +952,7 @@ fn write_policy(
         && w.u32(life).is_some()
 }
 
-fn decimal_u32(b: &[u8]) -> Option<u32> {
+pub fn decimal_u32(b: &[u8]) -> Option<u32> {
     if b.is_empty() || b.len() > 10 {
         return None;
     }

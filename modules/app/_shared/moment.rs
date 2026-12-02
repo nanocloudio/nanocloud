@@ -17,7 +17,11 @@
 // then, and forever for another boot's, it reads EMPTY: absent, never wrong.
 
 /// The trusted wall clock in Unix ms, or None.
-unsafe fn mo_trusted_ms(sys: &SyscallTable) -> Option<u64> {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn mo_trusted_ms(sys: &SyscallTable) -> Option<u64> {
     let r = dev_trusted_unix(sys);
     let flags = *r.get(33)?;
     if flags & 0x02 == 0 {
@@ -34,7 +38,7 @@ unsafe fn mo_trusted_ms(sys: &SyscallTable) -> Option<u64> {
     )
 }
 
-fn mo_dec(v: u64, out: &mut [u8], at: usize) -> usize {
+pub fn mo_dec(v: u64, out: &mut [u8], at: usize) -> usize {
     let mut t = [0u8; 20];
     let mut i = t.len();
     let mut u = v;
@@ -86,7 +90,11 @@ unsafe fn mo_boot(sys: &SyscallTable, out: &mut [u8], at: usize) -> usize {
 
 /// The moment now, as the header says; its length in `out` (64 bytes hold
 /// either form).
-unsafe fn mo_now(sys: &SyscallTable, out: &mut [u8; 64]) -> usize {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn mo_now(sys: &SyscallTable, out: &mut [u8; 64]) -> usize {
     match mo_trusted_ms(sys) {
         Some(ms) => mo_dec(ms, out, 0),
         None => {
@@ -106,7 +114,11 @@ unsafe fn mo_now(sys: &SyscallTable, out: &mut [u8; 64]) -> usize {
 
 /// `!wall`: a recorded moment as Unix ms (the header), into `out`; its
 /// length, 0 when it cannot be said truthfully.
-unsafe fn mo_wall(sys: &SyscallTable, src: &[u8], out: &mut [u8]) -> usize {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn mo_wall(sys: &SyscallTable, src: &[u8], out: &mut [u8]) -> usize {
     if !src.is_empty() && src.iter().all(|c| c.is_ascii_digit()) {
         let n = src.len().min(out.len());
         for (o, &c) in out.iter_mut().zip(src.iter()) {
@@ -145,7 +157,11 @@ unsafe fn mo_wall(sys: &SyscallTable, src: &[u8], out: &mut [u8]) -> usize {
 /// The moment `ms` from now, in the header's form; its length in `out`. A
 /// deadline stamped so is a WALL time when the clock is trusted — it means
 /// the same after a restart — and this boot's monotonic time otherwise.
-unsafe fn mo_after(sys: &SyscallTable, ms: u64, out: &mut [u8; 64]) -> usize {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn mo_after(sys: &SyscallTable, ms: u64, out: &mut [u8; 64]) -> usize {
     match mo_trusted_ms(sys) {
         Some(now) => mo_dec(now.saturating_add(ms), out, 0),
         None => {
@@ -172,12 +188,15 @@ unsafe fn mo_after(sys: &SyscallTable, ms: u64, out: &mut [u8; 64]) -> usize {
 /// deadline is neither decided nor armed. The wall clock is read first: the
 /// time between the two puts a deadline later, never earlier.
 #[derive(Clone, Copy)]
-struct MoClock {
-    mono: u64,
-    wall: Option<u64>,
+pub struct MoClock {
+    pub mono: u64,
+    pub wall: Option<u64>,
 }
 
-unsafe fn mo_clock(sys: &SyscallTable) -> MoClock {
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn mo_clock(sys: &SyscallTable) -> MoClock {
     let wall = mo_trusted_ms(sys);
     MoClock {
         mono: dev_millis(sys),
@@ -200,7 +219,11 @@ unsafe fn mo_clock(sys: &SyscallTable) -> MoClock {
 /// here. The re-base is the same on every read of this boot (it moves with
 /// nothing), so the deadline is deterministic. An empty or malformed
 /// deadline is 0 (none).
-unsafe fn mo_due(sys: &SyscallTable, at: MoClock, src: &[u8], ttl: u64) -> (i64, bool) {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn mo_due(sys: &SyscallTable, at: MoClock, src: &[u8], ttl: u64) -> (i64, bool) {
     if src.is_empty() {
         return (0, false);
     }
@@ -261,7 +284,11 @@ unsafe fn mo_due(sys: &SyscallTable, at: MoClock, src: &[u8], ttl: u64) -> (i64,
 /// origin, as [`mo_due`] re-bases to its ttl: the wait runs again from the
 /// restart, never for ever and never cut short by a clock that means
 /// nothing here. An empty or malformed moment is 0 (none).
-unsafe fn mo_due_after(sys: &SyscallTable, at: MoClock, src: &[u8], off: u64) -> (i64, bool) {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn mo_due_after(sys: &SyscallTable, at: MoClock, src: &[u8], off: u64) -> (i64, bool) {
     if src.is_empty() {
         return (0, false);
     }

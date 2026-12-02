@@ -6,11 +6,6 @@
 //! control plane) cannot hand out what is already held.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -18,8 +13,16 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/json.rs");
-include!("../_shared/store.rs");
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
@@ -28,9 +31,7 @@ const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
-const MAX_VALUE: usize = 2048;
 
-const PORT_INPUT: u8 = 0;
 const MAX_PARAM: usize = 32;
 /// A Service object, read whole.
 const DOC: usize = 16 * 1024;
@@ -46,7 +47,7 @@ const NP_CLAIMS: &[u8] = b"/ipam/nodeport/";
 const LB_CLAIMS: &[u8] = b"/ipam/lb/";
 /// The address a LoadBalancer Service was given, by Service:
 /// `/lb-addr/<ns>/<name>` = `ip=<a.b.c.d>` — this module's, and what the
-/// proxy and node_net read. Its status says it too (`status.loadBalancer`,
+/// proxy and node_routes read. Its status says it too (`status.loadBalancer`,
 /// written here: the cell is its own load balancer for the Services of no
 /// loadBalancerClass; a class names an external controller, which writes
 /// its own).
@@ -105,7 +106,7 @@ struct State {
     node_plen: u8,
     cidr_cursor: u32,
 
-    /// A write the store answered EINPROGRESS: asked again, byte-identical,
+    /// A write the store answered IN_PROGRESS: asked again, byte-identical,
     /// before anything else.
     owed: u8,
     owed_pre: u8,
@@ -1055,10 +1056,6 @@ unsafe fn pass(s: &mut State) -> Pass {
 // ---- module ABI ----
 
 fluxor_rt::module_facts! { state: State }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned

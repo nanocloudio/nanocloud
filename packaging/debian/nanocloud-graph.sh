@@ -96,14 +96,14 @@
 #   NANOCLOUD_LB_POOL     the addresses LoadBalancer Services are given,
 #                         <a.b.c.d>/<n> (default: none — such a Service stays
 #                         pending). Each node DNATs them; ONE node answers
-#                         for each on the link that covers it (node_net:
+#                         for each on the link that covers it (node_routes:
 #                         the holder of its claim, taken over when that node
 #                         goes; for `Local`, only a node with an endpoint)
 #   NANOCLOUD_CLUSTER_CIDR  the cluster's Pod CIDR (default: 10.244.0.0/16):
 #                         each node is given a /24 of it at registration
 #                         (svc_alloc, Node.spec.podCIDR), its Pods their
 #                         addresses from that (ipam_pod), and every node
-#                         routes each other node's /24 to it (node_net)
+#                         routes each other node's /24 to it (node_routes)
 #   NANOCLOUD_DNS_PORT    the cluster DNS's port on the control plane
 #                         (default: 53)
 #   NANOCLOUD_DNS_SERVICE_IP  the ClusterIP of the Service fronting it,
@@ -111,6 +111,23 @@
 #                         (10.96.0.0/16) — what a Pod's resolv.conf names
 #                         (default: 10.96.0.10; empty: no Service, Pods name
 #                         the control plane's address)
+#   NANOCLOUD_DEVICE_ADDRESS  where a customer's Devices reach this cell
+#                         (docs/design/devices.md): the API a board enrolls
+#                         at, `<it>:<the API's port>` (device_pki
+#                         `enroll_authority`), and — when this node runs
+#                         Pods — the namespaces' MQTT brokers (device_broker
+#                         `broker_host`, the brokers' Pods placed here). An
+#                         IPv4 address is also put in the API's and the
+#                         brokers' certificates (iPAddress SANs) for a client
+#                         that dials it (default: NANOCLOUD_NODE_ADDRESS;
+#                         none when that is none: a Device's claim then
+#                         answers 503 until it is set)
+#   NANOCLOUD_DEVICE_BROKER_HOST, NANOCLOUD_DEVICE_BROKER_NODE  the address
+#                         boards dial the brokers at and the node it is, when
+#                         that is not this one (a control plane that runs no
+#                         Pods: a worker's) (default: NANOCLOUD_DEVICE_ADDRESS
+#                         and this node when it runs Pods; none otherwise:
+#                         no namespace gets a broker)
 #   NANOCLOUD_DNS_UPSTREAM  where it forwards every name outside
 #                         cluster.local, an IPv4 address (default: the first
 #                         nameserver of /etc/resolv.conf that is neither
@@ -229,6 +246,34 @@ case "${NANOCLOUD_ROLE:-plane}" in
         esac
         ;;
 esac
+# Where a customer's Devices reach this cell: the API's endpoint in their
+# claim, and the node their namespaces' brokers run on and its address.
+DEVICE_ADDRESS="${NANOCLOUD_DEVICE_ADDRESS-$NODE_ADDRESS}"
+case "$DEVICE_ADDRESS" in
+    *[!0-9A-Za-z.:-]*) fail "NANOCLOUD_DEVICE_ADDRESS is '$DEVICE_ADDRESS', not an address or a host name" ;;
+esac
+API_PORT="$(sed -n '/^  - name: http$/,/^  - name: /s/^    port: \([0-9][0-9]*\)$/\1/p' "$TEMPLATE" | head -1)"
+DEVICE_ENROLL_AUTHORITY=""
+case "$DEVICE_ADDRESS" in
+    "") ;;
+    *:*) DEVICE_ENROLL_AUTHORITY="[$DEVICE_ADDRESS]:${API_PORT:-7443}" ;;
+    *) DEVICE_ENROLL_AUTHORITY="$DEVICE_ADDRESS:${API_PORT:-7443}" ;;
+esac
+# An IPv4 address, for the iPAddress SAN of the API's certificate.
+DEVICE_IP=""
+if printf '%s' "$DEVICE_ADDRESS" | grep -Eq '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$'; then
+    DEVICE_IP="$DEVICE_ADDRESS"
+fi
+if [ "$PODS" = 1 ]; then
+    DEVICE_BROKER_HOST="${NANOCLOUD_DEVICE_BROKER_HOST-$DEVICE_ADDRESS}"
+    DEVICE_BROKER_NODE="${NANOCLOUD_DEVICE_BROKER_NODE-$NODE_NAME}"
+else
+    DEVICE_BROKER_HOST="${NANOCLOUD_DEVICE_BROKER_HOST-}"
+    DEVICE_BROKER_NODE="${NANOCLOUD_DEVICE_BROKER_NODE-}"
+fi
+case "$DEVICE_BROKER_HOST$DEVICE_BROKER_NODE" in
+    *[!0-9A-Za-z.:-]*) fail "NANOCLOUD_DEVICE_BROKER_HOST/NODE hold something not an address or a name" ;;
+esac
 REGISTRY="${NANOCLOUD_REGISTRY:-registry.nanocloud.io:5000}"
 REGISTRY_ADDR="${NANOCLOUD_REGISTRY_ADDR:-$REGISTRY}"
 REGISTRY_TLS="${NANOCLOUD_REGISTRY_TLS:-1}"
@@ -301,7 +346,8 @@ if [ "$PODS" = 1 ] && grep -q "__KUBELET_MODULES__" "$TEMPLATE"; then
             -e "s#^    authority: \"registry.nanocloud.io:5000\"\$#    authority: \"$REGISTRY_ADDR\"#" \
             -e "s#^    label: \"registry.nanocloud.io:5000\"\$#    label: \"$REGISTRY\"#" \
             -e "s#^    credentials: \"/registry-auth/registry.nanocloud.io\"\$#    credentials: \"/registry-auth/$REGISTRY_HOST\"#" \
-            -e "s#^    dir: \"/var/lib/nanocloud.io/image/blobs\"\$#    dir: \"$IMAGE_BLOBS\"#")"
+            -e "s#^    dir: \"/var/lib/nanocloud.io/image/blobs\"\$#    dir: \"$IMAGE_BLOBS\"#" \
+            -e "s#^    blobs: \"/var/lib/nanocloud.io/image/blobs\"\$#    blobs: \"$IMAGE_BLOBS\"#")"
         IMAGE_WIRING="$(wiring_of "$F")"
         if [ "$REGISTRY_TLS" = 1 ]; then
             # fetch <-> fetch_tls <-> linux_net, in place of fetch <-> linux_net.
@@ -349,12 +395,12 @@ $(split_wiring "$F" in)"
     done
     # The node's net_route writer: its segment from its Pod CIDR, its peer
     # routes to every other node's, and the load-balancer addresses it
-    # answers for (node_net). Before any Pod of it is given an address of
+    # answers for (node_routes). Before any Pod of it is given an address of
     # its own: pod_resolve gives one only once the node says its segment is
     # in place.
     KUBELET_MODULES="$KUBELET_MODULES
-  - name: node_net
-    type: node_net
+  - name: node_routes
+    type: node_routes
     node_name: \"$NODE_NAME\"
     cluster_cidr: \"$CLUSTER_CIDR\""
     # The control plane's own lease, as a worker keeps its (worker.yaml).
@@ -554,7 +600,8 @@ if [ "$PEER_TRUST" = authority ]; then
     subject: \"CN=kubernetes\"
     tenant: \"nanocloud\"
     device: \"$NODE_NAME\"
-    dns: \"kubernetes.default.svc.cluster.local\"
+    dns: \"kubernetes.default.svc.cluster.local\"${DEVICE_IP:+
+    ip: \"$DEVICE_IP\"}
     join: 1${SLOTS:+
     join_nodes: \"$SLOTS\"}"
             PEER_PKI_WIRING="
@@ -713,5 +760,8 @@ fluxor render-template "$TEMPLATE" \
     --var "PEER_PKI_MODULES=$PEER_PKI_MODULES" \
     --var "PEER_PKI_WIRING=$PEER_PKI_WIRING" \
     --var "API_IDENTITY=$API_IDENTITY" \
+    --var "DEVICE_ENROLL_AUTHORITY=$DEVICE_ENROLL_AUTHORITY" \
+    --var "DEVICE_BROKER_HOST=$DEVICE_BROKER_HOST" \
+    --var "DEVICE_BROKER_NODE=$DEVICE_BROKER_NODE" \
     --var "ADMIN_KEYS=$ADMIN_LINES" \
     --output "$OUT"

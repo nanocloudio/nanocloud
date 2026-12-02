@@ -7,4 +7,5 @@ target
 # Shadow-tracked (see ../standards/test-tracking.md) — versioned in
 # .git-shadow/, never pushed to this repo's remote.
 /tests/
+/examples/
 /.git-shadow/

@@ -3,11 +3,6 @@
 //! See `manifest.toml` for the frame layout and the rationale.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -17,22 +12,56 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/json.rs");
-include!("../_shared/pathmod.rs");
-include!("../_shared/jsonpatch.rs");
-include!("../_shared/views.rs");
-include!("../_shared/docschema.rs");
-include!("../_shared/head_rev.rs");
-include!("../_shared/jsonq.rs");
-include!("../_shared/moment.rs");
-include!("../_shared/feedpos.rs");
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod pathmod {
+    use super::*;
+    include!("../_shared/pathmod.rs");
+}
+pub use pathmod::*;
+pub mod jsonpatch {
+    use super::*;
+    include!("../_shared/jsonpatch.rs");
+}
+pub use jsonpatch::*;
+pub mod views {
+    include!("../_shared/views.rs");
+}
+pub use views::*;
+pub mod docschema {
+    use super::*;
+    include!("../_shared/docschema.rs");
+}
+pub use docschema::*;
+pub mod head_rev {
+    use super::*;
+    include!("../_shared/head_rev.rs");
+}
+pub use head_rev::*;
+pub mod jsonq {
+    use super::*;
+    include!("../_shared/jsonq.rs");
+}
+pub use jsonq::*;
+pub mod moment {
+    use super::*;
+    include!("../_shared/moment.rs");
+}
+pub use moment::*;
+pub mod feedpos {
+    use super::*;
+    include!("../_shared/feedpos.rs");
+}
+pub use feedpos::*;
 
 // Chronicle's stage executor, from its published cores — not restated. With
 // `ir_stages` the watch connector runs a Chronicle PIPELINE on each candidate
 // record (a selector as params: map stages over labels, a verdict), so which
 // changes and which list items a client sees is data, and the connector only
 // counts what passed.
-mod chron {
+pub mod chron {
     include!("../../../target/fluxor/chronicle-common/vm_core.rs");
     include!("../../../target/fluxor/chronicle-common/pipeline_core.rs");
     include!("../../../target/fluxor/chronicle-common/blob_core.rs");
@@ -126,7 +155,7 @@ struct State {
     subs: [Sub; MAX_SUBS],
     /// The first subscription's handle (-1: none): the one a watch's
     /// `CHANGES` read goes through, so the store rings it again after an
-    /// `EAGAIN`.
+    /// `RETRY`.
     sub: i32,
     record_out: i32,
     resolved: u8,
@@ -360,7 +389,7 @@ struct State {
     empty: u32,
     /// Objects that qualified in the current scan (for `empty`).
     scan_hits: u32,
-    timer_fd: i32,
+    timer_handle: i32,
     /// When a pass the store refused runs again (`retry_later`, this boot's
     /// ms clock); 0: none owed. The timer is armed for it, and every arming
     /// of the timer keeps it.
@@ -529,7 +558,7 @@ struct State {
     t_wakes: u32,
     t_subrc: i32,
     t_stalls: u32,
-    /// Reads this step's pass met `EAGAIN` on (the trace's `waits=`).
+    /// Reads this step's pass met `RETRY` on (the trace's `waits=`).
     t_waits: u32,
     /// A read of the pass in hand was not answered yet ([`Wait`]).
     waited: Wait,
@@ -988,14 +1017,14 @@ unsafe fn ptr_copy(dst: *mut u8, src: *const u8, n: usize) {
 }
 
 /// Whether a read of the pass in hand answered the store's "not yet"
-/// ([`not_yet`]: `EAGAIN`, `EBUSY`) — never absent. Every reader below takes
+/// ([`not_yet`]: `RETRY`, `BUSY`) — never absent. Every reader below takes
 /// one; once set, the readers answer "nothing" without asking the store,
 /// and the pass that holds it decides nothing from what it read — it is run
 /// again on a later step from where it stood (`emit_page` at the key it was
 /// on, a watch's step restored whole). So a value the store has not handed
 /// over yet is never served as NotFound, an empty list, or a 410.
 ///
-/// A read refused for good — any refusal but absence (`ENXIO`/`ENOENT`) and
+/// A read refused for good — any refusal but absence (`NOT_FOUND`) and
 /// "not yet" ([`refused`]) — stops the pass the same way, and is kept
 /// ([`Wait::refusal`]): asked again it answers the same for ever, so the
 /// pass is not run again. It FAILS instead: a scan is abandoned until the
@@ -1007,20 +1036,12 @@ unsafe fn ptr_copy(dst: *mut u8, src: *const u8, n: usize) {
 /// pass's; the nag outlives it.
 struct Wait {
     waited: core::cell::Cell<bool>,
-    /// The errno a read of this pass was refused with for good (0: none).
+    /// The answer a read of this pass was refused with for good (0: none).
     refused: core::cell::Cell<i32>,
     nag: ReadNag,
 }
 
 impl Wait {
-    const fn new(v: bool) -> Wait {
-        Wait {
-            waited: core::cell::Cell::new(v),
-            refused: core::cell::Cell::new(0),
-            nag: ReadNag::new(),
-        }
-    }
-
     /// Whether the pass has stopped: a read not answered yet, or refused.
     fn get(&self) -> bool {
         self.waited.get()
@@ -1043,13 +1064,13 @@ impl Wait {
         }
     }
 
-    /// The errno a read of this pass was refused with for good, if one was.
+    /// The answer a read of this pass was refused with for good, if one was.
     fn refusal(&self) -> Option<i32> {
         let r = self.refused.get();
         (r != 0).then_some(r)
     }
 
-    /// A read refused with `rc`: absence (`true`) only for `ENXIO`/`ENOENT`;
+    /// A read refused with `rc`: absence (`true`) only for `NOT_FOUND`;
     /// "not yet" waits the pass; anything else fails it, said at ERROR.
     unsafe fn absent(&self, sys: &SyscallTable, op: &[u8], key: &[u8], rc: i32) -> bool {
         match refusal::<()>(sys, &self.nag, op, key, rc) {
@@ -1077,9 +1098,6 @@ impl Wait {
         }
     }
 }
-
-/// `EAGAIN` from a read: ask again.
-const ERR_EAGAIN: i32 = -11;
 
 /// storage.object GET+RANGE_GET+CLOSE — `key` into `dst`; its length, or
 /// `None` when absent, past `dst`, or not answered yet or refused for good
@@ -1481,7 +1499,7 @@ unsafe fn store_rang(sys: &SyscallTable, subs: &mut [Sub]) -> u32 {
 /// reads the prefix itself — only where the feed now rests: the page's
 /// `safe_rev`, or, on a page that says LOST (the rest point is one the
 /// store cannot answer from), the revision the page was read at. A read the
-/// store answers `EAGAIN` it rings again once it can answer.
+/// store answers `RETRY` it rings again once it can answer.
 unsafe fn take_ring(sys: &SyscallTable, s: &mut Sub) {
     let token = changes::revision_token(s.at);
     let mut arg = [0u8; changes::arg_len(MAX_PREFIX, changes::REVISION_TOKEN_LEN)];
@@ -1946,11 +1964,7 @@ unsafe fn project(
             let (one, modifier) = split_mod(one);
             // A query decodes each ELEMENT with the modifier, not the joined
             // list, so it keeps the modifier and the list is used as is.
-            #[allow(
-                clippy::manual_contains,
-                reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
-            )]
-            let query = one.iter().any(|&c| c == b'[');
+            let query = fluxor_rt::has_byte(one, b'[');
             let modifier = if query { None } else { modifier };
             let one = if query { whole } else { one };
             let mut cbuf = [0u8; COLLECT_BUF];
@@ -2905,11 +2919,7 @@ unsafe fn joined_fields(
                 // Pod's readiness is its Ready condition's status,
                 // `status.conditions[type=Ready].status`. `<path>!<mod>`
                 // decodes first, as everywhere.
-                #[allow(
-                    clippy::manual_contains,
-                    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
-                )]
-                let query = one.iter().any(|&c| c == b'[');
+                let query = fluxor_rt::has_byte(one, b'[');
                 let mut qbuf = [0u8; COLLECT_BUF];
                 let mut modbuf = [0u8; 512];
                 let got: &[u8] = if one == b"." {
@@ -3791,7 +3801,7 @@ unsafe fn count_hold(s: &mut State, key: &[u8]) -> bool {
 }
 
 /// Stop the page at `key`, expansion `ord`, because a read for it was not
-/// answered yet (`EAGAIN`): nothing for it went out, and the next step lists
+/// answered yet (`RETRY`): nothing for it went out, and the next step lists
 /// the same page again and resumes HERE — as backpressure does, so a value
 /// the store has not handed over is delayed, never skipped.
 unsafe fn hold_at(s: &mut State, key: &[u8], ord: i64, wrote: u32) -> u32 {
@@ -4357,10 +4367,6 @@ unsafe fn emit_page(s: &mut State) -> u32 {
 
 fluxor_rt::module_facts! { state: State, arena: ARENA_BYTES }
 
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
-
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
 /// instance arena and syscall table; `params` is the config TLV blob (may be
@@ -4444,7 +4450,7 @@ pub unsafe extern "C" fn module_new(
         s.due_len = 0;
         s.related_len = 0;
         s.related_cut = 0;
-        s.timer_fd = -1;
+        s.timer_handle = -1;
         s.retry_at = 0;
         s.scan_now = 0;
         s.scan_clock = MoClock {
@@ -4571,7 +4577,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         }
         let sys = &*s.syscalls;
         let t0 = dev_micros(sys);
-        // Each step's pass reads afresh: one the store answered `EAGAIN`
+        // Each step's pass reads afresh: one the store answered `RETRY`
         // on runs again now.
         s.waited.set(false);
         s.st_list_us = 0;
@@ -4710,12 +4716,12 @@ unsafe fn step_body(s: &mut State) -> StepReturn {
         }
         // A deadline came due: the kernel stepped us for it. Cancel the
         // fire (an edge — the scan below re-arms for the next one) and scan.
-        if s.timer_fd >= 0 {
-            let poll = dev_fd_poll(sys, s.timer_fd, POLL_IN);
+        if s.timer_handle >= 0 {
+            let poll = dev_handle_poll(sys, s.timer_handle, POLL_IN);
             if poll > 0 && (poll as u32 & POLL_IN) != 0 {
                 let mut none = [0u8; 4];
                 (sys.provider_call)(
-                    s.timer_fd,
+                    s.timer_handle,
                     TIMER_CANCEL,
                     none.as_mut_ptr(),
                     0,
@@ -4825,9 +4831,10 @@ unsafe fn retry_later(s: &mut State) {
     if s.retry_at == 0 || at < s.retry_at {
         s.retry_at = at;
     }
-    if s.timer_fd < 0 {
-        s.timer_fd = (sys.provider_open)(TIMER_CONTRACT, TIMER_CREATE, core::ptr::null_mut(), 0);
-        if s.timer_fd < 0 {
+    if s.timer_handle < 0 {
+        s.timer_handle =
+            (sys.provider_open)(TIMER_CONTRACT, TIMER_CREATE, core::ptr::null_mut(), 0);
+        if s.timer_handle < 0 {
             let m =
                 b"[store_source] no timer fd - a refused pass is run again only on the next change";
             dev_log(sys, 1, m.as_ptr(), m.len());
@@ -4836,7 +4843,7 @@ unsafe fn retry_later(s: &mut State) {
     }
     let mut d = (RETRY_MS as u32).to_le_bytes();
     (sys.provider_call)(
-        s.timer_fd,
+        s.timer_handle,
         TIMER_SET,
         d.as_mut_ptr(),
         4,
@@ -4937,12 +4944,6 @@ const DOC_MAX: usize = 3 << 20;
 const TOMB_SLACK: usize = 4096;
 /// A change-feed page grown on the heap stops here: a record past it, 410.
 const EVH_MAX: usize = 16 << 20;
-/// `ENOMEM`: the provider's answer when a CHANGES page's first record is
-/// past the buffer.
-const ERR_ENOMEM: i32 = -12;
-/// The heap would not grow for a page: nothing decided, the read is asked
-/// again `RETRY_MS` later (`ENOBUFS`, never a provider's answer here).
-const ERR_NO_HEAP: i32 = -105;
 /// `CHANGES` pages one step reads for the watchers at most.
 const EV_PAGES_PER_STEP: u8 = 4;
 const MAX_WATCHERS: usize = 32;
@@ -5044,10 +5045,10 @@ const WATCHER_EMPTY: Watcher = Watcher {
 
 /// One `CHANGES` page of `prefix` from `token` into `out`
 /// (`namespace::changes`): the byte count written and the fence revision, or
-/// the negative errno. `sub` is the subscription the read serves: the store
-/// rings it again once an `EAGAIN` it answered clears.
+/// the negative answer. `sub` is the subscription the read serves: the store
+/// rings it again once a `RETRY` it answered clears.
 /// "Not yet" (the store has not answered yet) sets `w`, and a final refusal
-/// sets it with the refusal kept: neither is a lost history. `ENOMEM` (the
+/// sets it with the refusal kept: neither is a lost history. `NO_MEMORY` (the
 /// page's first record is past `out`) is the caller's, asked again on the
 /// heap.
 unsafe fn store_changes(
@@ -5060,7 +5061,7 @@ unsafe fn store_changes(
     w: &Wait,
 ) -> i32 {
     if w.get() {
-        return ERR_EAGAIN;
+        return answer::RETRY;
     }
     let mut arg = [0u8; changes::arg_len(MAX_KEY, changes::TOKEN_MAX)];
     let req = changes::Request { prefix, token };
@@ -5075,7 +5076,7 @@ unsafe fn store_changes(
         out.as_mut_ptr(),
         out.len(),
     );
-    if n < 0 && n != ERR_ENOMEM {
+    if n < 0 && n != answer::NO_MEMORY {
         w.refused_open(sys, b"CHANGES", prefix, n);
         return n;
     }
@@ -5670,7 +5671,7 @@ enum Emit {
 /// receives. With `filter`, the candidate must pass the filter pipeline first.
 #[allow(
     clippy::too_many_arguments,
-    reason = "one record's parts: the watcher, the event, its object and its line are distinct inputs, not a bundle"
+    reason = "one watch event emitted: the watcher index, event type, key, revision, object, its rendered line and whether the filter applies"
 )]
 unsafe fn ev_emit(
     s: &mut State,
@@ -5776,7 +5777,7 @@ impl Drop for HeapDoc {
 }
 
 /// Read `key` whole: into `raw` when it fits, else onto the heap. `Missing`
-/// with `w` set when the store has not answered yet (`EAGAIN`).
+/// with `w` set when the store has not answered yet (`RETRY`).
 unsafe fn read_value(sys: &SyscallTable, key: &[u8], raw: &mut [u8], w: &Wait) -> Val {
     if w.get() {
         return Val::Missing;
@@ -5867,7 +5868,7 @@ unsafe fn range_get(sys: &SyscallTable, h: i32, off: u64, dst: &mut [u8]) -> i32
     )
 }
 
-/// storage.object GET of `key`: the read handle, or the provider's errno.
+/// storage.object GET of `key`: the read handle, or the provider's answer.
 unsafe fn obj_get(sys: &SyscallTable, key: &[u8]) -> i32 {
     let mut arg = [0u8; MAX_KEY + 2];
     let Some(n) = abi::contracts::storage::object::key::encode(&mut arg, key) else {
@@ -5925,7 +5926,7 @@ unsafe fn read_heap(sys: &SyscallTable, h: i32, key: &[u8], w: &Wait) -> Val {
 /// `big` variant); without it the item is skipped, and said so.
 #[allow(
     clippy::too_many_arguments,
-    reason = "one record's parts: the watcher, the event, its object and its line are distinct inputs, not a bundle"
+    reason = "a watch frame emitted around a body: the event's parts, the body, and the frame's head and tail"
 )]
 unsafe fn wire_emit_body(
     s: &mut State,
@@ -5977,7 +5978,7 @@ unsafe fn wire_emit_body(
 /// `wire_emit_body` with the object itself as the line's body.
 #[allow(
     clippy::too_many_arguments,
-    reason = "one record's parts: the watcher, the event, its object and its line are distinct inputs, not a bundle"
+    reason = "wire_emit_body with the object itself as the body"
 )]
 unsafe fn wire_emit(
     s: &mut State,
@@ -6028,8 +6029,8 @@ unsafe fn wire_more(s: &mut State) {
 
 /// One CHANGES page into a heap buffer when its first record is past
 /// `ev_buf` (a large object): the buffer doubled until it holds the record
-/// or `EVH_MAX` is reached. The byte count, the provider's error (`ENOMEM`
-/// past `EVH_MAX`), or [`ERR_NO_HEAP`] when the heap would not grow.
+/// or `EVH_MAX` is reached. The byte count, the provider's error (`NO_MEMORY`
+/// past `EVH_MAX`), or `NO_BUFFERS` when the heap would not grow.
 unsafe fn changes_on_heap(
     s: &mut State,
     prefix: &[u8],
@@ -6051,7 +6052,10 @@ unsafe fn changes_on_heap(
                 heap_realloc(sys, s.evh, cap as u32)
             };
             if p.is_null() {
-                return ERR_NO_HEAP;
+                // NO_BUFFERS: the heap would not grow for the page; nothing
+                // decided, asked again `RETRY_MS` later (never a provider's
+                // answer here).
+                return answer::NO_BUFFERS;
             }
             s.evh = p;
             s.evh_cap = cap;
@@ -6060,7 +6064,7 @@ unsafe fn changes_on_heap(
         let tc = dev_micros(sys);
         let n = store_changes(sys, prefix, sub, token, dst, fence, &s.waited);
         st_chg(s, sys, tc);
-        if n != ERR_ENOMEM || cap >= EVH_MAX {
+        if n != answer::NO_MEMORY || cap >= EVH_MAX {
             if n >= 0 {
                 s.ev_heap = 1;
             }
@@ -6083,7 +6087,7 @@ unsafe fn ev_bytes(s: &State) -> &'static [u8] {
 /// Emit a watch event `t` for `obj` (the event line built here).
 #[allow(
     clippy::too_many_arguments,
-    reason = "one record's parts: the watcher, the event, its object and its line are distinct inputs, not a bundle"
+    reason = "a watch event rendered then emitted: the watcher index, event type, key, revision, object and filter"
 )]
 unsafe fn ev_event(
     s: &mut State,
@@ -6542,7 +6546,7 @@ unsafe fn related_text<'a>(
 /// out (filtered, or it did not fit).
 #[allow(
     clippy::too_many_arguments,
-    reason = "one record's parts: the watcher, the event, its object and its line are distinct inputs, not a bundle"
+    reason = "a stamped document emitted: the event's parts, the document, and the frame head it carries"
 )]
 unsafe fn stamped_emit(
     s: &mut State,
@@ -6661,7 +6665,7 @@ unsafe fn events_step(s: &mut State) {
     while (s.ev_w as usize) < MAX_WATCHERS {
         let wi = s.ev_w as usize;
         // A watcher's step that met a read the store had not answered yet
-        // (`EAGAIN`) decided nothing: it is put back as it stood and run
+        // (`RETRY`) decided nothing: it is put back as it stood and run
         // again next step — not served as NotFound, an empty list or a 410.
         let snap = EvSnap::take(s, wi);
         let stop = watcher_step(s, wi, now);
@@ -6850,7 +6854,7 @@ unsafe fn watcher_step(s: &mut State, wi: usize, now: i64) -> bool {
         st_chg(s, sys, tc);
         // A page whose first record is past `ev_buf` (a large object):
         // again, on the heap.
-        if n == ERR_ENOMEM {
+        if n == answer::NO_MEMORY {
             n = changes_on_heap(s, pfx, s.sub, &tok[..tl], &mut fence);
         }
         if s.waited.get() {
@@ -6860,7 +6864,7 @@ unsafe fn watcher_step(s: &mut State, wi: usize, now: i64) -> bool {
             s.ev_heap = 0;
             return true;
         }
-        if n == ERR_NO_HEAP {
+        if n == answer::NO_BUFFERS {
             // Nothing decided and nothing lost: this pass stops here, and
             // a fresh one reads again `RETRY_MS` later. The watcher's
             // cursor follows what it was served whole, so the read starts
@@ -7129,12 +7133,13 @@ unsafe fn ev_arm(s: &mut State, sys: &SyscallTable) {
     } else {
         next
     };
-    if s.timer_fd < 0 {
+    if s.timer_handle < 0 {
         if next == i64::MAX {
             return;
         }
-        s.timer_fd = (sys.provider_open)(TIMER_CONTRACT, TIMER_CREATE, core::ptr::null_mut(), 0);
-        if s.timer_fd < 0 {
+        s.timer_handle =
+            (sys.provider_open)(TIMER_CONTRACT, TIMER_CREATE, core::ptr::null_mut(), 0);
+        if s.timer_handle < 0 {
             let m = b"[store_source] no timer fd - watch timeouts and bookmarks will NOT fire";
             dev_log(sys, 1, m.as_ptr(), m.len());
             return;
@@ -7143,7 +7148,7 @@ unsafe fn ev_arm(s: &mut State, sys: &SyscallTable) {
     let mut none = [0u8; 4];
     if next == i64::MAX {
         (sys.provider_call)(
-            s.timer_fd,
+            s.timer_handle,
             TIMER_CANCEL,
             none.as_mut_ptr(),
             0,
@@ -7155,7 +7160,7 @@ unsafe fn ev_arm(s: &mut State, sys: &SyscallTable) {
     let delay = (next - s.scan_now).clamp(1, u32::MAX as i64) as u32;
     let mut d = delay.to_le_bytes();
     (sys.provider_call)(
-        s.timer_fd,
+        s.timer_handle,
         TIMER_SET,
         d.as_mut_ptr(),
         4,
@@ -7168,16 +7173,18 @@ unsafe fn ev_arm(s: &mut State, sys: &SyscallTable) {
 /// object, its stamped copy and wire line, and a change-feed batch.
 /// store_scan — built with `doc_heap` — takes one for the object a scan reads
 /// whole when it is past the stack buffer: one at a time, up to `DOC_MAX` (a
-/// whole read grows in place on a heap that holds nothing else). store_source
-/// takes none.
+/// whole read grows by doubling). store_source takes none.
+///
+/// This is the heap's working set: what is committed and charged at
+/// instantiation, room for an object past the stack buffer as most are.
+/// How far it may grow is the type's `[capacities] heap_cap` (store_watch
+/// 32 MiB, store_scan 4 MiB), carved only when an object needs it.
 #[allow(
     unexpected_cfgs,
     reason = "`big` and `doc_heap` are store_watch's and store_scan's features; this file is also store_source, whose build declares neither"
 )]
-const ARENA_BYTES: usize = if cfg!(feature = "big") {
-    32 << 20
-} else if cfg!(feature = "doc_heap") {
-    4 << 20
+const ARENA_BYTES: usize = if cfg!(feature = "big") || cfg!(feature = "doc_heap") {
+    64 << 10
 } else {
     0
 };
@@ -7281,9 +7288,10 @@ unsafe fn arm_due(s: &mut State, sys: &SyscallTable) {
     {
         return;
     }
-    if s.timer_fd < 0 {
-        s.timer_fd = (sys.provider_open)(TIMER_CONTRACT, TIMER_CREATE, core::ptr::null_mut(), 0);
-        if s.timer_fd < 0 {
+    if s.timer_handle < 0 {
+        s.timer_handle =
+            (sys.provider_open)(TIMER_CONTRACT, TIMER_CREATE, core::ptr::null_mut(), 0);
+        if s.timer_handle < 0 {
             let m = b"[store_source] no timer fd - deadlines will NOT wake this source";
             dev_log(sys, 1, m.as_ptr(), m.len());
             return;
@@ -7292,7 +7300,7 @@ unsafe fn arm_due(s: &mut State, sys: &SyscallTable) {
     let mut none = [0u8; 4];
     if s.next_due == i64::MAX {
         (sys.provider_call)(
-            s.timer_fd,
+            s.timer_handle,
             TIMER_CANCEL,
             none.as_mut_ptr(),
             0,
@@ -7304,7 +7312,7 @@ unsafe fn arm_due(s: &mut State, sys: &SyscallTable) {
     let delay = (s.next_due - s.scan_now).clamp(1, u32::MAX as i64) as u32;
     let mut d = delay.to_le_bytes();
     (sys.provider_call)(
-        s.timer_fd,
+        s.timer_handle,
         TIMER_SET,
         d.as_mut_ptr(),
         4,
@@ -7332,7 +7340,22 @@ fn append_bytes(dst: &mut [u8], at: usize, src: &[u8]) -> usize {
     at + n
 }
 
-include!("../_shared/table.rs");
-include!("../_shared/labelsel.rs");
-include!("../_shared/cron.rs");
-include!("../_shared/sched.rs");
+pub mod table {
+    use super::*;
+    include!("../_shared/table.rs");
+}
+pub use table::*;
+pub mod labelsel {
+    use super::*;
+    include!("../_shared/labelsel.rs");
+}
+pub use labelsel::*;
+pub mod cron {
+    include!("../_shared/cron.rs");
+}
+pub use cron::*;
+pub mod sched {
+    use super::*;
+    include!("../_shared/sched.rs");
+}
+pub use sched::*;

@@ -157,7 +157,7 @@ store_put "/pod-probes/pod-startfail" "sp_cmd=/bin/false;sp_period=1;sp_timeout=
 
 echo "== 3. run the pipeline (probe cadence ~1s; liveness kill + backoff ~4s) =="
 FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 14 "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" >"$D/run.log" 2>&1 || true
+  --image "$D/node.img" $(nc_node_roots "$D") >"$D/run.log" 2>&1 || true
 
 echo "== 4. readiness: /probe-status/pod-ready flips ready 0→1 =="
 PR="$(store_last /probe-status/pod-ready)"

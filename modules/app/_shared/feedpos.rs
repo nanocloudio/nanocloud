@@ -30,13 +30,13 @@
 /// The revision an event read from a CHANGES page is stamped with: the
 /// record's own, never past the page's `safe_rev`. On a relist page with
 /// more to come that is 0: a client resuming from it relists.
-fn feed_event_rev(mod_rev: u64, safe_rev: u64) -> u64 {
+pub fn feed_event_rev(mod_rev: u64, safe_rev: u64) -> u64 {
     mod_rev.min(safe_rev)
 }
 
 /// The consumer's cursor once a page is served: it follows `safe_rev`, and
 /// never moves back (a relist page's 0 leaves it).
-fn feed_cursor_after(cursor: u64, safe_rev: u64) -> u64 {
+pub fn feed_cursor_after(cursor: u64, safe_rev: u64) -> u64 {
     cursor.max(safe_rev)
 }
 
@@ -44,7 +44,7 @@ fn feed_cursor_after(cursor: u64, safe_rev: u64) -> u64 {
 /// (`cont` non-empty) the store's continuation, echoed verbatim; at rest the
 /// 8-byte revision of the cursor; with no revision at all (cursor 0) the
 /// empty token — a relist.
-fn feed_token(
+pub fn feed_token(
     cont: &[u8],
     cursor: u64,
     out: &mut [u8; abi::contracts::storage::namespace::changes::TOKEN_MAX],
@@ -69,6 +69,6 @@ fn feed_token(
 /// The revision a BOOKMARK may carry after a page with `more` as given was
 /// served and the cursor moved: the cursor, at rest only, and never 0 (a
 /// relist not yet whole).
-fn feed_bookmark(cursor: u64, more: bool) -> Option<u64> {
+pub fn feed_bookmark(cursor: u64, more: bool) -> Option<u64> {
     (!more && cursor != 0).then_some(cursor)
 }

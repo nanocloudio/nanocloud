@@ -17,9 +17,13 @@ timer_class = "wall_clock"
 # vault and asks for a certificate on `identity_req`
 # (`[0x5B][len:2 LE = 65][SEC1 point]`). This module asks the authority:
 #
-#   POST /pki/certificate {"subject","tenant","device","public_key","dns"}
+#   POST /pki/certificate {"subject","tenant","device","public_key","dns",
+#                          "ip"}
 #
-# (`public_key` base64url; `dns` names the API — `dns_suffix` permitting) and
+# (`public_key` base64url; `dns` names the API — `dns_suffix` permitting —
+# and `ip`, the `ip` param when set, its IPv4 addresses as iPAddress SANs:
+# a client that dials the API by address checks those, the authority's
+# `ip_sans` permitting) and
 # hands the answer's chain, leaf then authority, back on `identity_cert`
 # (`[0x5C][len:2 LE][leaf DER ‖ CA DER]`). tls asks again until it holds
 # one, and again near its expiry; every request is answered.

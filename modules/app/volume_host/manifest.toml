@@ -4,8 +4,8 @@ description = "The encrypted-volume pipelines' node effector — a volume's subg
 type = "Transformer"
 entry = "mod.rs"
 edition = "2021"
-# A Linux node, because it runs a volume's NBD attach through the node's host command runner
-# (`host_process`), which only the Linux platform serves.
+# A Linux node, because it attaches a volume's network block device through the node's volume
+# provider (`host_mount`, served by `linux_volume`), which only a Linux node graph carries.
 hardware_targets = ["linux"]
 
 # The node half of the encrypted-volume pipelines (docs/design/
@@ -44,12 +44,13 @@ hardware_targets = ["linux"]
 # a release carries is held for this instance and spent by BUNDLE_DELIVER or
 # CB_BUNDLE on crypt_block's control input; it never leaves the node.
 #
-# NBD_START, FLUSH and NBD_STOP run `nbd-client` (with a 30 s I/O timeout: a
-# server that stops answering fails the device's I/O rather than hanging it),
-# `blockdev --flushbufs` and `nbd-client -d` through the process executor
-# (the runtime's `--proc-allow`); the
-# device is /dev/nbd<nbd_index_base + slot>, served on 127.0.0.1:<nbd_port_base
-# + slot>. The timeout runs from when a request is sent, so the host bounds
+# NBD_START, FLUSH and NBD_STOP are the volume provider's typed device ops
+# (`host_mount::NBD_ATTACH` with a 30 s I/O timeout: a server that stops
+# answering fails the device's I/O rather than hanging it; `FLUSH`;
+# `NBD_DETACH`), asked again until answered; the device is
+# /dev/nbd<nbd_index_base + slot>, served on 127.0.0.1:<nbd_port_base + slot>,
+# and must be one the node graph's `linux_volume` declares in its
+# `node_volumes` (else `DENIED`, answered `failed`). The timeout runs from when a request is sent, so the host bounds
 # what is in flight (the package's udev rule: 128 KiB requests, four queued);
 # with the kernel's defaults the requests sent last time out under a write
 # burst.
@@ -85,9 +86,9 @@ hardware_targets = ["linux"]
 # One effect in flight; one unanswered for `timeout_ms` is `unavailable`, and
 # a storage-key exchange still open for it is aborted.
 timer_class = "wall_clock"
-# CREATE, START and DESTROY of the volume's host workload; the tools run as
-# host processes (`host_process.exec`).
-grants = ["workload.create", "host_process.exec"]
+# CREATE, START and DESTROY of the volume's workload; attaching, flushing and
+# detaching its network block device (`host_mount.mount`).
+grants = ["workload.create", "host_mount.mount"]
 
 [[ports]]
 name = "request_in"
@@ -125,6 +126,11 @@ max_record = 8192
 binding = ["http"]
 [[resources]]
 requires_contract = "workload"
+access = "write"
+
+# NBD_ATTACH, FLUSH and NBD_DETACH of each volume's device.
+[[resources]]
+requires_contract = "host_mount"
 access = "write"
 
 # The storage key's OPEN_OR_GENERATE, SIGN and DESTROY (`issuer_key`).

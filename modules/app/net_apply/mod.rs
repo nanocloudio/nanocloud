@@ -5,11 +5,6 @@
 //! and writes down whether the platform enforces it.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -17,8 +12,16 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/store.rs");
-include!("../_shared/field.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod field {
+    include!("../_shared/field.rs");
+}
+pub use field::*;
 
 use abi::contracts::net::policy as wire;
 
@@ -30,9 +33,6 @@ const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
 const MAX_VALUE: usize = 2048;
-
-const PORT_INPUT: u8 = 0;
-const PORT_OUTPUT: u8 = 1;
 
 /// The table this module builds: the provider's own per-table bound on the
 /// host profile, so a table that fits here fits there.
@@ -48,8 +48,6 @@ const POLL_STEPS: u32 = 100;
 /// The most prefixes `prefix` lists (`,`-separated): one subscription each.
 const MAX_PREFIXES: usize = 2;
 const MAX_NODE_NAME: usize = 64;
-const EAGAIN: i32 = -11;
-const EBUSY: i32 = -16;
 
 #[repr(C)]
 struct State {
@@ -646,14 +644,14 @@ enum Applied {
     /// asked again after `RETRY_STEPS` — the change that rang is still owed
     /// an apply, and its ring is not repeated.
     Failed,
-    /// The provider has not answered yet (`EAGAIN`), or still holds an
-    /// earlier call of this module's (`EBUSY`): asked again next step.
+    /// The provider has not answered yet (`RETRY`), or still holds an
+    /// earlier call of this module's (`BUSY`): asked again next step.
     Again,
 }
 
 /// The provider's CAPS, asked until it answers and then kept: `None` while
-/// it has not answered (`EAGAIN`) or holds another call of this module's
-/// (`EBUSY`) — a host provider answers on a later step, and takes one call
+/// it has not answered (`RETRY`) or holds another call of this module's
+/// (`BUSY`) — a host provider answers on a later step, and takes one call
 /// of a contract from a caller at a time. A provider that refuses CAPS
 /// enforces nothing: 0.
 unsafe fn provider_caps(s: &mut State, sys: &SyscallTable) -> Option<u32> {
@@ -669,7 +667,7 @@ unsafe fn provider_caps(s: &mut State, sys: &SyscallTable) -> Option<u32> {
         core::ptr::null_mut(),
         0,
     );
-    if rc == EAGAIN || rc == EBUSY {
+    if rc == answer::RETRY || rc == answer::BUSY {
         return None;
     }
     s.caps = if rc == 0 { u32::from_le_bytes(caps) } else { 0 };
@@ -678,14 +676,14 @@ unsafe fn provider_caps(s: &mut State, sys: &SyscallTable) -> Option<u32> {
 }
 
 /// This module's table's state flags (`wire::state::*`), read back from the
-/// provider: `None` when it did not answer this time (`EAGAIN`, no table).
+/// provider: `None` when it did not answer this time (`RETRY`, no table).
 unsafe fn table_flags(s: &State, sys: &SyscallTable) -> Option<u32> {
     let name_len = (s.table_len as usize).min(wire::MAX_TABLE_NAME);
     let mut arg = [0u8; wire::name::ARG_MAX];
     let n = wire::name::encode(&s.table[..name_len], &mut arg)?;
     let len = wire::name::arg_len(n - 1);
     // No rules are asked for (no `data`): the state alone, which READ writes
-    // whatever the rules' size (`ERANGE` then).
+    // whatever the rules' size (`SHORT_BUFFER` then).
     let r = (sys.provider_call)(
         -1,
         wire::READ,
@@ -695,7 +693,7 @@ unsafe fn table_flags(s: &State, sys: &SyscallTable) -> Option<u32> {
         0,
     );
     if r < 0 && r != -34 {
-        return None; // EAGAIN (a writer kept it moving), ENOENT, …
+        return None; // RETRY (a writer kept it moving), NOT_FOUND, …
     }
     let st = &arg;
     let f = wire::state::FLAGS;
@@ -801,7 +799,7 @@ unsafe fn apply(s: &mut State, sys: &SyscallTable) -> Applied {
         }
     }
     if store.waiting() {
-        // A row or a page was not answered yet (`EAGAIN`): what was read is
+        // A row or a page was not answered yet (`RETRY`): what was read is
         // not the table, so the old one stands and this is asked again.
         return Applied::Retry;
     }
@@ -851,7 +849,7 @@ unsafe fn apply(s: &mut State, sys: &SyscallTable) -> Applied {
     let gen = u64::from_le_bytes([
         arg[0], arg[1], arg[2], arg[3], arg[4], arg[5], arg[6], arg[7],
     ]);
-    if r == EAGAIN || r == EBUSY {
+    if r == answer::RETRY || r == answer::BUSY {
         // Not answered yet, or the provider still holds this module's earlier
         // call (one of a contract at a time; it lets go of one nobody asks
         // again): asked again next step, with the table as it then is.
@@ -882,10 +880,6 @@ unsafe fn apply(s: &mut State, sys: &SyscallTable) -> Applied {
 // ---- module ABI ----
 
 fluxor_rt::module_facts! { state: State }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned

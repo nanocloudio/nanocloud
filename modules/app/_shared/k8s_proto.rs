@@ -23,12 +23,12 @@
 // Mounted by `http_chain` (the API's ingress) and by tests/harness.
 
 /// Where the JSON goes. False when it cannot take more (the body is refused).
-trait PbSink {
+pub trait PbSink {
     fn put(&mut self, b: &[u8]) -> bool;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum PbErr {
+pub enum PbErr {
     /// Not a Kubernetes protobuf body (no `k8s\0` magic).
     NotProto,
     /// A kind the schema does not carry.
@@ -680,7 +680,7 @@ fn pb_scalar<S: PbSink>(out: &mut S, kind: u8, w: PbWire<'_>) -> Result<(), PbEr
 }
 
 /// `body` (a Kubernetes protobuf body) as the JSON object it stands for.
-fn pb_to_json<S: PbSink>(body: &[u8], out: &mut S) -> Result<(), PbErr> {
+pub fn pb_to_json<S: PbSink>(body: &[u8], out: &mut S) -> Result<(), PbErr> {
     if body.get(..4) != Some(&PB_MAGIC[..]) {
         return Err(PbErr::NotProto);
     }

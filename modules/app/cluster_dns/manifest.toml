@@ -55,7 +55,7 @@ hardware_targets = ["bcm2712", "linux"]
 # Service's, nothing is published, `/cluster-dns` is `address`, and the log
 # says so.
 #
-# A read the store answers EAGAIN holds the query and asks again on a later
+# A read the store answers RETRY holds the query and asks again on a later
 # step — never answered as absent.
 timer_class = "wall_clock"
 

@@ -25,7 +25,7 @@
 
 /// What a Pod's resolv.conf is.
 #[derive(PartialEq, Eq, Debug)]
-enum PodDns {
+pub enum PodDns {
     /// The node's own (`dnsPolicy: Default`, or ClusterFirst on the host
     /// network): bind the node's file.
     Node,
@@ -46,7 +46,7 @@ struct PdOut<'a> {
 }
 
 impl PdOut<'_> {
-    fn put(&mut self, b: &[u8]) {
+    pub fn put(&mut self, b: &[u8]) {
         let end = self.at + b.len();
         match self.buf.get_mut(self.at..end) {
             Some(d) => {
@@ -95,7 +95,7 @@ fn j_trim_str(el: &[u8]) -> &[u8] {
 
 /// The resolv.conf of the Pod `pod` (its JSON) in namespace `ns`, with
 /// `dns` the cluster DNS's address and `zone` the cluster domain.
-fn pod_dns(pod: &[u8], ns: &[u8], dns: &[u8], zone: &[u8], out: &mut [u8]) -> PodDns {
+pub fn pod_dns(pod: &[u8], ns: &[u8], dns: &[u8], zone: &[u8], out: &mut [u8]) -> PodDns {
     let policy = j_get2(pod, b"spec", b"dnsPolicy").unwrap_or(&b"ClusterFirst"[..]);
     let host = j_get2(pod, b"spec", b"hostNetwork") == Some(&b"true"[..]);
     let cluster = match policy {
@@ -234,7 +234,7 @@ fn pod_dns(pod: &[u8], ns: &[u8], dns: &[u8], zone: &[u8], out: &mut [u8]) -> Po
 /// A resolv.conf as the runtime's resolver context: its first nameserver,
 /// when it is an IPv4 address, then its search list, space-separated into
 /// `out` (`<server> <search>…`). 0 when it names no IPv4 nameserver.
-fn pod_resolver(file: &[u8], out: &mut [u8]) -> usize {
+pub fn pod_resolver(file: &[u8], out: &mut [u8]) -> usize {
     let mut o = PdOut {
         buf: out,
         at: 0,

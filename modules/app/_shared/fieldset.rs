@@ -32,7 +32,7 @@ const FS_DOC_MAX: usize = 512 * 1024;
 /// Managers (entries) an object records.
 const FS_ENTRIES: usize = 16;
 /// The field-set arena: every entry's paths.
-const FS_ARENA: usize = 48 * 1024;
+pub const FS_ARENA: usize = 48 * 1024;
 /// One path.
 const FS_PATH: usize = 1024;
 /// Nesting a walk follows.
@@ -64,16 +64,16 @@ const FS_NO_ENTRY: FsEntry<'static> = FsEntry {
 };
 
 /// Who writes, and how.
-struct FsWriter<'a> {
-    mgr: &'a [u8],
-    sub: &'a [u8],
-    force: bool,
+pub struct FsWriter<'a> {
+    pub mgr: &'a [u8],
+    pub sub: &'a [u8],
+    pub force: bool,
     /// The write's time, RFC 3339.
-    now: &'a [u8],
+    pub now: &'a [u8],
     /// The strategic-merge schema (`patch_keys`): which lists are keyed.
-    keys: &'a [u8],
+    pub keys: &'a [u8],
     /// The document schema: the ownership dialect and merge directives.
-    sch: &'a [u8],
+    pub sch: &'a [u8],
 }
 
 /// The ownership vocabulary, from the schema:
@@ -97,21 +97,21 @@ struct FsWriter<'a> {
 /// Without `owners`, `owners.keys`, `owners.ops` and `owners.marks` nothing is
 /// tracked.
 #[derive(Clone, Copy)]
-struct FsDialect<'a> {
-    owners: &'a [u8],
-    keys: [&'a [u8]; 6],
-    apply: &'a [u8],
-    update: &'a [u8],
-    api: &'a [u8],
-    entry: &'a [u8],
-    f: &'a [u8],
-    k: &'a [u8],
-    v: &'a [u8],
-    dot: &'a [u8],
-    unowned: &'a [u8],
-    conflict: &'a [u8],
-    item: &'a [u8],
-    cause: &'a [u8],
+pub struct FsDialect<'a> {
+    pub owners: &'a [u8],
+    pub keys: [&'a [u8]; 6],
+    pub apply: &'a [u8],
+    pub update: &'a [u8],
+    pub api: &'a [u8],
+    pub entry: &'a [u8],
+    pub f: &'a [u8],
+    pub k: &'a [u8],
+    pub v: &'a [u8],
+    pub dot: &'a [u8],
+    pub unowned: &'a [u8],
+    pub conflict: &'a [u8],
+    pub item: &'a [u8],
+    pub cause: &'a [u8],
 }
 
 /// The `n` comma-separated parts of `list` into `out`; false unless exactly `n`.
@@ -159,7 +159,7 @@ fn fs_dialect(sch: &[u8]) -> Option<FsDialect<'_>> {
 }
 
 /// What a tracked write comes to.
-enum FsOutcome {
+pub enum FsOutcome {
     /// The object to store: `work[off..off + len]`.
     Doc(usize, usize),
     /// An apply refused: the Status to answer, `work[off..off + len]`.
@@ -178,14 +178,14 @@ struct FsSet<'a, 'b> {
 }
 
 /// The path being walked.
-struct FsPath {
-    b: [u8; FS_PATH],
-    n: usize,
+pub struct FsPath {
+    pub b: [u8; FS_PATH],
+    pub n: usize,
 }
 
 impl FsPath {
     /// Append an element made of `parts`; the length to restore.
-    fn push(&mut self, parts: &[&[u8]]) -> Result<usize, JpErr> {
+    pub fn push(&mut self, parts: &[&[u8]]) -> Result<usize, JpErr> {
         let mark = self.n;
         if self.n > 0 {
             self.byte(FS_SEP)?;
@@ -208,16 +208,16 @@ impl FsPath {
         }
         Ok(())
     }
-    fn byte(&mut self, c: u8) -> Result<(), JpErr> {
+    pub fn byte(&mut self, c: u8) -> Result<(), JpErr> {
         let d = self.b.get_mut(self.n).ok_or(JpErr::Full)?;
         *d = c;
         self.n += 1;
         Ok(())
     }
-    fn pop(&mut self, mark: usize) {
+    pub fn pop(&mut self, mark: usize) {
         self.n = mark;
     }
-    fn get(&self) -> &[u8] {
+    pub fn get(&self) -> &[u8] {
         &self.b[..self.n]
     }
 }
@@ -289,7 +289,7 @@ fn fs_unowned(d: &FsDialect, cur: &[u8]) -> bool {
 }
 
 impl<'a, 'b> FsSet<'a, 'b> {
-    fn new(a: &'b mut [u8], d: FsDialect<'a>) -> Self {
+    pub fn new(a: &'b mut [u8], d: FsDialect<'a>) -> Self {
         FsSet {
             d,
             e: [FS_NO_ENTRY; FS_ENTRIES],
@@ -299,7 +299,7 @@ impl<'a, 'b> FsSet<'a, 'b> {
         }
     }
 
-    fn add(&mut self, owner: u8, p: &[u8]) -> Result<(), JpErr> {
+    pub fn add(&mut self, owner: u8, p: &[u8]) -> Result<(), JpErr> {
         let end = self.an + 3 + p.len();
         if end > self.a.len() || p.len() > u16::MAX as usize {
             return Err(JpErr::Full);
@@ -312,7 +312,7 @@ impl<'a, 'b> FsSet<'a, 'b> {
     }
 
     /// The record after offset `i`: (owner, path range, next offset).
-    fn rec(&self, i: usize) -> Option<(u8, usize, usize, usize)> {
+    pub fn rec(&self, i: usize) -> Option<(u8, usize, usize, usize)> {
         if i + 3 > self.an {
             return None;
         }
@@ -321,7 +321,7 @@ impl<'a, 'b> FsSet<'a, 'b> {
     }
 
     /// Whether an owner `pick` accepts holds `p`, or (`under`) a path below it.
-    fn holds(&self, pick: impl Fn(u8) -> bool, p: &[u8], under: bool) -> bool {
+    pub fn holds(&self, pick: impl Fn(u8) -> bool, p: &[u8], under: bool) -> bool {
         let mut i = 0usize;
         while let Some((o, s, e, next)) = self.rec(i) {
             if o != FS_DEAD && pick(o) {
@@ -340,9 +340,9 @@ impl<'a, 'b> FsSet<'a, 'b> {
     /// Every field `obj` sets, as `owner`'s.
     #[allow(
         clippy::too_many_arguments,
-        reason = "one walk step: where it is, what it walks, and for whom"
+        reason = "a recursive step over an object: its value, merge schema and parent, the path so far, the field manager and the depth"
     )]
-    fn walk(
+    pub fn walk(
         &mut self,
         obj: &[u8],
         s: &JpSmp,
@@ -382,9 +382,9 @@ impl<'a, 'b> FsSet<'a, 'b> {
     /// A non-empty list `v`, member `name` of an element of `parent`.
     #[allow(
         clippy::too_many_arguments,
-        reason = "one walk step: where it is, what it walks, and for whom"
+        reason = "a recursive step over a list: its value and key name beside walk's own position, manager and depth"
     )]
-    fn list(
+    pub fn list(
         &mut self,
         v: &[u8],
         name: &[u8],
@@ -428,7 +428,13 @@ impl<'a, 'b> FsSet<'a, 'b> {
     }
 
     /// A stored `fieldsV1` document, as `owner`'s.
-    fn parse(&mut self, v: &[u8], cur: &mut FsPath, owner: u8, depth: u32) -> Result<(), JpErr> {
+    pub fn parse(
+        &mut self,
+        v: &[u8],
+        cur: &mut FsPath,
+        owner: u8,
+        depth: u32,
+    ) -> Result<(), JpErr> {
         if depth > FS_DEPTH {
             return Err(JpErr::Deep);
         }
@@ -449,7 +455,7 @@ impl<'a, 'b> FsSet<'a, 'b> {
     }
 
     /// The stored entries of `obj`'s ownership list.
-    fn load(&mut self, obj: &'a [u8], cur: &mut FsPath) -> Result<(), JpErr> {
+    pub fn load(&mut self, obj: &'a [u8], cur: &mut FsPath) -> Result<(), JpErr> {
         let Some(mf) = sch_at(obj, self.d.owners) else {
             return Ok(());
         };
@@ -475,7 +481,7 @@ impl<'a, 'b> FsSet<'a, 'b> {
     }
 
     /// The entry of (`mgr`, `op`, `sub`), made when absent.
-    fn entry(&mut self, mgr: &'a [u8], op: &'a [u8], sub: &'a [u8]) -> Result<u8, JpErr> {
+    pub fn entry(&mut self, mgr: &'a [u8], op: &'a [u8], sub: &'a [u8]) -> Result<u8, JpErr> {
         for i in 0..self.n {
             let e = &self.e[i];
             if e.mgr == mgr && e.op == op && e.sub == sub {
@@ -534,7 +540,7 @@ impl<'a, 'b> FsSet<'a, 'b> {
     }
 
     /// `owner`'s fieldsV1 below `prefix`.
-    fn render(
+    pub fn render(
         &self,
         owner: u8,
         prefix: &mut FsPath,
@@ -744,9 +750,9 @@ fn fs_base<'p>(d: &FsDialect, p: &'p [u8]) -> &'p [u8] {
 /// the field sets.
 #[allow(
     clippy::too_many_arguments,
-    reason = "a write's before, after and configuration, its writer, and the buffers"
+    reason = "the managed-fields entry point: the object before and after, the last-applied configuration, the writer, and two caller-owned buffers"
 )]
-fn fs_record(
+pub fn fs_record(
     old: Option<&[u8]>,
     new: &[u8],
     cfg: Option<&[u8]>,
@@ -769,7 +775,7 @@ fn fs_record(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "a write's before, after and configuration, its writer, and the buffers"
+    reason = "fs_record's body once the schema and dialect are resolved: the same inputs plus the resolved schema and dialect"
 )]
 fn fs_record_in(
     old: Option<&[u8]>,

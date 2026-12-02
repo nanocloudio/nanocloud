@@ -245,6 +245,7 @@ imods, iblocks, ipairs, iextra, _ = parts(open(f"{root}/packaging/debian/fluxor-
 img = "".join(iblocks)
 img = sub('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"', img)
 img = sub('dir: "/var/lib/nanocloud.io/image/blobs"', f'dir: "{blobs}"', img)
+img = sub('blobs: "/var/lib/nanocloud.io/image/blobs"', f'blobs: "{blobs}"', img)
 m2, w2 = g.split("\nwiring:\n", 1)
 def edges(pairs, extra):
     return "".join(f"  - from: {a}\n    to: {b}\n" + "".join(l + "\n" for l in extra.get(i, [])) for i, (a, b) in enumerate(pairs))
@@ -275,9 +276,12 @@ PY
 # volume's mode is set by the platform's `host_mount`, as on a node.
 pn_run() {
   sudo -n mkdir -p "$CG" "$D/mnt"
+  local policy
+  policy="$(nc_root_runtime_flags "$D")" || fail "the node's policy did not apply"
+  # shellcheck disable=SC2086 # the flags are words
   sudo -n env -C "$STORE" FLUXOR_SEAL_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
     FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
-    --image "$D/node.img" --mount-root "$D/mnt" --cgroup-root "$CG" >"$D/run.log" 2>&1 &
+    --image "$D/node.img" --mount-root "$D/mnt" --cgroup-root "$CG" $policy >"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   nc_store_ready "$STORE" 90 || fail "the store never answered"
   local r=""

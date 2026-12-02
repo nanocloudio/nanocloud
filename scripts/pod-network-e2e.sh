@@ -7,9 +7,9 @@
 #           192.168.77.1, node-b .2, a client C .100 — two machines and a
 #           host on their network, nothing else routes
 #   node-a  replica 0, the voter: the packaged control plane rendered with
-#           Pods (NANOCLOUD_PODS=1) — its kubelet, its node_net
+#           Pods (NANOCLOUD_PODS=1) — its kubelet, its node_routes
 #   node-b  replica 1: the packaged worker, joined to node-a's authority
-#           (rig-join.sh, its slot's credential), its kubelet, its node_net
+#           (rig-join.sh, its slot's credential), its kubelet, its node_routes
 #   Each runtime runs as root in its node's network domain, with a state
 #   directory and a registry of its own (`--state-dir`, `--run-dir`):
 #   two hosts. NetworkPolicy is left out (NANOCLOUD_NETPOLICY=0): a control
@@ -21,9 +21,9 @@
 #   1. podCIDR    each Node is given its own /24 of 10.244.0.0/16
 #                 (svc_alloc, Node.spec.podCIDR), carried by its renewals
 #                 (node_lease); without either, a Node has none
-#   2. segment    each node's node_net states its segment in place
+#   2. segment    each node's node_routes states its segment in place
 #                 (/node-net/<node> seg=1, from READ) and routes the other's
-#                 /24 to it (routes=1/1); without node_net nothing is written
+#                 /24 to it (routes=1/1); without node_routes nothing is written
 #                 and no Pod gets an address of its own
 #   3. Pod IPs    a Pod is given an address from its node's /24, never the
 #                 gateway (.1, ipam_pod), and status.podIP is that lease
@@ -45,7 +45,7 @@
 #                 plane marks node-b not ready — answered by node-a alone
 #   8. release    a deleted Pod's address goes back: once the Pod and its
 #                 sandbox are gone its node releases its lease and request
-#                 (node_net; the plane's own release ignores a request that
+#                 (node_routes; the plane's own release ignores a request that
 #                 names its node), and with them the address's claim
 #
 # Needs passwordless sudo (network domains, the runtimes as root), python3,
@@ -107,7 +107,7 @@ fail() {
   echo "FAIL: $1"
   for r in plane worker; do
     echo "--- $r"
-    grep -a "node_net\|net_route\|\[pod_resolve\]\|ERROR\|FAULT" "$D/$r/run.log" 2>/dev/null | grep -v MON_ | tail -15 || true
+    grep -a "node_routes\|net_route\|\[pod_resolve\]\|ERROR\|FAULT" "$D/$r/run.log" 2>/dev/null | grep -v MON_ | tail -15 || true
     for k in "/node-net/${NODE[$r]}"; do echo "   $k: $(get "$r" "$k")"; done
   done
   exit 1
@@ -218,10 +218,10 @@ wait_for() { # wait_for <seconds> <what> <cmd...>
 get() { in_ns "${NS[$1]}" redis-cli -p "$READER_PORT" --raw GET "$2" 2>/dev/null || true; }
 LIVE="plane"
 
-echo "== 1a. node-a: the control plane with Pods, its node_net, its own authority =="
+echo "== 1a. node-a: the control plane with Pods, its node_routes, its own authority =="
 render plane plane "$ROOT/packaging/debian/fluxor-controlplane.yaml" "$D/plane/graph.yaml" \
   || fail "the plane did not render"
-grep -q "^    type: node_net$" "$D/plane/graph.yaml" || fail "the plane's render has no node_net"
+grep -q "^    type: node_routes$" "$D/plane/graph.yaml" || fail "the plane's render has no node_routes"
 splice "$D/plane/graph.yaml" "$(reader 0)" "$(reader_wiring 0)"
 nc_build_workload "$ROOT" "$D/plane/graph.yaml" "$D/plane/node.img" >/dev/null \
   || fail "the plane did not build"
@@ -244,7 +244,7 @@ sudo -n cp "$D/operator/node-1.token" "$D/worker/pki/node.token"
 sudo -n chown "$(id -u):$(id -g)" "$D/worker/pki/plane-ca.der" "$D/worker/pki/node.token"
 render worker node "$ROOT/packaging/debian/fluxor-worker.yaml" "$D/worker/graph.yaml" \
   || fail "the worker did not render"
-grep -q "^    type: node_net$" "$D/worker/graph.yaml" || fail "the worker's render has no node_net"
+grep -q "^    type: node_routes$" "$D/worker/graph.yaml" || fail "the worker's render has no node_routes"
 splice "$D/worker/graph.yaml" "$(reader 1)" "$(reader_wiring 1)"
 nc_build_workload "$ROOT" "$D/worker/graph.yaml" "$D/worker/node.img" >/dev/null \
   || fail "the worker did not build"
@@ -337,7 +337,7 @@ pod srv-b node-b "$SERVE"
 wait_for 90 "srv-b never became Ready" pod_ready srv-b
 printf '%s' '{"apiVersion":"v1","kind":"Service","metadata":{"name":"lb","namespace":"default"},"spec":{"type":"LoadBalancer","externalTrafficPolicy":"Local","selector":{"app":"srv-b"},"ports":[{"port":80,"targetPort":8080}]}}' \
   | k create --validate=false -f - >/dev/null || fail "could not create the LoadBalancer Service"
-# The address svc_alloc gave it (/lb-addr/), held by node_net.
+# The address svc_alloc gave it (/lb-addr/), held by node_routes.
 lb_ip() { v="$(get plane /lb-addr/default/lb)"; printf '%s' "${v#ip=}"; }
 lb_given() { [ -n "$(lb_ip)" ]; }
 wait_for 60 "the Service was given no load-balancer address" lb_given
@@ -379,7 +379,7 @@ sleep 5
 answered_by "$MAC_B" || fail "Cluster: the address moved off a holder that may keep it (by '$(who)')"
 echo "   Cluster: node-b keeps it"
 # node-b goes: off the link, its runtime stopped. The plane takes it out of
-# service after three missed renewals (30 s); node-a's node_net then takes
+# service after three missed renewals (30 s); node-a's node_routes then takes
 # the claim over and answers.
 in_ns "$NS_B" ip link set eth0 down
 stop worker

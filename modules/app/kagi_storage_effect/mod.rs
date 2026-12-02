@@ -8,11 +8,6 @@
 //! names the storage-grant signing key's vault label to the service.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -22,35 +17,41 @@ use fluxor_abi as abi;
 
 use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
-include!("../_shared/exchange_call.rs");
+pub mod exchange_call {
+    use super::*;
+    include!("../_shared/exchange_call.rs");
+}
+pub use exchange_call::*;
 
 // Kagi owns the wire; compiled from its published tree.
 #[path = "../../../target/fluxor/kagi-common/auth_wire.rs"]
-mod auth_wire;
+pub mod auth_wire;
 #[path = "../../../target/fluxor/kagi-common/chan.rs"]
-mod chan;
+pub mod chan;
 use abi::contracts::key_vault;
 #[path = "../../../target/fluxor/kagi-common/state_wire.rs"]
-mod state_wire;
+pub mod state_wire;
 #[path = "../../../target/fluxor/kagi-common/storage_key.rs"]
-mod storage_key;
+pub mod storage_key;
 #[path = "../../../target/fluxor/kagi-common/storage_key_service.rs"]
-mod storage_key_service;
+pub mod storage_key_service;
 #[path = "../../../target/fluxor/kagi-common/typed_exchange.rs"]
-mod typed_exchange;
+pub mod typed_exchange;
 
 use storage_key as sk;
 use storage_key_service as svc;
 
-include!("../_shared/kagi_storage_ops.rs");
+pub mod kagi_storage_ops {
+    use super::*;
+    include!("../_shared/kagi_storage_ops.rs");
+}
+pub use kagi_storage_ops::*;
 
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
 const CARRY_FIELD: u8 = 254;
 const PORT_INPUT: u8 = 0;
 const PORT_OUTPUT: u8 = 1;
-/// `channel_peek` on a mailbox channel, which has no byte stream to peek.
-const CHAN_EINVAL: i32 = -22;
 
 const REC: usize = 8192;
 /// A request envelope: the header and the largest body.
@@ -308,10 +309,6 @@ impl Vault for SysVault<'_> {
 // ---- module ABI ----
 
 fluxor_rt::module_facts! { state: State }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
@@ -768,14 +765,14 @@ unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) {
 }
 
 /// Take one whole record off `request_in` into `held`: a mailbox cannot be
-/// peeked (EINVAL) and is read whole; a byte stream is self-framed.
+/// peeked (INVALID) and is read whole; a byte stream is self-framed.
 unsafe fn take_record(s: &mut State, sys: &SyscallTable) -> Option<usize> {
     let poll = (sys.channel_poll)(s.request_in, POLL_IN);
     if poll <= 0 || ((poll as u32) & POLL_IN) == 0 {
         return None;
     }
     let pk = (sys.channel_peek)(s.request_in, s.held.as_mut_ptr(), REC);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(s.request_in, s.held.as_mut_ptr(), REC)
     } else if pk <= 0 {
         return None;

@@ -57,7 +57,7 @@ hardware_targets = ["bcm2712", "linux"]
 # node cannot give) carries `cfgerr`, and the node reports it as
 # CreateContainerConfigError instead of running it.
 #
-# A store read that answers EAGAIN is never absence: the Pod is resolved
+# A store read that answers RETRY is never absence: the Pod is resolved
 # again from its first container on a later step.
 timer_class = "agnostic"
 

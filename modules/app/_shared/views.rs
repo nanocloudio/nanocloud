@@ -8,7 +8,7 @@
 // (docschema.rs `view.*`/`write.*`).
 
 /// `<key>#<view>` → (`<key>`, `<view>`); a key without `#` has no view.
-fn view_split(key: &[u8]) -> (&[u8], &[u8]) {
+pub fn view_split(key: &[u8]) -> (&[u8], &[u8]) {
     match key.iter().position(|&b| b == b'#') {
         Some(i) => (&key[..i], &key[i + 1..]),
         None => (key, &[]),
@@ -19,7 +19,7 @@ fn view_split(key: &[u8]) -> (&[u8], &[u8]) {
 /// manager, force, dry run). A write names its field manager after `@` (the
 /// request's `fieldManager`, else its User-Agent's product), `+` when an apply
 /// forces conflicts; `!` last marks a dry run. A key's name never holds `@`.
-fn view_args(v: &[u8]) -> (&[u8], &[u8], bool, bool) {
+pub fn view_args(v: &[u8]) -> (&[u8], &[u8], bool, bool) {
     let dry = v.last() == Some(&b'!');
     let v = if dry { &v[..v.len() - 1] } else { v };
     match v.iter().position(|&b| b == b'@') {

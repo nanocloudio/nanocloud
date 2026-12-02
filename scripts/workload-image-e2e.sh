@@ -15,7 +15,7 @@
 #     pack=… -> CREATE (pack) -> Running, and the module's own log line
 #   DELETE the Pod -> its sandbox destroyed
 #   a second image that SERVES: redis_edge_anchor wired to the node's network
-#   through a lane of its own (its `linux_net` wires), answering PING on its port
+#   through a lane of its own (its `node_net` wires), answering PING on its port
 #   an image at the layer bound: its graph and 64 modules (Fluxor's
 #   MAX_ADD_MODULES) — 65 layers, every hop the list rides sized for it
 #   (http_fetch's answer, the store's values, the assembly record,
@@ -83,10 +83,10 @@ workloads:
         type: redis_edge_anchor
         listen_port: $SERVE_PORT
     wiring:
-      - from: linux_net.net_out
+      - from: node_net.net_out
         to: anchor.net_in
       - from: anchor.net_out
-        to: linux_net.net_in
+        to: node_net.net_in
 YAML
 wn_publish front "$D/front.yaml"
 python3 - "$D/reg/front" "$SERVE_PORT" <<'PY' || fail "the front image's config does not ask for its endpoint"
@@ -180,8 +180,12 @@ PY
 echo "   the node's image does not hold program_probe"
 
 echo "== 4. run it; wait for the API over TLS =="
+# The volume provider's mount and tree roots are this run's own (the
+# defaults, under /var/lib/fluxor, are root's). The tree root is the
+# spawner's to make.
+mkdir -p "$D/mnt"
 env -C "$STORE" FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" --mount-root "$D/mnt" --tree-root "$D/trees" >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 60 || fail "the store never answered"
 for _ in $(seq 60); do

@@ -1,0 +1,100 @@
+name = "device_enroll"
+version = "0.1.0"
+description = "A board's adoption client: turns tls's CSR into a certificate over the cell API — re-enroll by key, else redeem the claim token"
+type = "Transformer"
+entry = "mod.rs"
+edition = "2021"
+hardware_targets = ["rp2350", "bcm2712", "linux"]
+# Attempts, backoff and the ten-minute retry read the wall clock.
+timer_class = "wall_clock"
+
+# The board side of nanocloud `docs/design/devices.md` (the API) and Acorn
+# `docs/design/device-provisioning.md`, "Enrollment on the board" (the
+# sequence). Sits between a client `tls` instance whose identity is in the
+# vault (`identity_label`, `identity_request: csr`) and a second client
+# `tls` instance that reaches the cell API:
+#
+#   tls_mqtt.identity_req ─▶ csr        cert ─▶ tls_mqtt.identity_cert
+#   tls_api.clear_out     ─▶ net_in     net_out ─▶ tls_api.clear_in
+#
+# Each request tls sends (`[0x5D][len:2 LE][PKCS#10 DER]`, every second
+# while uncertified and again at two thirds of the certificate's lifetime)
+# is answered, at most one attempt at a time, by:
+#
+#   1. POST /apis/certificates.k8s.io/v1/certificatesigningrequests
+#      `device-<fp16>`, no bearer — re-enrollment by the key, where fp16 is
+#      the first 16 hex of SHA-256 over the request's 65-byte P-256 point.
+#   2. On 401/403 with a claim token: the same request named
+#      `device-<token id>`, `Authorization: Bearer <token>` — redemption.
+#   3. On 409 to (2): GET …/certificatesigningrequests/device-<token id>
+#      under the token — the answer a lost redemption had.
+#
+# A certificate (`status.certificate`, base64 PEM) goes to `cert` as
+# `[0x5C][len:2 LE][leaf DER ‖ … ‖ ca DER]`, the `ca` appended unless the
+# chain already ends in it. 401, or 403 with no token left to try, is logged
+# once and retried every 10 min; 503, any 5xx or 429, a broken answer and a
+# failed connection back off from 2 s, doubling, to 5 min. Every retry
+# starts again at (1). After a delivery the requests tls repeats until it
+# takes the chain are not answered for 30 s. Nothing is ever written to
+# flash: a redeemed token stays in the provisioning record, bound to this
+# key and useless to anyone else.
+#
+# HTTP/1.1 as `tls_probe` speaks it: one connection per request
+# (`Connection: close`), one answer read to its `Content-Length` (or to the
+# close when it states none). A chunked answer is refused.
+#
+# Parameters:
+# | Tag | Name      | Type        | Default | Description |
+# |-----|-----------|-------------|---------|-------------|
+# | 1   | authority | str         | —       | The API, `host[:port]` (443 when it names none); required |
+# | 2   | token     | str         | ""      | The claim token `<id>.<secret>`; empty once redeemed |
+# | 3   | ca        | str_chunked | —       | The API's authority, PEM; required, appended to every leaf |
+# | 4   | host      | str         | authority | The `Host` header: the API's server name |
+#
+# Every value is per board, so a graph gives them as `${provision:<key>}`
+# (the `nanocloud_device` stack). The token is never logged.
+
+# in[0]: the API's clear side (tls_api.clear_out).
+[[ports]]
+name = "net_in"
+direction = "input"
+content_type = "NetProto"
+required = true
+buffer_size = 4096
+accepts_record = 1486
+
+# in[1]: tls's certificate requests (tls_mqtt.identity_req).
+[[ports]]
+name = "csr"
+index = 1
+direction = "input"
+content_type = "OctetStream"
+required = true
+buffer_size = 1024
+accepts_record = 323
+
+# out[0]: requests to the API (tls_api.clear_in): one CMD_SEND each.
+[[ports]]
+name = "net_out"
+direction = "output"
+content_type = "NetProto"
+required = true
+buffer_size = 4096
+max_record = 2053
+
+# out[1]: the certified chain (tls_mqtt.identity_cert).
+[[ports]]
+name = "cert"
+index = 1
+direction = "output"
+content_type = "OctetStream"
+required = true
+buffer_size = 4096
+max_record = 3075
+
+[[resources]]
+requires_contract = "channel"
+access = "read"
+
+[observability]
+exempt = "adoption client — one request at a time, its outcomes logged; the certificate it delivers is observed at tls"

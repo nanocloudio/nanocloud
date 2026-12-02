@@ -1,5 +1,6 @@
 // Pulling and assembling an image as params — the OCI distribution API over
-// the `http_fetch` connector, and the rootfs assembly over the sandbox seam.
+// the `http_fetch` connector, and the rootfs assembly by fluxor's
+// `image_unpack` module (image_asm.plan, the `image_effect` connector).
 //
 // A reference is resolved to a DIGEST, and everything pulled is keyed by
 // it: a tag names a manifest only until it is moved, a digest names it for
@@ -426,8 +427,9 @@ plan nanocloud.image {
     // A workload image is its graph and at most 64 modules (Fluxor's
     // MAX_ADD_MODULES): 65 layers, what every hop its list rides is sized
     // for (http_fetch's answer, the store's values, workload_effect). An
-    // image assembled into a rootfs: 48 — its assembly job's command names
-    // every layer, inside the 4 KiB a host process's command is. The count
+    // image assembled into a rootfs: 48 — its layer list rides the
+    // assembly's request and its carry, inside image_effect's 8 KiB record
+    // (48 x 65 bytes, twice). The count
     // (a5) is answered whole even when the list is past http_fetch's bound
     // (its 413), so the refusal names it either way.
     when (a.status == 200 || a.status == 413) && a.ctx.kind == "m" && a.ctx.q != ""

@@ -513,6 +513,14 @@ modules:
     issuer: "https://kagi.nanocloud"
     device: "node-a"
     device_key_label: "nanocloud/device"
+  # The host's volume provider: `host_mount` (attaching volume_host's NBD
+  # devices to this node's own exports, flushing and detaching them;
+  # mount_effect's signature, mkfs, fsck and mounts). The devices volume_host
+  # publishes on (`/dev/nbd<nbd_index_base + slot>`, four slots) are this
+  # node's own volumes, declared so: any other network block device is
+  # refused.
+  - name: linux_volume
+    node_volumes: "/dev/nbd0,/dev/nbd1,/dev/nbd2,/dev/nbd3"
   - name: kagi_client
     type: http
     variant: exchange

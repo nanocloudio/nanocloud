@@ -35,6 +35,9 @@ loam = "0.0.1"
 # each node (a learner) hold the same store, and a node's writes are decided
 # by the control plane.
 clustor = "0.0.1"
+# quantum owns MQTT: the device stacks (`packaging/stack/`) carry its
+# `mqtt_client` to the namespace's broker rather than a client of their own.
+quantum = "0.0.1"
 
 # Packages the e2e scripts run by name, which no graph names: loam's admin
 # plane (`fluxor run loam-admin`, scripts/support/loam-admin.sh) and its
@@ -45,8 +48,10 @@ packages = ["loam-admin", "loam"]
 
 [ci]
 # Module targets to build in CI. Nanocloud nodes are Pi 5; the deb
-# ships `bcm2712` `.fmod` artefacts run as PIC on linux/aarch64.
-targets = ["bcm2712"]
+# ships `bcm2712` `.fmod` artefacts run as PIC on linux/aarch64. Devices
+# are Pico 2 W: `device_enroll` and `cmd_switch` build for `rp2350`, and
+# the `nanocloud_device` stack pins its dependencies' `rp2350` modules.
+targets = ["bcm2712", "rp2350"]
 
 [ci.test]
 # The runtime test gate: graph E2Es that boot the built `.fmod` artefacts and
@@ -66,17 +71,86 @@ scripts = ["scripts/*-e2e.sh"]
 # the shared cores by `tests/harness`.
 forbid_inline_tests = ["modules"]
 
-# Every module mounts the SDK wholesale: `include!` of `runtime.rs` and a
-# `#[path]` mod of `abi.rs` put the ENTIRE ABI surface into each compile —
-# every contract, every platform, including targets this module never runs on.
-# One module uses a handful of it, so a compile without the suppression carries
-# ~1100 dead-code warnings, all but a couple of them from the mounted source
-# rather than from the module. There is no item to move an attribute onto,
-# which is what this declaration is for.
+# Crate-root suppressions, each an exact (file, lint) pair. A pair no file
+# carries fails as stale; a crate-root `dead_code` allow in product source
+# (`modules/`) cannot be listed at all.
 [[ci.hygiene.allow_crate_root]]
-prefix = "modules/"
-reason = """PIC modules mount the SDK wholesale via include!, so each compile sees the entire surface and uses a subset."""
+files = ["modules/app/store_doc/mod.rs"]
+lints = ["clippy::duplicate_mod"]
+reason = """store_doc mounts lattice's published `doc_exec.rs` and `doc_json.rs` by \
+`#[path]`, and each of them mounts lattice's own `doc_*` fragments by path in \
+turn: one source file reached as two modules is what lattice's wire layout is."""
 
 [[ci.hygiene.allow_crate_root]]
-prefix = "tests/harness/"
-reason = """The harness suites mount the modules' shared cores (`modules/app/_shared/*.rs`) via include! — the code under test is the code that ships — and each suite uses a subset of what it mounts. Shadow-tracked (../standards/test-tracking.md §1)."""
+files = [
+  "tests/harness/tests/argv.rs",
+  "tests/harness/tests/epdoc.rs",
+  "tests/harness/tests/exchange_call.rs",
+  "tests/harness/tests/fetch_answer.rs",
+  "tests/harness/tests/http_chain.rs",
+  "tests/harness/tests/image_ref.rs",
+  "tests/harness/tests/jsonpatch.rs",
+  "tests/harness/tests/jsonq.rs",
+  "tests/harness/tests/jsonstream.rs",
+  "tests/harness/tests/k8s_proto.rs",
+  "tests/harness/tests/management_fence.rs",
+  "tests/harness/tests/pod_dns.rs",
+  "tests/harness/tests/pod_resolve.rs",
+  "tests/harness/tests/pod_spec_mods.rs",
+  "tests/harness/tests/pod_status_render.rs",
+  "tests/harness/tests/rbac_cover.rs",
+  "tests/harness/tests/regcred.rs",
+  "tests/harness/tests/schedule_quota.rs",
+  "tests/harness/tests/store_journal.rs",
+  "tests/harness/tests/store_source_due.rs",
+  "tests/harness/tests/store_subscribe.rs",
+  "tests/harness/tests/strdata.rs",
+  "tests/harness/tests/vip_hold.rs",
+  "tests/harness/tests/volume_lifecycle.rs",
+  "tests/harness/tests/volume_lifecycle_ops.rs",
+  "tests/harness/tests/volume_relay.rs",
+]
+lints = ["dead_code"]
+reason = """Each harness suite mounts the modules' shared cores, or a whole module, by \
+`include!`/`#[path]` (the code under test is the code that ships) and drives a \
+part of it: what it leaves undriven is dead in that suite's crate alone. \
+Shadow-tracked."""
+
+[[ci.hygiene.allow_crate_root]]
+files = [
+  "tests/harness/tests/management_fence.rs",
+  "tests/harness/tests/store_journal.rs",
+  "tests/harness/tests/store_source_due.rs",
+  "tests/harness/tests/store_subscribe.rs",
+  "tests/harness/tests/volume_lifecycle.rs",
+  "tests/harness/tests/volume_lifecycle_ops.rs",
+]
+lints = ["unused_imports"]
+reason = """These suites mount a module or pinned sibling cores whole, with the module's \
+own imports, of which the suite's crate uses a part."""
+
+[[ci.hygiene.allow_crate_root]]
+files = ["tests/harness/tests/store_source_due.rs"]
+lints = ["unused_attributes"]
+reason = """store_source is mounted as a module of the suite, so its crate-level \
+attributes (`#![no_std]`) stand inside a module, where rustc ignores them."""
+
+[[ci.hygiene.allow_crate_root]]
+files = [
+  "tests/harness/tests/management_fence.rs",
+  "tests/harness/tests/volume_lifecycle.rs",
+  "tests/harness/tests/volume_lifecycle_ops.rs",
+]
+lints = ["unexpected_cfgs", "clippy::all", "clippy::pedantic", "clippy::cast_possible_truncation"]
+reason = """These suites mount chronicle's pinned cores verbatim, which gate builtins on \
+chronicle's own features (not this crate's) and are linted in chronicle; their \
+record formats fix field numbers at u8 and frame lengths at u16."""
+
+[[ci.hygiene.allow_crate_root]]
+files = [
+  "tests/harness/tests/volume_lifecycle.rs",
+  "tests/harness/tests/volume_lifecycle_ops.rs",
+]
+lints = ["clippy::cast_possible_wrap"]
+reason = """The volume lifecycle suites count a handful of records into signed fields \
+of the wire, far below any wrap."""

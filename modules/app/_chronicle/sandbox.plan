@@ -6,7 +6,7 @@
 //          env, host, wd, iwd, user; the limits: cpu, mem, eph) against its
 //          /sandbox-status/: CREATE when it has no workload under this boot
 //          (an own-network sandbox waits for its /ipam-lease/ and for the
-//          node to say what segment it joins, /sandbox-net — node_net's;
+//          node to say what segment it joins, /sandbox-net — node_routes's;
 //          one on segment s >= 1 holds its lease as a single address there,
 //          one on 0 the pool's prefix in a domain of its own; a sandbox
 //          naming volumes waits until each is bound, /volume-binds/ — a
@@ -161,7 +161,7 @@ plan nanocloud.sandbox {
   }
   // On a node whose module workloads join its segment (`gnet=1`, bare metal)
   // a graph-backed sandbox holds an address of its own there: its lease,
-  // which node_net asks for and its CREATE waits for. Elsewhere, and for a
+  // which node_routes asks for and its CREATE waits for. Elsewhere, and for a
   // hostNetwork Pod (hostnet=true), it shares the node's network. Its resolver context is the cluster's name service
   // and its namespace's search path (ClusterFirst), so a workload the
   // runtime resolves for reaches cluster names.

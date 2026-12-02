@@ -6,11 +6,6 @@
 //! keeps its heap and stages a large body in the store. See `manifest.toml`.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -20,10 +15,26 @@ use fluxor_abi as abi;
 
 use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
-include!("../_shared/store.rs");
-include!("../_shared/k8s_proto_schema.rs");
-include!("../_shared/k8s_proto.rs");
-include!("../_shared/http_chain.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod k8s_proto_schema {
+    include!("../_shared/k8s_proto_schema.rs");
+}
+pub use k8s_proto_schema::*;
+pub mod k8s_proto {
+    use super::*;
+    include!("../_shared/k8s_proto.rs");
+}
+pub use k8s_proto::*;
+pub mod http_chain {
+    use super::*;
+    include!("../_shared/http_chain.rs");
+}
+pub use http_chain::*;
 
 const PORT_INPUT: u8 = 0;
 const PORT_OUTPUT: u8 = 1;
@@ -150,10 +161,6 @@ impl HcHeap for Arena<'_> {
 fluxor_rt::module_facts! { state: State, arena: ARENA }
 
 // ---- module ABI ----
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned

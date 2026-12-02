@@ -8,15 +8,15 @@
 // Array elements are addressed by a decimal-index segment
 // (`&[b"spec", b"template", b"spec", b"containers", b"0", b"image"]`).
 //
-// These helpers are `#[allow(dead_code)]` at the module level already (every fmod
-// carries the blanket allow), so an fmod that includes this but uses only some of
-// it does not warn.
+// A module mounts this as `pub mod json`: its public helpers are the module's
+// exports, so an fmod that uses only some of them does not warn, and the link's
+// section GC drops the rest.
 
-fn j_is_ws(c: u8) -> bool {
+pub fn j_is_ws(c: u8) -> bool {
     c == b' ' || c == b'\t' || c == b'\n' || c == b'\r'
 }
 
-fn j_ws(b: &[u8], mut i: usize) -> usize {
+pub fn j_ws(b: &[u8], mut i: usize) -> usize {
     while i < b.len() && j_is_ws(b[i]) {
         i += 1;
     }
@@ -25,7 +25,7 @@ fn j_ws(b: &[u8], mut i: usize) -> usize {
 
 /// Skip one JSON value starting at `i` (after leading ws); return the index just
 /// past it.
-fn j_skip(b: &[u8], i: usize) -> usize {
+pub fn j_skip(b: &[u8], i: usize) -> usize {
     let i = j_ws(b, i);
     if i >= b.len() {
         return i;
@@ -88,7 +88,7 @@ fn j_skip_container(b: &[u8], i: usize, open: u8, close: u8) -> usize {
 
 /// In an object at `i` (`{`), find `key`; return the index of its value (after
 /// the colon + ws), or None.
-fn j_obj_get(b: &[u8], i: usize, key: &[u8]) -> Option<usize> {
+pub fn j_obj_get(b: &[u8], i: usize, key: &[u8]) -> Option<usize> {
     let i = j_ws(b, i);
     if i >= b.len() || b[i] != b'{' {
         return None;
@@ -127,7 +127,7 @@ fn j_obj_get(b: &[u8], i: usize, key: &[u8]) -> Option<usize> {
 }
 
 /// In an array at `i` (`[`), return the start index of element `n`, or None.
-fn j_arr_get(b: &[u8], i: usize, n: usize) -> Option<usize> {
+pub fn j_arr_get(b: &[u8], i: usize, n: usize) -> Option<usize> {
     let i = j_ws(b, i);
     if i >= b.len() || b[i] != b'[' {
         return None;
@@ -153,7 +153,7 @@ fn j_arr_get(b: &[u8], i: usize, n: usize) -> Option<usize> {
     }
 }
 
-fn j_parse_usize(b: &[u8]) -> Option<usize> {
+pub fn j_parse_usize(b: &[u8]) -> Option<usize> {
     if b.is_empty() {
         return None;
     }
@@ -169,7 +169,7 @@ fn j_parse_usize(b: &[u8]) -> Option<usize> {
 
 /// Return the scalar token at `i`: a string's content (no quotes) or a
 /// number/bool/null literal's bytes.
-fn j_scalar(b: &[u8], i: usize) -> &[u8] {
+pub fn j_scalar(b: &[u8], i: usize) -> &[u8] {
     let i = j_ws(b, i);
     if i >= b.len() {
         return &b[b.len()..];
@@ -195,7 +195,7 @@ fn j_scalar(b: &[u8], i: usize) -> &[u8] {
 
 /// Navigate `path` (object keys, or decimal indices for arrays) from the root of
 /// the JSON object `b`; return the scalar token at the end, or None.
-fn j_path<'a>(b: &'a [u8], path: &[&[u8]]) -> Option<&'a [u8]> {
+pub fn j_path<'a>(b: &'a [u8], path: &[&[u8]]) -> Option<&'a [u8]> {
     let mut cur = 0usize;
     for seg in path {
         let v = j_ws(b, cur);
@@ -216,7 +216,7 @@ fn j_path<'a>(b: &'a [u8], path: &[&[u8]]) -> Option<&'a [u8]> {
 /// Return the sub-object/sub-array bytes (with braces/brackets) at `path`, e.g.
 /// `spec.template` — for embedding a nested object verbatim into a child object.
 /// None if the path is missing or the value is a scalar.
-fn j_sub<'a>(b: &'a [u8], path: &[&[u8]]) -> Option<&'a [u8]> {
+pub fn j_sub<'a>(b: &'a [u8], path: &[&[u8]]) -> Option<&'a [u8]> {
     let mut cur = 0usize;
     for seg in path {
         let v = j_ws(b, cur);
@@ -257,7 +257,7 @@ fn j_u32(b: &[u8], path: &[&[u8]]) -> u32 {
 
 /// Internal copy helper (self-contained so this file needs no `append` from the
 /// including fmod).
-fn j_cp(dst: &mut [u8], at: usize, src: &[u8]) -> usize {
+pub fn j_cp(dst: &mut [u8], at: usize, src: &[u8]) -> usize {
     let n = src.len().min(dst.len().saturating_sub(at));
     dst[at..at + n].copy_from_slice(&src[..n]);
     at + n
@@ -267,7 +267,7 @@ fn j_cp(dst: &mut [u8], at: usize, src: &[u8]) -> usize {
 /// top-level `key`, just after its `{`. Returns the length written to `out`, or 0
 /// if `key` is absent or not an object. Caller ensures the field isn't already
 /// present (e.g. via `j_path`), so this never duplicates.
-fn j_insert(obj: &[u8], key: &[u8], field: &[u8], out: &mut [u8]) -> usize {
+pub fn j_insert(obj: &[u8], key: &[u8], field: &[u8], out: &mut [u8]) -> usize {
     let vstart = match j_obj_get(obj, 0, key) {
         Some(i) => i,
         None => return 0,
@@ -294,7 +294,7 @@ fn j_insert(obj: &[u8], key: &[u8], field: &[u8], out: &mut [u8]) -> usize {
 /// it yourself for a string): replace it in place if present, else insert it.
 /// Returns the length written to `out` — 0 when the result does not fit it:
 /// a cut document is another (unterminated) one, so it is never returned.
-fn j_set_top(obj: &[u8], key: &[u8], val: &[u8], out: &mut [u8]) -> usize {
+pub fn j_set_top(obj: &[u8], key: &[u8], val: &[u8], out: &mut [u8]) -> usize {
     if let Some(vstart) = j_obj_get(obj, 0, key) {
         // Replace the existing value token with `val`.
         let vend = j_skip(obj, vstart);
@@ -337,31 +337,25 @@ fn j_set_top(obj: &[u8], key: &[u8], val: &[u8], out: &mut [u8]) -> usize {
 // path slice from those (runtime) params, so nothing const-promotes. ALWAYS use
 // these, never `j_path(&[...])` with literal segments.
 
-fn j_get1<'a>(b: &'a [u8], k1: &[u8]) -> Option<&'a [u8]> {
+pub fn j_get1<'a>(b: &'a [u8], k1: &[u8]) -> Option<&'a [u8]> {
     j_path(b, &[k1])
 }
-fn j_get2<'a>(b: &'a [u8], k1: &[u8], k2: &[u8]) -> Option<&'a [u8]> {
+pub fn j_get2<'a>(b: &'a [u8], k1: &[u8], k2: &[u8]) -> Option<&'a [u8]> {
     j_path(b, &[k1, k2])
 }
-fn j_get3<'a>(b: &'a [u8], k1: &[u8], k2: &[u8], k3: &[u8]) -> Option<&'a [u8]> {
+pub fn j_get3<'a>(b: &'a [u8], k1: &[u8], k2: &[u8], k3: &[u8]) -> Option<&'a [u8]> {
     j_path(b, &[k1, k2, k3])
 }
-fn j_get4<'a>(b: &'a [u8], k1: &[u8], k2: &[u8], k3: &[u8], k4: &[u8]) -> Option<&'a [u8]> {
+pub fn j_get4<'a>(b: &'a [u8], k1: &[u8], k2: &[u8], k3: &[u8], k4: &[u8]) -> Option<&'a [u8]> {
     j_path(b, &[k1, k2, k3, k4])
 }
-fn j_sub1<'a>(b: &'a [u8], k1: &[u8]) -> Option<&'a [u8]> {
+pub fn j_sub1<'a>(b: &'a [u8], k1: &[u8]) -> Option<&'a [u8]> {
     j_sub(b, &[k1])
 }
-fn j_sub2<'a>(b: &'a [u8], k1: &[u8], k2: &[u8]) -> Option<&'a [u8]> {
+pub fn j_sub2<'a>(b: &'a [u8], k1: &[u8], k2: &[u8]) -> Option<&'a [u8]> {
     j_sub(b, &[k1, k2])
 }
-fn j_sub3<'a>(b: &'a [u8], k1: &[u8], k2: &[u8], k3: &[u8]) -> Option<&'a [u8]> {
-    j_sub(b, &[k1, k2, k3])
-}
-fn j_u32_1(b: &[u8], k1: &[u8]) -> u32 {
-    j_u32(b, &[k1])
-}
-fn j_u32_2(b: &[u8], k1: &[u8], k2: &[u8]) -> u32 {
+pub fn j_u32_2(b: &[u8], k1: &[u8], k2: &[u8]) -> u32 {
     j_u32(b, &[k1, k2])
 }
 
@@ -370,7 +364,7 @@ fn j_u32_2(b: &[u8], k1: &[u8], k2: &[u8]) -> u32 {
 /// but isn't an object. Inserts k2 if absent; inserts k1 as `{k2: val}` when
 /// the object has no k1 at all — a Pod created through the API has no
 /// `status` until its node first reports one.
-fn j_set2(obj: &[u8], k1: &[u8], k2: &[u8], val: &[u8], out: &mut [u8]) -> usize {
+pub fn j_set2(obj: &[u8], k1: &[u8], k2: &[u8], val: &[u8], out: &mut [u8]) -> usize {
     let s = match j_obj_get(obj, 0, k1) {
         Some(i) => j_ws(obj, i),
         None => {
@@ -406,7 +400,7 @@ fn j_set2(obj: &[u8], k1: &[u8], k2: &[u8], val: &[u8], out: &mut [u8]) -> usize
 /// True iff every key:scalar in `sub` (a JSON object) is present in `sup` (a JSON
 /// object) with an equal scalar value. An empty `sub` returns false (a k8s empty
 /// selector matches nothing). Used for label-selector matching.
-fn j_obj_subset(sub: &[u8], sup: &[u8]) -> bool {
+pub fn j_obj_subset(sub: &[u8], sup: &[u8]) -> bool {
     let i = j_ws(sub, 0);
     if i >= sub.len() || sub[i] != b'{' {
         return false;
@@ -455,7 +449,7 @@ fn j_obj_subset(sub: &[u8], sup: &[u8]) -> bool {
 /// Return the `n`-th element bytes of a JSON array `b` (`[...]`), or None. The
 /// element may be an object, array, or scalar (with its surrounding delimiters
 /// for containers). Iterate by calling with n = 0, 1, … until None.
-fn j_idx(b: &[u8], n: usize) -> Option<&[u8]> {
+pub fn j_idx(b: &[u8], n: usize) -> Option<&[u8]> {
     let s = j_arr_get(b, 0, n)?;
     let e = j_skip(b, s);
     Some(&b[s..e])
@@ -463,7 +457,7 @@ fn j_idx(b: &[u8], n: usize) -> Option<&[u8]> {
 
 /// Number of elements in the JSON array at `path` (0 when absent or not an
 /// array). Bounded by the bytes: each step skips one whole element.
-fn j_arr_len(b: &[u8], path: &[&[u8]]) -> usize {
+pub fn j_arr_len(b: &[u8], path: &[&[u8]]) -> usize {
     let Some(sub) = j_sub(b, path) else {
         return 0;
     };

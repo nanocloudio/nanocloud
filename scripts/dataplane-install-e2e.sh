@@ -46,6 +46,8 @@ PORT=7443
 NODE_IP=10.200.0.1
 
 . "$ROOT/scripts/fluxor-env.sh"
+# A rooted node: its users must exist (nc_node_users says how).
+nc_node_users || { echo "FAIL: no node users"; exit 1; }
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -313,7 +315,7 @@ r="$(svct web-lb LoadBalancer 83)"; case "$r" in 20[01]\|*) ;; *) fail "POST web
 nodeport() { api GET "/api/v1/namespaces/default/services/$1" | python3 -c 'import json,sys
 o = json.loads(sys.stdin.read().split("|", 1)[1])
 print((o.get("spec", {}).get("ports") or [{}])[0].get("nodePort", ""))'; }
-# The address svc_alloc gave it (/lb-addr/), held by node_net.
+# The address svc_alloc gave it (/lb-addr/), held by node_routes.
 lbip() { v="$(sget /lb-addr/default/web-lb)"; printf '%s' "${v#ip=}"; }
 NPORT=""; LPORT=""; LBIP=""
 for _ in $(seq 30); do NPORT="$(nodeport web-np)"; LPORT="$(nodeport web-lb)"; LBIP="$(lbip)"

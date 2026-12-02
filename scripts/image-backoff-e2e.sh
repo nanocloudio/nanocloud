@@ -66,8 +66,12 @@ sed -i 's|announce_path: "/authn-keys/sa"|announce_path: "/authn-keys/node"|' "$
 wn_splice "$D/graph.yaml" node-1 "$D/blobs" "localhost:$REG_PORT" || fail "the splice did not apply"
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 boot() {
+  # The volume provider's mount and tree roots are this run's own (the
+  # defaults, under /var/lib/fluxor, are root's). The tree root is the
+  # spawner's to make.
+  mkdir -p "$D/mnt"
   env -C "$STORE" FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
-    --image "$D/node.img" >>"$D/run.log" 2>&1 &
+    --image "$D/node.img" --mount-root "$D/mnt" --tree-root "$D/trees" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   nc_store_ready "$STORE" 60 || fail "the store never answered"
   local r=""

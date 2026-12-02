@@ -219,6 +219,17 @@ done
 echo "== 3. the packaged image-pull graph, pointed at the stub and a temp cache =="
 sed -e "s#registry.nanocloud.io:5000#localhost:$PORT#" -e "s#/var/lib/nanocloud.io/image/blobs#$D/blobcache#" \
   "$ROOT/packaging/debian/fluxor-imagepull.yaml" >"$D/graph.yaml"
+# A pull alone: no volume provider builds trees here, so image_unpack is left
+# out (image_effect answers an assembly 501).
+python3 - "$D/graph.yaml" <<'PY'
+import re, sys
+p = sys.argv[1]; g = open(p).read()
+head, rest = g.split("modules:\n", 1)
+mods, wire = rest.split("\nwiring:\n", 1)
+mods = "".join(b for b in re.split(r"(?m)^(?=  - name: )", mods) if not b.startswith("  - name: im_unpack\n"))
+wire = "".join(b for b in re.split(r"(?m)^(?=  - from: )", wire) if "im_unpack." not in b)
+open(p, "w").write(head + "modules:\n" + mods + "\nwiring:\n" + wire)
+PY
 
 dig_of() { wal_last "/image-digests/$1" | sed -n 's/^digest=//p'; }
 settle() { # settle <rk> <seconds> — resolved, every layer cached and marked

@@ -93,7 +93,7 @@
 // the reader (workload_effect's spawn) refuses, so the Pod visibly fails.
 
 /// Split `<path>!<mod>` into its parts. `None` when there is no modifier.
-fn split_mod(spec: &[u8]) -> (&[u8], Option<&[u8]>) {
+pub fn split_mod(spec: &[u8]) -> (&[u8], Option<&[u8]>) {
     match spec.iter().position(|&b| b == b'!') {
         Some(i) => (&spec[..i], Some(&spec[i + 1..])),
         None => (spec, None),
@@ -103,7 +103,7 @@ fn split_mod(spec: &[u8]) -> (&[u8], Option<&[u8]>) {
 /// Apply `m` to `src`, writing into `out`; returns the length written. The
 /// caller uses the slice, so a modifier that is a pure SUBSTRING could return
 /// a borrow — it writes instead so every modifier has one shape.
-fn apply_mod(m: &[u8], src: &[u8], out: &mut [u8]) -> usize {
+pub fn apply_mod(m: &[u8], src: &[u8], out: &mut [u8]) -> usize {
     if let Some(name) = m.strip_prefix(b"pick=") {
         return pm_pick(src, name, out);
     }
@@ -423,7 +423,7 @@ fn pm_image_ref(m: &[u8], src: &[u8], out: &mut [u8]) -> usize {
 /// A JSON array of strings (`["sh","-c","a; b"]`) as an argv
 /// ([`ArgvOut`]). `None` for anything else: an element that is not a
 /// string, or a document that is not an array.
-fn pm_json_argv(src: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn pm_json_argv(src: &[u8], out: &mut [u8]) -> Option<usize> {
     let mut w = ArgvOut::new(&mut *out);
     let ws = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r');
     let mut i = 0usize;
@@ -497,7 +497,7 @@ fn pm_json_argv(src: &[u8], out: &mut [u8]) -> Option<usize> {
 }
 
 /// Decimal digits of `v` into `out`; returns the length (0 if it does not fit).
-fn pm_dec(v: u64, out: &mut [u8]) -> usize {
+pub fn pm_dec(v: u64, out: &mut [u8]) -> usize {
     let mut tmp = [0u8; 20];
     let mut i = tmp.len();
     let mut u = v;
@@ -520,7 +520,7 @@ fn pm_dec(v: u64, out: &mut [u8]) -> usize {
 /// `!ts`: decimal Unix milliseconds as `YYYY-MM-DDTHH:MM:SSZ` (civil from
 /// days, Howard Hinnant's algorithm). `None` for anything but 1..19 digits,
 /// or when `out` cannot hold the 20 bytes.
-fn pm_rfc3339(src: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn pm_rfc3339(src: &[u8], out: &mut [u8]) -> Option<usize> {
     if src.is_empty() || src.len() > 19 {
         return None;
     }
@@ -566,7 +566,7 @@ fn pm_rfc3339(src: &[u8], out: &mut [u8]) -> Option<usize> {
 }
 
 /// `!jts`: [`pm_rfc3339`] quoted, or `null`.
-fn pm_json_time(src: &[u8], out: &mut [u8]) -> usize {
+pub fn pm_json_time(src: &[u8], out: &mut [u8]) -> usize {
     let mut t = [0u8; 24];
     match pm_rfc3339(src, &mut t) {
         Some(n) => pm_put(out, 0, b"\"")
@@ -787,7 +787,7 @@ fn pm_unix(t: &[u8]) -> Option<u64> {
 /// `res`, times 10^`scale10` — summed over spec.containers, the largest of
 /// spec.initContainers when larger. A request a container does not state
 /// is its limit (the API's default); a limit it does not state is none.
-fn pm_pod_res(pod: &[u8], kind: &[u8], res: &[u8], scale10: i32) -> u64 {
+pub fn pm_pod_res(pod: &[u8], kind: &[u8], res: &[u8], scale10: i32) -> u64 {
     let one = |c: &[u8]| -> u64 {
         let v = j_path(c, &[&b"resources"[..], kind, res])
             .filter(|v| !v.is_empty())
@@ -822,7 +822,7 @@ fn pm_pod_res(pod: &[u8], kind: &[u8], res: &[u8], scale10: i32) -> u64 {
 /// then a binary suffix (`Ki`..`Ei`), a decimal one (`n u m k M G T P E`) or
 /// an exponent (`e<n>`, `E<n>`) — times 10^`scale10`, rounded up. `None` for
 /// anything else, a negative quantity, or a value past u64.
-fn pm_quantity(src: &[u8], scale10: i32) -> Option<u64> {
+pub fn pm_quantity(src: &[u8], scale10: i32) -> Option<u64> {
     let mut i = 0usize;
     let ws = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r');
     while src.get(i).is_some_and(|&b| ws(b)) {
@@ -937,7 +937,7 @@ struct PmOut<'a> {
 }
 
 impl PmOut<'_> {
-    fn put(&mut self, b: u8) {
+    pub fn put(&mut self, b: u8) {
         match self.out.get_mut(self.o) {
             Some(slot) => {
                 *slot = b;
@@ -947,7 +947,7 @@ impl PmOut<'_> {
         }
     }
     /// `b`, `!esc`aped.
-    fn esc(&mut self, b: u8) {
+    pub fn esc(&mut self, b: u8) {
         let hexd = b"0123456789ABCDEF";
         if matches!(b, b'%' | b',' | b';') {
             self.put(b'%');
@@ -961,7 +961,7 @@ impl PmOut<'_> {
 
 /// The OVERFLOW rendering (`%00`; see the header), or nothing when even it
 /// does not fit.
-fn pm_overflow(out: &mut [u8]) -> usize {
+pub fn pm_overflow(out: &mut [u8]) -> usize {
     match out.get_mut(..3) {
         Some(d) => {
             d[0] = b'%';

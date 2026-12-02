@@ -41,8 +41,9 @@
 //                (phase=refs), for the steps that remove their records
 //        refs    once no request names it (gj removes them) -> the manifest,
 //                then the config and any failure record; phase=files
-//        files   the rootfs directory removed (fs_effect, through the fs
-//                contract; a workload image's pack has none); phase=layers
+//        files   the rootfs tree removed (fluxor's image_unpack, `iu.remove`
+//                through image_effect; a workload image's pack has none);
+//                phase=layers
 //        layers  once gl has dropped every /image-layer-ok/<m>-* -> the
 //                rootfs record, the LRU entry, the mark
 //   gj   (/image-digests/<rk> joined with /image-gc/) a request naming an

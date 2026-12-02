@@ -6,7 +6,20 @@
 #      claim token (`<id>.<secret>`) and the Device reads Claimable, with its
 #      SPIFFE identity, its broker and its topic prefix
 #      (`t/<16 hex of the namespace uid's SHA-256>/devices/<name>/`);
-#   2. the firmware subresource says what is missing, 501;
+#   0. the packaged graph renders the API's endpoint for Devices per node:
+#      `enroll_authority` is NANOCLOUD_DEVICE_ADDRESS (by default the node's
+#      own address) at the API's port, never empty while the node has an
+#      address, and the API's certificate names that address (an iPAddress
+#      SAN) when it is an IPv4 one — verified here by a dial to 127.0.0.1
+#      that checks the address, not a name;
+#   2. the claim (`GET …/devices/<name>/claim`): 503 with Retry-After until
+#      the namespace's broker record (/device-brokers/<ns>, device_broker's;
+#      seeded here through the store's RESP edge) reads Ready, and while it
+#      names no dialable authority (never an empty one); refused 403 to
+#      a caller that may only get Devices; then 200, a DeviceClaim whose
+#      `provision` holds the token, the API's endpoint, server name and CA (a
+#      TLS dial with exactly those reaches the API), the broker's, and the
+#      topic prefix — and the Device's status names that broker;
 #   3. the device makes a P-256 key and a CSR with openssl and sends ONE
 #      request — `POST certificatesigningrequests`, the token as Bearer — and
 #      the 201 carries its certificate: it certifies that key, names the
@@ -14,18 +27,22 @@
 #   4. the same request again is 409 AlreadyExists, and a GET under the same
 #      token reads the CSR back; another CSR name under it is 403;
 #   5. another key under the spent token is 403, a wrong secret 401;
-#   6. the Device reads Enrolled, with the key's fingerprint and the
-#      certificate's notAfter, and the token is gone from the plane;
+#   6. the Device reads Enrolled, with the key's fingerprint, the
+#      certificate's notAfter and when it was last seen, the token is gone
+#      from the plane, and the claim provisions the same board without it;
 #   7. a certificate is asked for the Device's `spec.certificate.lifetime`
 #      (24h by default), clamped by the cell, and the status reports what the
 #      certificate it got lasts;
-#   8. the enrolled key re-enrolls with no token and no certificate (201) —
+#   8. the enrolled key re-enrolls with no token and no certificate (201),
+#      and the Device's lastSeen follows —
 #      also when its certificate expired long ago, so a device is never
 #      stranded; a key never enrolled is 403;
 #   9. a Device recreated under its name is minted a new token, the first
 #      one withdrawn (401), and the old Device's key re-enrolls to nothing;
 #  10. a revoked Device (`spec.revoked`) re-enrolls nothing;
-#  11. with `spec.certificate.maxOffline`, a key re-enrolls within it of its
+#  11. a Device of class `host` (a customer's tool) is claimed and redeemed
+#      as a board is; with `spec.certificate.maxOffline`, a key re-enrolls
+#      within it of its
 #      certificate's expiry and is refused past it (the claim's recorded
 #      notAfter set in the past through the store's RESP edge, as
 #      token-keysets-e2e writes its store);
@@ -38,8 +55,11 @@
 # (device_pki and certificate_endpoint `min_lifetime_s: 60`) so a 90 s
 # certificate can expire while the test waits; the shipped floor is an hour.
 #
-# The token is read from the plane's store here, where the firmware
-# subresource would carry it (not yet built: docs/design/devices.md).
+# The graph is rendered with NANOCLOUD_DEVICE_ADDRESS=127.0.0.1: device_pki's
+# `enroll_authority` is where this test dials the API.
+#
+# sensor-1's and sensor-2's tokens come from their claims; the others' are
+# read from the plane's store.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -64,8 +84,37 @@ trap cleanup EXIT
 fail() { echo "FAIL: $1"; grep -a "device_pki" "$D/run.log" | tail -5 || true; tail -15 "$D/run.log" 2>/dev/null || true; exit 1; }
 
 echo "== 0. the control plane, as packaged, joined by its operator =="
-NANOCLOUD_PEER_TRUST=authority nc_controlplane_graph "$STORE" "$D/graph.yaml" \
+NANOCLOUD_PEER_TRUST=authority NANOCLOUD_DEVICE_ADDRESS=127.0.0.1 nc_controlplane_graph "$STORE" "$D/graph.yaml" \
   || fail "the control plane did not render"
+# What a node renders for its Devices: its address and the API's port by
+# default; the address given; nothing when there is none — never a
+# placeholder or a partial `host:port`.
+NODE_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
+nc_render_graph "$STORE" "$ROOT/packaging/debian/fluxor-controlplane.yaml" "$D/r-default.yaml" \
+  || fail "the control plane did not render with the node's own address"
+NANOCLOUD_DEVICE_ADDRESS="" nc_render_graph "$STORE" "$ROOT/packaging/debian/fluxor-controlplane.yaml" "$D/r-none.yaml" \
+  || fail "the control plane did not render with no address"
+python3 - "$D/graph.yaml" "$D/r-default.yaml" "$D/r-none.yaml" "$NODE_IP" <<'PY' || fail "the API's endpoint for Devices is not rendered per node"
+import re, sys
+given, default, none = (open(f).read() for f in sys.argv[1:4])
+node_ip = sys.argv[4]
+def one(g, key):
+    v = re.findall(r'^    %s: "(.*)"$' % key, g, re.M)
+    assert len(v) == 1, (key, v)
+    return v[0]
+assert "__DEVICE_" not in given + default + none, "a placeholder left unrendered"
+assert one(given, "enroll_authority") == "127.0.0.1:7443", one(given, "enroll_authority")
+# The API's certificate names the address (node_pki `ip`), the authority may issue it.
+i = given.index("  - name: node_pki\n"); j = given.index("\n  - name: ", i + 1)
+assert '    ip: "127.0.0.1"\n' in given[i:j], given[i:j]
+assert "    ip_sans: 1\n" in given, "certificate_endpoint issues no iPAddress SANs"
+if node_ip:
+    assert one(default, "enroll_authority") == node_ip + ":7443", one(default, "enroll_authority")
+assert one(none, "enroll_authority") == "", one(none, "enroll_authority")
+assert one(none, "broker_host") == "", one(none, "broker_host")
+print("   enroll_authority: given 127.0.0.1:7443; by default %s; with no address \"\" (the claim then answers 503)"
+      % ((node_ip + ":7443") if node_ip else "(this host has no default route)"))
+PY
 python3 - "$D/graph.yaml" <<'PY' || fail "could not lower the lifetime floors"
 import sys
 p = sys.argv[1]; g = open(p).read()
@@ -108,7 +157,7 @@ echo "   joined"
 # with CERT=<pem> KEY=<pem> set, the request presents that client certificate
 api() {
   local tok="$1" method="$2" path="$3" body="${4:-}"
-  local args=(-sk -o "$D/api.body" -w '%{http_code}' -X "$method"
+  local args=(-sk -o "$D/api.body" -D "$D/api.head" -w '%{http_code}' -X "$method"
     -H 'Content-Type: application/json' "https://127.0.0.1:$PORT$path")
   [ -n "$tok" ] && args+=(-H "Authorization: Bearer $tok")
   [ -n "${CERT:-}" ] && args+=(--cert "$CERT" --key "$KEY")
@@ -117,6 +166,53 @@ api() {
   cat "$D/api.code"
 }
 CSRS=/apis/certificates.k8s.io/v1/certificatesigningrequests
+ADMIN="$(kubectl --kubeconfig "$KC" config view --raw -o jsonpath='{.users[0].user.token}')"
+claim_of() { echo "/apis/nanocloud.io/v1/namespaces/$1/devices/$2/claim"; }
+
+# broker <ns> <phase> [authority]: the namespace's broker record, as
+# device_broker writes it, through the store's RESP edge. Its CA is the
+# cell's (the broker is certified under it).
+broker() {
+  python3 - "$2" "$D/ca.pem" "${3-127.0.0.1:18831}" >"$D/broker.json" <<'PY'
+import json, sys
+print(json.dumps({"phase": sys.argv[1], "authority": sys.argv[3], "serverName": "mqtt.nanocloud.local",
+                  "ca": open(sys.argv[2]).read(), "port": 18831}, separators=(",", ":")), end="")
+PY
+  redis-cli -p "$(cat "$STORE/read.port")" -x SET "/device-brokers/$1" <"$D/broker.json" >"$D/set.out" 2>&1 \
+    || fail "could not write the broker record: $(cat "$D/set.out")"
+  grep -q OK "$D/set.out" || fail "the store refused the broker record: $(cat "$D/set.out")"
+}
+
+# claim_ok <answer> <ns> <name> <uid> <prefix> <token|""> — the DeviceClaim
+# is the contract's: every key, every value a string, the token ("" once
+# redeemed) and its expiry only while it is unredeemed; its enroll.ca kept at <answer>.ca
+claim_ok() {
+  python3 - "$@" "$(get "/device-claims/${6%%.*}")" <<'PY'
+import json, sys, time
+c = json.load(open(sys.argv[1])); ns, name, uid, prefix, tok, offer = sys.argv[2:8]
+assert c["apiVersion"] == "nanocloud.io/v1" and c["kind"] == "DeviceClaim", c
+assert c["device"] == {"namespace": ns, "name": name, "uid": uid}, c["device"]
+p = c["provision"]
+keys = {"device.name", "enroll.authority", "enroll.server_name", "enroll.ca", "mqtt.authority",
+        "mqtt.server_name", "mqtt.ca", "mqtt.topic_prefix", "mqtt.client_id", "enroll.token"}
+assert set(p) == keys, sorted(p)
+assert all(isinstance(v, str) for v in p.values()), p
+assert p["device.name"] == name and p["mqtt.client_id"] == name, p
+assert p["enroll.authority"] == "127.0.0.1:7443", p
+assert p["enroll.server_name"] == "kubernetes.default.svc.cluster.local", p
+assert p["enroll.ca"].startswith("-----BEGIN CERTIFICATE-----\n"), p["enroll.ca"][:40]
+assert p["mqtt.authority"] == "127.0.0.1:18831" and p["mqtt.server_name"] == "mqtt.nanocloud.local", p
+assert p["mqtt.ca"].startswith("-----BEGIN CERTIFICATE-----\n"), p["mqtt.ca"][:40]
+assert p["mqtt.topic_prefix"] == prefix, p
+assert p["enroll.token"] == tok, p  # "" once redeemed: the key stays
+if tok:
+    exp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(json.loads(offer)["exp"]))
+    assert c["expires"] == exp, (c["expires"], exp)
+else:
+    assert "expires" not in c, c
+open(sys.argv[1] + ".ca", "w").write(p["enroll.ca"])
+PY
+}
 
 # fp <keyfile>: the SHA-256 of the key's 65-byte point, hex
 fp() { openssl ec -in "$D/$1" -pubout -outform DER 2>/dev/null | tail -c 65 | sha256sum | cut -d' ' -f1; }
@@ -170,7 +266,7 @@ echo "== 1. a Device with a class is minted a claim token =="
 k create namespace workshop >/dev/null || fail "create namespace"
 cat >"$D/device.json" <<'J'
 {"apiVersion":"nanocloud.io/v1","kind":"Device","metadata":{"name":"sensor-1","namespace":"workshop"},
- "spec":{"class":"pico2w","wifi":{"secretRef":{"name":"workshop-wifi"}}}}
+ "spec":{"class":"pico2w"}}
 J
 k create --validate=false -f "$D/device.json" >/dev/null || fail "create Device"
 for _ in $(seq 60); do
@@ -197,12 +293,71 @@ OFFER="$(get "/device-claims/$TID")"
 grep -q "${TOKEN#*.}" <<<"$OFFER" && fail "the offer holds the secret, not its hash"
 echo "   Claimable; topicPrefix t/$OPAQUE/devices/sensor-1/; token $TID.<secret>, its offer hashed"
 
-echo "== 2. the firmware subresource says what is missing =="
-CODE="$(api "$(kubectl --kubeconfig "$KC" config view --raw -o jsonpath='{.users[0].user.token}')" GET \
-  /apis/nanocloud.io/v1/namespaces/workshop/devices/sensor-1/firmware)"
-[ "$CODE" = 501 ] || fail "firmware answered $CODE, not 501"
-grep -q "sign a certificate request with its vault key" "$D/api.body" || fail "firmware's 501 does not say what is missing: $(cat "$D/api.body")"
-echo "   501: $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["message"])' "$D/api.body")"
+echo "== 2. the claim: 503 until the broker is ready, its own RBAC resource, then the DeviceClaim =="
+CLAIM="$(claim_of workshop sensor-1)"
+CODE="$(api "$ADMIN" GET "$CLAIM")"
+[ "$CODE" = 503 ] || fail "the claim before any broker record answered $CODE, not 503: $(cat "$D/api.body")"
+grep -qi '^retry-after:' "$D/api.head" || fail "the claim's 503 carries no Retry-After"
+python3 -c 'import json,sys;s=json.load(open(sys.argv[1]));assert s["kind"]=="Status" and s["reason"]=="ServiceUnavailable" and "broker" in s["message"] and s["details"]["retryAfterSeconds"]==5,s' \
+  "$D/api.body" || fail "the claim's 503 is not the Status the contract says: $(cat "$D/api.body")"
+broker workshop Pending
+CODE="$(api "$ADMIN" GET "$CLAIM")"
+[ "$CODE" = 503 ] || fail "the claim under a Pending broker answered $CODE, not 503"
+echo "   503 ServiceUnavailable (Retry-After) with no broker record, and under a Pending one"
+# Who may read it is RBAC's, and `get` on devices is not `get` on devices/claim.
+k -n workshop create serviceaccount viewer >/dev/null || fail "create serviceaccount viewer"
+k -n workshop create role device-reader --verb=get --resource=devices.nanocloud.io >/dev/null || fail "create role"
+k -n workshop create rolebinding device-reader --role=device-reader --serviceaccount=workshop:viewer >/dev/null || fail "create rolebinding"
+VIEWER="$(k -n workshop create token viewer)" || fail "create token viewer"
+CODE=""
+for _ in $(seq 20); do
+  CODE="$(api "$VIEWER" GET /apis/nanocloud.io/v1/namespaces/workshop/devices/sensor-1)"
+  [ "$CODE" = 200 ] && break
+  sleep 0.5
+done
+[ "$CODE" = 200 ] || fail "a caller with get on devices could not read the Device ($CODE)"
+CODE="$(api "$VIEWER" GET "$CLAIM")"
+[ "$CODE" = 403 ] || fail "a caller with only get on devices read the claim ($CODE), not 403"
+echo "   get on devices reads the Device (200) and not its claim (403)"
+# A claim never hands a board an empty or partial authority: a record that
+# reads Ready but names none, or a host with no port, is still 503.
+for bad in "" ":18831" "127.0.0.1" "127.0.0.1:0"; do
+  broker workshop Ready "$bad"
+  CODE="$(api "$ADMIN" GET "$CLAIM")"
+  [ "$CODE" = 503 ] || fail "the claim under a broker record naming authority '$bad' answered $CODE, not 503: $(cat "$D/api.body")"
+done
+echo "   503 under a Ready record whose authority is '', ':18831', '127.0.0.1' or '127.0.0.1:0'"
+broker workshop Ready
+CODE="$(api "$ADMIN" GET "$CLAIM")"
+[ "$CODE" = 200 ] || fail "the claim under a Ready broker answered $CODE: $(cat "$D/api.body")"
+cp "$D/api.body" "$D/claim1.json"
+DUID="$(k -n workshop get device sensor-1 -o jsonpath='{.metadata.uid}')"
+TOKEN="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["provision"]["enroll.token"])' "$D/claim1.json")"
+[ "$TOKEN" = "$(get /device-claim-of/workshop/sensor-1 | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')" ] \
+  || fail "the claim's token is not the one the plane minted"
+claim_ok "$D/claim1.json" workshop sensor-1 "$DUID" "t/$OPAQUE/devices/sensor-1/" "$TOKEN" \
+  || fail "the DeviceClaim is not the contract's: $(head -c 600 "$D/claim1.json")"
+# enroll.authority, enroll.server_name and enroll.ca, together, reach the API.
+curl -s -o /dev/null -w '%{http_code}' --cacert "$D/claim1.json.ca" \
+  --resolve "kubernetes.default.svc.cluster.local:7443:127.0.0.1" \
+  https://kubernetes.default.svc.cluster.local:7443/version >"$D/dial.code" || true
+[ "$(cat "$D/dial.code")" = 200 ] || fail "a TLS dial with the claim's enroll.* did not reach the API ($(cat "$D/dial.code"))"
+python3 -c 'import json,sys;p=json.load(open(sys.argv[1]))["provision"];sys.exit(0 if p["enroll.authority"] and p["mqtt.authority"] else 1)' \
+  "$D/claim1.json" || fail "the claim hands out an empty authority"
+# The API's certificate names the address a board dials (an iPAddress SAN):
+# a client checking the address, not a name, verifies it too. A board's
+# tls checks `enroll.server_name`, a name, which it carries as well.
+(sleep 1; printf 'GET /version HTTP/1.0\r\n\r\n') | timeout 10 openssl s_client -connect 127.0.0.1:7443 \
+  -CAfile "$D/claim1.json.ca" -verify_ip 127.0.0.1 -verify_return_error -showcerts >"$D/api-ip.out" 2>&1 || true
+grep -q "Verify return code: 0" "$D/api-ip.out" \
+  || fail "the API's certificate did not verify as 127.0.0.1: $(grep -a 'verify\|error' "$D/api-ip.out" | head -3)"
+openssl x509 -in "$D/api-ip.out" -noout -ext subjectAltName 2>/dev/null >"$D/api-san.txt" || true
+grep -q "IP Address:127.0.0.1" "$D/api-san.txt" && grep -q "DNS:kubernetes.default.svc.cluster.local" "$D/api-san.txt" \
+  || fail "the API's certificate does not name both 127.0.0.1 and its name: $(cat "$D/api-san.txt")"
+status_holds workshop sensor-1 "st['mqtt']['broker'] == 'mqtts://127.0.0.1:18831'" \
+  || fail "the Device's status does not name the namespace's broker: $(head -c 600 "$D/st.json")"
+echo "   200 DeviceClaim: token $TID.<secret> (expires $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["expires"])' "$D/claim1.json")), the API dialled with its enroll.*; status.mqtt.broker mqtts://127.0.0.1:18831"
+echo "   the API's certificate: $(tail -1 "$D/api-san.txt" | sed 's/^ *//'), verified as 127.0.0.1"
 
 echo "== 3. the device's one request: its key certified =="
 openssl ecparam -name prime256v1 -genkey -noout -out "$D/dev.key" 2>/dev/null
@@ -261,7 +416,16 @@ assert {c["type"] for c in st["conditions"]} == {"Claimed", "CertificateValid"},
 PY
 [ -z "$(get /device-claim-of/workshop/sensor-1 | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')" ] \
   || fail "the redeemed token is still kept"
-echo "   Enrolled; keyFingerprint sha256:${FP:0:12}…; notAfter $END; the token emptied"
+status_holds workshop sensor-1 "abs(__import__('calendar').timegm(__import__('time').strptime(st.get('lastSeen','1970-01-01T00:00:00Z'), '%Y-%m-%dT%H:%M:%SZ')) - __import__('time').time()) < 120" \
+  || fail "the Device's status.lastSeen is not this enrollment's: $(head -c 600 "$D/st.json")"
+SEEN1="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["status"]["lastSeen"])' "$D/st.json")"
+CODE="$(api "$ADMIN" GET "$CLAIM")"
+[ "$CODE" = 200 ] || fail "the redeemed Device's claim answered $CODE: $(cat "$D/api.body")"
+cp "$D/api.body" "$D/claim2.json"
+claim_ok "$D/claim2.json" workshop sensor-1 "$DUID" "t/$OPAQUE/devices/sensor-1/" "" \
+  || fail "the redeemed Device's claim is not the contract's: $(head -c 600 "$D/claim2.json")"
+grep -q "${TOKEN#*.}" "$D/claim2.json" && fail "the redeemed Device's claim still carries its token"
+echo "   Enrolled; keyFingerprint sha256:${FP:0:12}…; notAfter $END; lastSeen $SEEN1; the token emptied, and the claim provisions the board without it"
 
 echo "== 7. the certificate's lifetime: asked from the Device, reported as issued =="
 # device_pki says so only when the authority issues another lifetime than asked.
@@ -283,7 +447,7 @@ leaf_of "$D/api.body" "$D/leaf_r.pem"
 openssl verify -CAfile "$D/ca.pem" "$D/leaf_r.pem" >/dev/null 2>&1 || fail "the re-enrolled certificate does not chain"
 cmp -s "$D/leaf.pem" "$D/leaf_r.pem" && fail "re-enrollment answered the old certificate"
 END_R="$(date -u -d "$(openssl x509 -in "$D/leaf_r.pem" -noout -enddate | cut -d= -f2)" +%Y-%m-%dT%H:%M:%SZ)"
-status_holds workshop sensor-1 "st['identity']['certificateNotAfter'] == '$END_R'" \
+status_holds workshop sensor-1 "st['identity']['certificateNotAfter'] == '$END_R' and st.get('lastSeen', '') >= '$SEEN1'" \
   || fail "the status does not follow the re-enrolled certificate: $(head -c 600 "$D/st.json")"
 openssl ecparam -name prime256v1 -genkey -noout -out "$D/other.key" 2>/dev/null
 renewal ren2 other.key
@@ -327,19 +491,26 @@ CODE="$(api "" POST "$CSRS" "$D/ren3.json")"
 grep -q revoked "$D/api.body" || fail "the refusal does not say revoked: $(cat "$D/api.body")"
 echo "   Revoked; its key's re-enrollment 403"
 
-echo "== 11. maxOffline: within it of expiry, re-enrolled; past it, refused =="
+echo "== 11. a host Device, claimed as a board is; maxOffline: within it of expiry, re-enrolled; past it, refused =="
 cat >"$D/short.json" <<'J'
 {"apiVersion":"nanocloud.io/v1","kind":"Device","metadata":{"name":"sensor-2","namespace":"workshop"},
- "spec":{"class":"pico2w","certificate":{"lifetime":"30s","maxOffline":"1h"}}}
+ "spec":{"class":"host","certificate":{"lifetime":"30s","maxOffline":"1h"}}}
 J
 k create --validate=false -f "$D/short.json" >/dev/null || fail "create sensor-2"
 T2=""
 for _ in $(seq 60); do
-  T2="$(get /device-claim-of/workshop/sensor-2 | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])' 2>/dev/null || true)"
-  [ -n "$T2" ] && [ -n "$(get "/device-claims/${T2%%.*}")" ] && break
+  CODE="$(api "$ADMIN" GET "$(claim_of workshop sensor-2)")"
+  if [ "$CODE" = 200 ]; then
+    T2="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["provision"].get("enroll.token",""))' "$D/api.body")"
+    [ -n "$T2" ] && break
+  fi
   sleep 0.5
 done
-[ -n "$T2" ] || fail "no token for sensor-2"
+[ -n "$T2" ] || fail "no claim for the host Device sensor-2 ($CODE): $(cat "$D/api.body")"
+cp "$D/api.body" "$D/claim3.json"
+claim_ok "$D/claim3.json" workshop sensor-2 "$(k -n workshop get device sensor-2 -o jsonpath='{.metadata.uid}')" \
+  "t/$OPAQUE/devices/sensor-2/" "$T2" || fail "the host Device's claim is not the contract's: $(head -c 600 "$D/claim3.json")"
+echo "   class host: claimed (200, its token in the claim)"
 csr s2 dev2.key "${T2%%.*}"
 CODE="$(api "$T2" POST "$CSRS" "$D/s2.json")"
 [ "$CODE" = 201 ] || fail "sensor-2's redemption answered $CODE: $(cat "$D/api.body")"

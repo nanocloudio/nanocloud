@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live E2E: image garbage collection (image_gc.plan, image_gcd.plan,
-# image_gcl.plan; fs_effect for the rootfs; the blob dropped through
+# image_gcl.plan; image_unpack's iu.remove for the rootfs tree; the blob dropped through
 # http_fetch).
 #
 #   1. two images pulled and run (app:v1 and app:v2, sharing a layer), and a
@@ -29,14 +29,13 @@ command -v fluxor >/dev/null || { echo "FAIL: fluxor CLI not on PATH"; exit 1; }
 sudo -n true 2>/dev/null || {
   [ "${NANOCLOUD_REQUIRE_E2E:-}" = 1 ] && { echo "FAIL: passwordless sudo unavailable"; exit 1; }
   echo "SKIP: passwordless sudo unavailable (the runtime runs as root)"; exit 0; }
-for m in http_fetch store_source store_effect decision workload_effect fs_effect; do
+for m in http_fetch store_source store_effect decision workload_effect image_effect; do
   [ -e "$MODULES_DIR/$m.fmod" ] || { echo "FAIL: missing $m.fmod (fluxor modules build --target bcm2712)"; exit 1; }
 done
 
 D="$(mktemp -d /tmp/nc-imggc-XXXXXX)"
 chmod 755 "$D"
 IP_SUDO=1
-export IP_ROOTFS="$D/rootfs"
 fail() { echo "FAIL: $1"; sudo -n grep -a 'ERROR' "$D/run.log" 2>/dev/null | tail -5 || true; exit 1; }
 . "$ROOT/scripts/support/image-plane.sh"
 cleanup() {
@@ -46,7 +45,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "== 1. two images sharing a layer, and one whose pull cannot finish =="
-mkdir -p "$D/reg" "$D/blobs" "$D/rootfs" "$D/l1/bin" "$D/l2/etc" "$D/l3/etc" "$D/l4/etc"
+mkdir -p "$D/reg" "$D/blobs" "$D/l1/bin" "$D/l2/etc" "$D/l3/etc" "$D/l4/etc"
 cat >"$D/hello.c" <<'EOF'
 #include <unistd.h>
 int main(void) { write(1, "hello-from-gc\n", 14); return 0; }
@@ -70,8 +69,6 @@ L4="$(sha256sum "$D/l4.tgz" | cut -d' ' -f1)"
 rm -f "$D/reg/$L4"   # the registry does not have app:v3's layer
 echo "   app:v1 ${V1:0:12}… (layers ${L1:0:12}…, ${L2:0:12}…), app:v2 ${V2:0:12}… (shares ${L1:0:12}…), app:v3 ${V3:0:12}… (its layer missing)"
 ip_registry "$PORT" "$D/reg.log"
-cp "$ROOT/packaging/debian/assemble-image.sh" "$D/assemble-image.sh"
-chmod 755 "$D/assemble-image.sh"
 ip_graph "$D/graph.yaml" "localhost:$PORT" "$D/blobs" '"kubernetes.io/arch":"arm64","kubernetes.io/os":"linux"' sandbox
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D" >/dev/null
 
@@ -89,7 +86,7 @@ gone() {
 }
 
 echo "== 2. both run; GC's limits allow every image: nothing is removed =="
-ip_put "/config/image" "script=$D/assemble-image.sh;rootfs=$D/rootfs;blobs=$D/blobs"
+ip_put "/config/image" "rootfs=$D/rootfs"
 pod u-a app:v1
 pod u-b app:v2
 pod u-c app:v3
@@ -105,7 +102,7 @@ echo "   app:v1 and app:v2 held, used by u-a and u-b; app:v3 still pulling"
 
 echo "== 3. u-a deleted, the limits lowered to one image: app:v1 goes, app:v2 and app:v3 stay =="
 ip_del /pod-specs/u-a
-ip_put "/config/image" "script=$D/assemble-image.sh;rootfs=$D/rootfs;blobs=$D/blobs;gc_high=1;gc_low=1;gc_min=1"
+ip_put "/config/image" "rootfs=$D/rootfs;gc_high=1;gc_low=1;gc_min=1"
 asked="$(grep -c "GET /v2/app/blobs/sha256:$L2" "$D/reg.log" || true)"
 ip_boot
 ip_wait 90 gone "$V1" || fail "app:v1 was not removed: manifest='$(ip_get "/image-manifests/$V1")' rootfs='$(ip_get "/image-rootfs/$V1")' gc='$(ip_keys /image-gc/ | tr '\n' ' ')' $(ip_get "/image-gc/$V1")"
@@ -118,7 +115,7 @@ ip_stop
   || fail "the request for app:v1 outlived it: '$(ip_get /image-digests/app+v1)'"
 [ -z "$(ip_keys /image-fetch-q/d-)" ] || fail "a drop row was left: $(ip_keys /image-fetch-q/d-)"
 have "$V2" || fail "app:v2, in use, was touched"
-[ "$(ip_get "/image-rootfs/$V2")" = "path=$D/rootfs/$V2;state=ready" ] || fail "app:v2's rootfs: '$(ip_get "/image-rootfs/$V2")'"
+[ "$(ip_get "/image-rootfs/$V2")" = "path=$D/rootfs/$V2;state=ready;code=0" ] || fail "app:v2's rootfs: '$(ip_get "/image-rootfs/$V2")'"
 [ -n "$(ip_get "/image-blobs/$L1")" ] && sudo -n test -f "$D/blobs/$L1" || fail "the layer app:v2 shares was dropped"
 [ -n "$(ip_get "/image-manifests/$V3")" ] || fail "app:v3, being pulled, was removed"
 sudo -n test -e /etc/hostname || fail "the host is touched (the rootfs walk followed a link)"
@@ -127,7 +124,7 @@ echo "   app:v2 (u-b's) and the layer it shares — kept; app:v3 (being pulled) 
 
 echo "== 4. a Pod asking for app:v1 again pulls it again and runs =="
 pod u-d app:v1
-ip_put "/config/image" "script=$D/assemble-image.sh;rootfs=$D/rootfs;blobs=$D/blobs"
+ip_put "/config/image" "rootfs=$D/rootfs"
 ip_boot
 ip_wait 90 done_ok u-d || fail "app:v1 did not run again: '$(ip_get /pod-lifecycle-status/u-d)' '$(ip_get "/image-rootfs/$V1")'"
 ip_stop

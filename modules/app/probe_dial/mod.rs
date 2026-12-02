@@ -1,11 +1,6 @@
 //! A container's httpGet and tcpSocket probes. See `manifest.toml` for the
 //! wire.
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -19,9 +14,11 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/argv.rs");
+pub mod argv {
+    include!("../_shared/argv.rs");
+}
+pub use argv::*;
 
-const CHAN_EINVAL: i32 = -22;
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
 const REC: usize = 8192;
@@ -88,10 +85,6 @@ fluxor_rt::module_facts! {
     state: State,
     records: [in 0 NET_IN_ACCEPTS_RECORD = NET_BUF, out 0 NET_OUT_MAX_RECORD = 3 + 2 + REQ],
 }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
@@ -590,7 +583,7 @@ unsafe fn take(sys: &SyscallTable, chan: i32, out: &mut [u8; REC]) -> Option<usi
         return None;
     }
     let pk = (sys.channel_peek)(chan, out.as_mut_ptr(), REC);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(chan, out.as_mut_ptr(), REC)
     } else if pk <= 0 {
         return None;

@@ -45,7 +45,7 @@ sudo -n true 2>/dev/null || skip "passwordless sudo unavailable (the node runs a
 D="$(mktemp -d /tmp/nc-podvol-XXXXXX)"
 chmod 755 "$D"
 STORE="$D/store"
-mkdir -p "$STORE" "$D/blobs" "$D/rootfs" "$D/owners" "$D/pods" "$D/pv/data" "$D/pv/other" "$D/pv/db-0" "$D/pv/db-1" "$D/mnt/pv/fsg"
+mkdir -p "$STORE" "$D/blobs" "$D/owners" "$D/pods" "$D/pv/data" "$D/pv/other" "$D/pv/db-0" "$D/pv/db-1" "$D/mnt/pv/fsg"
 nc_lattice_prepare "$STORE"
 . "$ROOT/scripts/support/workload-node.sh"
 . "$ROOT/scripts/support/pod-node.sh"
@@ -64,11 +64,9 @@ pn_probe_image probe app
 # or a StatefulSet's spec is kept small (their controllers carry it whole).
 pn_probe_image writer "" '["cat","/data/log","appendenv","/data/log","V","sleep","600"]'
 pn_probe_image db "" '["cat","/data/id","appendenv","/data/id","P","sleep","600"]'
-cp "$ROOT/packaging/debian/assemble-image.sh" "$D/assemble-image.sh"
-chmod 755 "$D/assemble-image.sh"
 wn_registry "$REG_PORT"
 wn_seed_identity
-put_text "/config/image" "script=$D/assemble-image.sh;rootfs=$D/rootfs;blobs=$D/blobs"
+put_text "/config/image" "rootfs=$D/rootfs"
 pn_render
 pn_run
 echo "   GET /version -> 200"

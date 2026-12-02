@@ -2,7 +2,7 @@
 # The authentication ladders fail CLOSED on a verdict nobody established.
 #
 # A verify record's `status` is kagi's `verify_err` as the wire carries it, and
-# kagi's OK is 0 — the errno convention, not this repo's number to choose. That
+# kagi's OK is 0 — the answer convention, not this repo's number to choose. That
 # is safe only because Chronicle never lets an ABSENT field read as 0: absence
 # is a type error that fails the decision (and a decoder cannot synthesize a
 # value for input that is not there — chronicle docs/conformance.md). This

@@ -18,13 +18,13 @@
 //
 // The object and namespace helpers reach the store through a [`Store`]: the
 // syscall table, and — while a module serves a record — that record's
-// [`Journal`]. A storage write may answer `EINPROGRESS`: taken, not yet
+// [`Journal`]. A storage write may answer `IN_PROGRESS`: taken, not yet
 // decided. The record is then held and served again next step, and the
 // journal answers that serve's calls as the first serve saw them, up to the
 // pending write, which is asked again exactly as it was first asked. So a
 // write is never made twice and a serve never sees its own write half-way.
 //
-// A storage READ may answer the contract's "not yet" (`EAGAIN`, or `EBUSY`
+// A storage READ may answer the contract's "not yet" (`RETRY`, or `BUSY`
 // from a provider whose slot is taken: [`not_yet`]) — the board's store
 // answers it while its device is busy with a write. That is never absence.
 // In a serve it holds the record exactly as a pending write does: the read
@@ -35,9 +35,9 @@
 // reaching the store, and the caller drops the pass and runs it again on a
 // later step.
 //
-// Any OTHER refusal but the contract's absence (`ENXIO`, or a file-backed
-// provider's `ENOENT`) is the provider's decision — `ENOSYS` from a graph
-// whose module lacks the contract, `EACCES`, `EINVAL`, `EIO` — and asking
+// Any OTHER refusal but the contract's absence (`NOT_FOUND`) is the
+// provider's decision — `UNKNOWN_OP` from a graph
+// whose module lacks the contract, `DENIED`, `INVALID`, `IO_FAILED` — and asking
 // again gets it again for ever. It is never waited on: the [`Store`]
 // remembers it ([`Store::refusal`]), every later call of the pass answers
 // without reaching the store, every write the pass would make is refused
@@ -79,15 +79,15 @@
 // file compile. Deleting one because the compiler called it unused is a build
 // break, not a cleanup.
 
-use abi::contracts::storage::object::{write_answer, WriteAnswer};
+pub use abi::contracts::storage::object::{write_answer, WriteAnswer};
 
-fn append(dst: &mut [u8], at: usize, src: &[u8]) -> usize {
+pub fn append(dst: &mut [u8], at: usize, src: &[u8]) -> usize {
     let n = src.len().min(dst.len().saturating_sub(at));
     dst[at..at + n].copy_from_slice(&src[..n]);
     at + n
 }
 
-fn last_seg(key: &[u8]) -> &[u8] {
+pub fn last_seg(key: &[u8]) -> &[u8] {
     match key.iter().rposition(|&b| b == b'/') {
         Some(i) => &key[i + 1..],
         None => key,
@@ -130,69 +130,61 @@ const J_PENDING: i64 = i64::MIN;
 
 /// One call a serve made and what it answered.
 #[derive(Clone, Copy)]
-struct JCall {
-    kind: u8,
+pub struct JCall {
+    pub kind: u8,
     /// FNV-1a of the key the call named, to tell a serve that has taken
     /// another path from the one recorded.
-    key: u32,
-    rc: i64,
-    off: u32,
-    len: u32,
+    pub key: u32,
+    pub rc: i64,
+    pub off: u32,
+    pub len: u32,
 }
-
-const JCALL_EMPTY: JCall = JCall {
-    kind: 0,
-    key: 0,
-    rc: 0,
-    off: 0,
-    len: 0,
-};
 
 /// The store calls of the record a module is serving, in the order its
 /// serve made them. Reset when a record is taken; kept while it is held.
-struct Journal {
-    calls: [JCall; JOURNAL_CALLS],
-    bytes: [u8; JOURNAL_BYTES],
+pub struct Journal {
+    pub calls: [JCall; JOURNAL_CALLS],
+    pub bytes: [u8; JOURNAL_BYTES],
     /// Calls recorded, and calls this serve has made so far.
-    n: u16,
-    at: u16,
-    used: u32,
-    /// A write of this serve is undecided, or a read answered `EAGAIN`:
+    pub n: u16,
+    pub at: u16,
+    pub used: u32,
+    /// A write of this serve is undecided, or a read answered `RETRY`:
     /// every later call of the serve answers without reaching the store,
     /// and the record is held.
-    stalled: bool,
+    pub stalled: bool,
     /// The serve outgrew the journal, or took another path than the one
     /// recorded: it cannot be served again faithfully, so it makes no
     /// further write and its record is answered as refused.
-    broken: bool,
-    /// A read of this serve was refused for good (an errno that is neither
+    pub broken: bool,
+    /// A read of this serve was refused for good (an answer that is neither
     /// absence nor "not yet"; 0: none): the serve makes no further call,
     /// its writes are refused unasked, and its record is answered as
     /// failed — never held for an answer that will not come.
-    refused: i32,
+    pub refused: i32,
     /// The serving module's refused reads, said rate-limited. Not reset with
     /// the record: the limit is the module's, across records.
-    nag: ReadNag,
+    pub nag: ReadNag,
     /// The table the kept pre-images are freed through (set by
     /// [`Store::serving`]).
-    sys: *const SyscallTable,
+    pub sys: *const SyscallTable,
     /// Pre-images kept for the replay: `(call, bytes, length)`, the call a
     /// whole read recorded; null when free.
-    kept: [(u16, *mut u8, u32); JOURNAL_KEPT],
+    pub kept: [(u16, *mut u8, u32); JOURNAL_KEPT],
 }
 
 impl Journal {
     /// A journal in module state, before its first record: nothing kept.
     /// A module calls it once, in `module_new` (its state is not assumed
     /// zeroed).
-    fn init(&mut self) {
+    pub fn init(&mut self) {
         self.sys = core::ptr::null();
         self.kept = [(0, core::ptr::null_mut(), 0); JOURNAL_KEPT];
         self.reset();
     }
 
     /// A journal for a record just taken.
-    fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.settle();
         self.n = 0;
         self.at = 0;
@@ -203,20 +195,20 @@ impl Journal {
     }
 
     /// A serve of the held record begins: its calls replay from the first.
-    fn begin(&mut self) {
+    pub fn begin(&mut self) {
         self.at = 0;
         self.stalled = false;
     }
 
     /// Whether this serve's record must be held (a write is undecided, or
     /// a read has to be asked again).
-    fn held(&self) -> bool {
+    pub fn held(&self) -> bool {
         self.stalled && !self.broken && self.refused == 0
     }
 
-    /// The errno a read of this serve was refused with for good, if one
+    /// The answer a read of this serve was refused with for good, if one
     /// was: its record is answered as failed.
-    fn refusal(&self) -> Option<i32> {
+    pub fn refusal(&self) -> Option<i32> {
         (self.refused != 0).then_some(self.refused)
     }
 
@@ -237,7 +229,7 @@ impl Journal {
 
     /// Record a live call and its answer, with `data` kept; false when
     /// there is no room (the journal is then broken).
-    fn record(&mut self, kind: u8, key: u32, rc: i64, data: &[&[u8]]) -> bool {
+    pub fn record(&mut self, kind: u8, key: u32, rc: i64, data: &[&[u8]]) -> bool {
         let len: usize = data.iter().map(|d| d.len()).sum();
         if self.n as usize >= JOURNAL_CALLS || self.used as usize + len > JOURNAL_BYTES {
             self.broken = true;
@@ -262,7 +254,7 @@ impl Journal {
         true
     }
 
-    fn data(&self, c: &JCall) -> &[u8] {
+    pub fn data(&self, c: &JCall) -> &[u8] {
         self.bytes
             .get(c.off as usize..(c.off + c.len) as usize)
             .unwrap_or(&[])
@@ -270,7 +262,7 @@ impl Journal {
 
     /// The record's pre-images freed: its serve is answered (or a new
     /// record taken). A module calls it once a serve is not held.
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         for k in self.kept.iter_mut() {
             if !k.1.is_null() {
                 // SAFETY: allocated through this table when kept.
@@ -292,7 +284,7 @@ impl Journal {
 
     /// Keep `p` (`n` bytes on the heap, now the journal's) as call `at`'s
     /// pre-image; false (the caller frees it) when every slot is taken.
-    fn keep(&mut self, at: u16, p: *mut u8, n: usize) -> bool {
+    pub fn keep(&mut self, at: u16, p: *mut u8, n: usize) -> bool {
         match self.kept.iter_mut().find(|k| k.1.is_null()) {
             Some(k) => {
                 *k = (at, p, n as u32);
@@ -303,7 +295,7 @@ impl Journal {
     }
 
     /// Whether a call must answer without reaching the store.
-    fn silent(&self) -> bool {
+    pub fn silent(&self) -> bool {
         self.stalled || self.broken || self.refused != 0
     }
 }
@@ -312,19 +304,19 @@ impl Journal {
 /// record it is serving (none outside a serve).
 ///
 /// One `Store` is one pass: a caller outside a serve makes a new one each
-/// step, and once a read through it has answered `EAGAIN` it is
+/// step, and once a read through it has answered `RETRY` it is
 /// [`waiting`](Store::waiting) for the rest of the pass — or, once one was
 /// refused for good, [`refused`](Store::refusal).
-struct Store {
-    sys: *const SyscallTable,
-    j: *mut Journal,
+pub struct Store {
+    pub sys: *const SyscallTable,
+    pub j: *mut Journal,
     /// Where this module's refused reads are counted ([`ReadNag`]): the
     /// journal's in a serve, the module state's outside one.
-    nag: *const ReadNag,
-    /// A read of this pass answered `EAGAIN`.
-    waited: core::cell::Cell<bool>,
-    /// A read of this pass was refused for good: its errno (0: none).
-    refused: core::cell::Cell<i32>,
+    pub nag: *const ReadNag,
+    /// A read of this pass answered `RETRY`.
+    pub waited: core::cell::Cell<bool>,
+    /// A read of this pass was refused for good: its answer (0: none).
+    pub refused: core::cell::Cell<i32>,
 }
 
 impl core::ops::Deref for Store {
@@ -338,7 +330,7 @@ impl core::ops::Deref for Store {
 impl Store {
     /// The store without a journal: every call goes to it. `nag` is the
     /// module state's: it outlives the pass.
-    fn plain(sys: &SyscallTable, nag: &ReadNag) -> Store {
+    pub fn plain(sys: &SyscallTable, nag: &ReadNag) -> Store {
         Store {
             sys,
             j: core::ptr::null_mut(),
@@ -349,7 +341,7 @@ impl Store {
     }
 
     /// The store as the record `j` journals sees it.
-    fn serving(sys: &SyscallTable, j: &mut Journal) -> Store {
+    pub fn serving(sys: &SyscallTable, j: &mut Journal) -> Store {
         let nag: *const ReadNag = &j.nag;
         j.sys = sys;
         Store {
@@ -361,30 +353,34 @@ impl Store {
         }
     }
 
-    fn table(&self) -> &SyscallTable {
+    pub fn table(&self) -> &SyscallTable {
         self
     }
 
-    fn nag(&self) -> &ReadNag {
+    pub fn nag(&self) -> &ReadNag {
         // SAFETY: the module state or journal it came from outlives the
         // `Store`.
         unsafe { &*self.nag }
     }
 
     /// Whether this pass has to be run again on a later step, deciding
-    /// nothing now: a read answered `EAGAIN`, or (in a serve) a write is
+    /// nothing now: a read answered `RETRY`, or (in a serve) a write is
     /// undecided. A pass refused for good ([`refusal`](Store::refusal)) is
     /// not waiting: it has failed. What the pass read since is not the store's answer —
     /// a read answers absent, a walk ends, a write answers `Pending` — so a
     /// caller that sees this drops what it concluded.
-    fn waiting(&self) -> bool {
+    pub fn waiting(&self) -> bool {
         // SAFETY: the journal, when there is one, outlives the `Store`.
         self.waited.get() || unsafe { self.j.as_ref() }.is_some_and(|j| j.held())
     }
 
     /// A read answered the contract's "not yet": the pass waits, and in a
     /// serve the record is held.
-    unsafe fn wait(&self) {
+    ///
+    /// # Safety
+    ///
+    /// The store's journal, when set, outlives the call.
+    pub unsafe fn wait(&self) {
         self.waited.set(true);
         if let Some(j) = self.j.as_mut() {
             j.stalled = true;
@@ -395,7 +391,11 @@ impl Store {
     /// of it reaches the store, its writes are refused unasked, and in a
     /// serve the record is answered as failed, not held. The first refusal
     /// is the one kept.
-    unsafe fn refuse(&self, rc: i32) {
+    ///
+    /// # Safety
+    ///
+    /// The store's journal, when set, outlives the call.
+    pub unsafe fn refuse(&self, rc: i32) {
         if self.refused.get() == 0 {
             self.refused.set(rc);
         }
@@ -406,11 +406,11 @@ impl Store {
         }
     }
 
-    /// The errno a read of this pass was refused with for good, if one
+    /// The answer a read of this pass was refused with for good, if one
     /// was. A caller that sees it answers a failure — never what the pass
     /// concluded, since every read after it answered without the store
     /// (absent, a walk ended short) and every write was refused.
-    fn refusal(&self) -> Option<i32> {
+    pub fn refusal(&self) -> Option<i32> {
         let r = self.refused.get();
         if r != 0 {
             return Some(r);
@@ -423,18 +423,22 @@ impl Store {
     /// [`waiting`](Store::waiting) (run it again later) or
     /// [`refused`](Store::refusal) (it has failed). A read that answered
     /// "nothing" in it is neither absence nor an empty listing.
-    fn stopped(&self) -> bool {
+    pub fn stopped(&self) -> bool {
         self.waiting() || self.refusal().is_some()
     }
 
     /// Whether a call must answer without reaching the store.
-    unsafe fn silent(&self) -> bool {
+    ///
+    /// # Safety
+    ///
+    /// The store's journal, when set, outlives the call.
+    pub unsafe fn silent(&self) -> bool {
         self.waited.get() || self.refused.get() != 0 || self.j.as_ref().is_some_and(|j| j.silent())
     }
 }
 
 /// FNV-1a over `key`.
-fn key_hash(key: &[u8]) -> u32 {
+pub fn key_hash(key: &[u8]) -> u32 {
     let mut h = 0x811c_9dc5u32;
     for &b in key {
         h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
@@ -443,7 +447,11 @@ fn key_hash(key: &[u8]) -> u32 {
 }
 
 /// The wall clock (Unix ms), as the serve first saw it.
-unsafe fn now_millis(sys: &Store) -> u64 {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn now_millis(sys: &Store) -> u64 {
     if let Some(j) = sys.j.as_mut() {
         if j.silent() {
             return 0;
@@ -460,7 +468,11 @@ unsafe fn now_millis(sys: &Store) -> u64 {
 
 /// The monotonic clock (ms), as the serve first saw it: a value built from
 /// it (a tomb's deadline) is built the same on the replay.
-unsafe fn mono_millis(sys: &Store) -> u64 {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn mono_millis(sys: &Store) -> u64 {
     if let Some(j) = sys.j.as_mut() {
         if j.silent() {
             return 0;
@@ -478,7 +490,11 @@ unsafe fn mono_millis(sys: &Store) -> u64 {
 /// Random bytes into `buf` (the platform's CSPRNG), as the serve first drew
 /// them: a value built from them (a uid, a generated name) is built the
 /// same on the replay. Zeros while the serve is silent.
-unsafe fn rand_fill(sys: &Store, buf: &mut [u8]) {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn rand_fill(sys: &Store, buf: &mut [u8]) {
     for b in buf.iter_mut() {
         *b = 0;
     }
@@ -503,7 +519,15 @@ unsafe fn rand_fill(sys: &Store, buf: &mut [u8]) {
 /// rendered), as the serve first drew them: `fill` writes them into `out`
 /// and answers their length; the replay answers the recorded bytes and does
 /// not call it. Empty while the serve is silent.
-unsafe fn drawn_bytes(sys: &Store, out: &mut [u8], fill: impl FnOnce(&mut [u8]) -> usize) -> usize {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn drawn_bytes(
+    sys: &Store,
+    out: &mut [u8],
+    fill: impl FnOnce(&mut [u8]) -> usize,
+) -> usize {
     if let Some(j) = sys.j.as_mut() {
         if j.silent() {
             return 0;
@@ -537,7 +561,11 @@ fn value_digest(v: &[u8]) -> u64 {
 /// False when absent — or when the pass is [`waiting`](Store::waiting) or
 /// [`refused`](Store::refusal), which the caller checks before acting on
 /// it.
-unsafe fn exists(sys: &Store, key: &[u8]) -> bool {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn exists(sys: &Store, key: &[u8]) -> bool {
     let kh = key_hash(key);
     if sys.silent() {
         return false;
@@ -580,24 +608,36 @@ unsafe fn exists_live(sys: &SyscallTable, nag: &ReadNag, key: &[u8]) -> Got<()> 
 }
 
 /// storage.object GET of `key` (`object::key` is its record): the read
-/// handle, or the provider's errno.
-unsafe fn obj_get(sys: &SyscallTable, key: &[u8]) -> i32 {
+/// handle, or the provider's answer.
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn obj_get(sys: &SyscallTable, key: &[u8]) -> i32 {
     let mut arg = [0u8; MAX_KEY + 2];
     let Some(n) = abi::contracts::storage::object::key::encode(&mut arg, key) else {
-        return abi::kernel_abi::errno::EINVAL;
+        return abi::kernel_abi::answer::INVALID;
     };
     (sys.provider_call)(-1, OBJ_GET, arg.as_mut_ptr(), n, core::ptr::null_mut(), 0)
 }
 
 /// storage.object RANGE_GET on read handle `h`: up to `len` bytes from
-/// `offset` into `dst`. The bytes read, or the provider's errno.
-unsafe fn obj_range(sys: &SyscallTable, h: i32, offset: u64, dst: *mut u8, len: usize) -> i32 {
+/// `offset` into `dst`. The bytes read, or the provider's answer.
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module, and `dst` is valid for writes of `len` bytes.
+pub unsafe fn obj_range(sys: &SyscallTable, h: i32, offset: u64, dst: *mut u8, len: usize) -> i32 {
     let mut arg = abi::contracts::storage::object::range_get::encode(offset);
     (sys.provider_call)(h, OBJ_RANGE_GET, arg.as_mut_ptr(), arg.len(), dst, len)
 }
 
 /// storage.object CLOSE of read handle `h`.
-unsafe fn obj_close(sys: &SyscallTable, h: i32) {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn obj_close(sys: &SyscallTable, h: i32) {
     (sys.provider_call)(
         h,
         OBJ_CLOSE,
@@ -612,7 +652,11 @@ unsafe fn obj_close(sys: &SyscallTable, h: i32) {
 /// length; `None` when absent — or when the pass is
 /// [`waiting`](Store::waiting) or [`refused`](Store::refusal), which the
 /// caller checks before acting on it.
-unsafe fn get_value(sys: &Store, key: &[u8], dst: &mut [u8]) -> Option<usize> {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn get_value(sys: &Store, key: &[u8], dst: &mut [u8]) -> Option<usize> {
     let kh = key_hash(key);
     if sys.silent() {
         return None;
@@ -653,7 +697,10 @@ unsafe fn get_value(sys: &Store, key: &[u8], dst: &mut [u8]) -> Option<usize> {
     got
 }
 
-unsafe fn get_value_live(
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn get_value_live(
     sys: &SyscallTable,
     nag: &ReadNag,
     key: &[u8],
@@ -676,7 +723,11 @@ unsafe fn get_value_live(
 /// [`refused`](Store::refusal), which the caller checks before acting on
 /// it. The revision is 0 when the provider
 /// gives the handle no fence.
-unsafe fn get_value_rev(sys: &Store, key: &[u8], dst: &mut [u8]) -> Option<(usize, u64)> {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn get_value_rev(sys: &Store, key: &[u8], dst: &mut [u8]) -> Option<(usize, u64)> {
     let kh = key_hash(key);
     if sys.silent() {
         return None;
@@ -813,7 +864,11 @@ unsafe fn get_live(
 /// its bytes: the replay hands out the pre-image kept for it (a key the
 /// serve wrote, [`keep_pre_images`]) or reads it live again, and a read
 /// that is not the one recorded breaks the journal (divergence).
-unsafe fn read_whole(sys: &Store, key: &[u8], max: usize) -> Option<(*mut u8, usize)> {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call. What it returns is on this module's heap, the caller's to free with `heap_free`.
+pub unsafe fn read_whole(sys: &Store, key: &[u8], max: usize) -> Option<(*mut u8, usize)> {
     let kh = key_hash(key);
     if sys.silent() {
         return None;
@@ -943,7 +998,10 @@ unsafe fn keep_pre_images(sys: &Store, j: &mut Journal, key: &[u8], kh: u32) -> 
     Got::Found(())
 }
 
-unsafe fn read_whole_live(
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module. What it returns is on this module's heap, the caller's to free with `heap_free`.
+pub unsafe fn read_whole_live(
     sys: &SyscallTable,
     nag: &ReadNag,
     key: &[u8],
@@ -959,7 +1017,11 @@ unsafe fn read_whole_live(
 
 /// [`read_whole_live`] with the revision its read handle observed
 /// ([`handle_rev`]; 0 when the provider gives none).
-unsafe fn read_whole_rev_live(
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module. What it returns is on this module's heap, the caller's to free with `heap_free`.
+pub unsafe fn read_whole_rev_live(
     sys: &SyscallTable,
     nag: &ReadNag,
     key: &[u8],
@@ -1006,7 +1068,11 @@ unsafe fn read_whole_rev_live(
 /// A key's store revision ([`head_rev`]), as the serve first saw it. `None`
 /// when absent — or when the pass is [`waiting`](Store::waiting) or
 /// [`refused`](Store::refusal).
-unsafe fn head(sys: &Store, key: &[u8]) -> Option<u64> {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn head(sys: &Store, key: &[u8]) -> Option<u64> {
     let kh = key_hash(key);
     if sys.silent() {
         return None;
@@ -1059,26 +1125,30 @@ unsafe fn head(sys: &Store, key: &[u8]) -> Option<u64> {
 // What a ring owes is a READ that starts after it: a rescan, or a `CHANGES`
 // read of the subscription. The module keeps that read owed (`dirty`,
 // `pending`) until a pass COMPLETES — not merely until one started. A pass
-// the store answered "not yet" (`EAGAIN`), `ENOMEM`, LOST or a refusal leaves
+// the store answered "not yet" (`RETRY`), `NO_MEMORY`, LOST or a refusal leaves
 // it owed and is run again on the module's timer: a coalesced ring is not
 // repeated, so a read dropped on a failure would wait for a change that may
 // never come. A `CHANGES` read made through its subscription's handle and
-// answered `EAGAIN` is rung again by the store once it can answer.
+// answered `RETRY` is rung again by the store once it can answer.
 
 /// storage.namespace SUBSCRIBE on `prefix`. `flags` bit 0
 /// (`subscribe::FLAG_RING_NOW`) rings it once at once. Returns the provider
 /// rc: a subscription handle, which the caller keeps and polls
 /// ([`store_rang`]); or the contract's "not yet" ([`not_yet`]) — no
 /// subscription was made, and the caller subscribes again on a later step —
-/// or a refusal (`ENOMEM`: the store's subscription capacity or this
+/// or a refusal (`NO_MEMORY`: the store's subscription capacity or this
 /// module's quota is spent), said at ERROR here; the caller then rescans on
 /// its timer.
-unsafe fn store_subscribe(sys: &SyscallTable, prefix: &[u8], flags: u8) -> i32 {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn store_subscribe(sys: &SyscallTable, prefix: &[u8], flags: u8) -> i32 {
     use abi::contracts::storage::namespace as ns;
     let mut arg = [0u8; ns::subscribe::ARG_MAX];
     let req = ns::subscribe::Request { prefix, flags };
     let Some(len) = ns::subscribe::encode(&mut arg, &req) else {
-        return abi::kernel_abi::errno::EINVAL;
+        return abi::kernel_abi::answer::INVALID;
     };
     let rc = (sys.provider_call)(
         -1,
@@ -1140,15 +1210,15 @@ unsafe fn store_subscribe(sys: &SyscallTable, prefix: &[u8], flags: u8) -> i32 {
 /// it watches, and the revision its feed rests at — where the read that
 /// takes its next ring starts.
 #[derive(Clone, Copy)]
-struct StoreSub {
-    h: i32,
-    at: u64,
-    plen: u16,
-    prefix: [u8; MAX_KEY],
+pub struct StoreSub {
+    pub h: i32,
+    pub at: u64,
+    pub plen: u16,
+    pub prefix: [u8; MAX_KEY],
 }
 
 impl StoreSub {
-    const NONE: StoreSub = StoreSub {
+    pub const NONE: StoreSub = StoreSub {
         h: -1,
         at: 0,
         plen: 0,
@@ -1156,7 +1226,7 @@ impl StoreSub {
     };
 
     /// The subscription `store_subscribe` answered `h` for on `prefix`.
-    fn new(h: i32, prefix: &[u8]) -> StoreSub {
+    pub fn new(h: i32, prefix: &[u8]) -> StoreSub {
         let mut s = StoreSub::NONE;
         let n = prefix.len().min(MAX_KEY);
         s.prefix[..n].copy_from_slice(&prefix[..n]);
@@ -1165,7 +1235,7 @@ impl StoreSub {
         s
     }
 
-    fn prefix(&self) -> &[u8] {
+    pub fn prefix(&self) -> &[u8] {
         self.prefix.get(..self.plen as usize).unwrap_or(&[])
     }
 }
@@ -1175,7 +1245,11 @@ impl StoreSub {
 /// the store rings a subscription once until it is read, so a ring not read
 /// would be the last. Returns how many rang: non-zero means a pass is owed,
 /// and it starts after the read.
-unsafe fn store_rang(sys: &SyscallTable, subs: &mut [StoreSub]) -> u32 {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn store_rang(sys: &SyscallTable, subs: &mut [StoreSub]) -> u32 {
     let mut rang = 0u32;
     for s in subs.iter_mut() {
         if s.h < 0 {
@@ -1204,7 +1278,7 @@ unsafe fn store_rang(sys: &SyscallTable, subs: &mut [StoreSub]) -> u32 {
 /// reads the prefix itself — only where the feed now rests: the page's
 /// `safe_rev`, or, on a page that says LOST (the rest point is one the store
 /// cannot answer from), the revision the page was read at. A read the store
-/// answers `EAGAIN` it rings again once it can answer.
+/// answers `RETRY` it rings again once it can answer.
 unsafe fn store_take_ring(sys: &SyscallTable, s: &mut StoreSub) {
     use abi::contracts::storage::namespace::changes;
     let token = changes::revision_token(s.at);
@@ -1232,8 +1306,8 @@ unsafe fn store_take_ring(sys: &SyscallTable, s: &mut StoreSub) {
 
 /// One `CHANGES` page read of `prefix` from `token` into `out`
 /// (`namespace::changes`) through `sub`: the subscription the read serves
-/// (the store rings it again after an `EAGAIN`), or -1. The byte count
-/// written, or a negative errno; `fence` receives the page's fence when the
+/// (the store rings it again after a `RETRY`), or -1. The byte count
+/// written, or a negative answer; `fence` receives the page's fence when the
 /// read answered one.
 unsafe fn store_changes_page(
     sys: &SyscallTable,
@@ -1247,7 +1321,7 @@ unsafe fn store_changes_page(
     let mut arg = [0u8; ns::changes::ARG_MAX];
     let req = ns::changes::Request { prefix, token };
     let Some(len) = ns::changes::encode_request(&mut arg, &req) else {
-        return abi::kernel_abi::errno::EINVAL;
+        return abi::kernel_abi::answer::INVALID;
     };
     let rc = (sys.provider_call)(
         if sub < 0 { -1 } else { sub },
@@ -1282,13 +1356,13 @@ unsafe fn store_changes_page(
 /// and ending the walk with `failed` set — never passed off as the end.
 ///
 /// A page the provider answers with the contract's "not yet" ([`not_yet`]:
-/// `EAGAIN`, `EBUSY`) ends nothing: `next` answers `None` with `pending`
+/// `RETRY`, `BUSY`) ends nothing: `next` answers `None` with `pending`
 /// set, the pass is [`waiting`](Store::waiting), and a walk kept to a later
 /// step resumes at the same cursor.
 ///
-/// A page refused otherwise is refused for good — `ENOSYS` from a module
-/// whose graph does not grant it `storage.namespace`, `EACCES`, `EINVAL`, or
-/// `ENOENT` for a namespace that is not there (a listing has no "absent"
+/// A page refused otherwise is refused for good — `UNKNOWN_OP` from a module
+/// whose graph does not grant it `storage.namespace`, `DENIED`, `INVALID`, or
+/// `NOT_FOUND` for a namespace that is not there (a listing has no "absent"
 /// key: a refused page is never the end, and never empty). Asked again it
 /// answers the same for ever, so it is never waited on: the walk ends with
 /// `failed` set, the pass is [`refused`](Store::refusal) (its writes are
@@ -1300,25 +1374,25 @@ unsafe fn store_changes_page(
 /// Usage:
 ///     let mut walk = ListWalk::new(PREFIX);
 ///     while let Some(key) = walk.next(sys) { ... }
-struct ListWalk {
-    prefix: [u8; MAX_KEY],
-    plen: usize,
-    page: [u8; LIST_PAGE],
-    n: usize,
-    rp: usize,
-    cursor: [u8; LIST_CURSOR],
-    clen: usize,
+pub struct ListWalk {
+    pub prefix: [u8; MAX_KEY],
+    pub plen: usize,
+    pub page: [u8; LIST_PAGE],
+    pub n: usize,
+    pub rp: usize,
+    pub cursor: [u8; LIST_CURSOR],
+    pub clen: usize,
     /// The provider has said the listing is complete (or the walk failed).
-    done: bool,
+    pub done: bool,
     /// Set when a page could not be parsed, or was refused for good (or the
     /// pass was already refused). Callers that must distinguish "no keys"
     /// from "could not list" read this after the walk.
-    failed: bool,
+    pub failed: bool,
     /// The next page has not been answered yet (the contract's "not yet",
     /// or the pass was already waiting): the walk stopped short of its end,
     /// at its cursor.
-    pending: bool,
-    started: bool,
+    pub pending: bool,
+    pub started: bool,
 }
 
 /// Bytes offered to one LIST call. Small on purpose: the page is stack-held
@@ -1331,7 +1405,7 @@ const LIST_PAGE: usize = 512;
 const LIST_CURSOR: usize = 255;
 
 impl ListWalk {
-    fn new(prefix: &[u8]) -> ListWalk {
+    pub fn new(prefix: &[u8]) -> ListWalk {
         let mut w = ListWalk {
             prefix: [0u8; MAX_KEY],
             plen: 0,
@@ -1446,7 +1520,7 @@ impl ListWalk {
             cursor: &self.cursor[..self.clen],
         };
         let Some(p) = list::encode_request(&mut larg, &req) else {
-            return abi::kernel_abi::errno::EINVAL;
+            return abi::kernel_abi::answer::INVALID;
         };
         (sys.provider_call)(
             -1,
@@ -1459,7 +1533,11 @@ impl ListWalk {
     }
 
     /// The next key, or None at the end of the listing.
-    unsafe fn next(&mut self, sys: &Store) -> Option<&[u8]> {
+    ///
+    /// # Safety
+    ///
+    /// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+    pub unsafe fn next(&mut self, sys: &Store) -> Option<&[u8]> {
         loop {
             if self.done {
                 return None;
@@ -1525,9 +1603,13 @@ impl ListWalk {
 
 /// Live key count under `prefix` — a full walk, counting. `Pending` when a
 /// page was not answered yet, `Refused` when the walk failed (a page refused
-/// for good, or one that could not be parsed: `EIO`): the count would be
+/// for good, or one that could not be parsed: `IO_FAILED`): the count would be
 /// short.
-unsafe fn list_count(sys: &Store, prefix: &[u8]) -> Got<usize> {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn list_count(sys: &Store, prefix: &[u8]) -> Got<usize> {
     let mut walk = ListWalk::new(prefix);
     let mut n = 0usize;
     while walk.next(sys).is_some() {
@@ -1536,63 +1618,63 @@ unsafe fn list_count(sys: &Store, prefix: &[u8]) -> Got<usize> {
     if walk.pending {
         Got::Pending
     } else if walk.failed {
-        Got::Refused(sys.refusal().unwrap_or(ERR_DIVERGED))
+        Got::Refused(sys.refusal().unwrap_or(abi::kernel_abi::answer::IO_FAILED))
     } else {
         Got::Found(n)
     }
 }
 
 /// storage.object DELETE `key` unconditionally.
-unsafe fn delete_value(sys: &Store, key: &[u8]) -> WriteAnswer {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn delete_value(sys: &Store, key: &[u8]) -> WriteAnswer {
     write(sys, key, None, PRE_ANY, 0)
 }
 
 /// storage.object PUT — write `key = value` unconditionally.
-unsafe fn put_value(sys: &Store, key: &[u8], value: &[u8]) -> WriteAnswer {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn put_value(sys: &Store, key: &[u8], value: &[u8]) -> WriteAnswer {
     write(sys, key, Some(value), PRE_ANY, 0)
 }
 
 /// Whether a write was decided and applied. Inside a serve a write still
 /// pending holds the record, so the serve's own reading of it does not
 /// matter; a caller outside one asks again on [`WriteAnswer::Pending`].
-fn done(a: WriteAnswer) -> bool {
+pub fn done(a: WriteAnswer) -> bool {
     a == WriteAnswer::Decided(0)
 }
 
-/// A write's answer as the errno-shaped code the conditional callers
-/// branch on; a pending write is `ERR_PENDING`, which none of them takes
+/// A write's answer as the answer-shaped code the conditional callers
+/// branch on; a pending write is `IN_PROGRESS`, which none of them takes
 /// for a lost precondition.
-fn code(a: WriteAnswer) -> i32 {
+pub fn code(a: WriteAnswer) -> i32 {
     match a {
         WriteAnswer::Decided(rc) => rc,
-        WriteAnswer::Pending => ERR_PENDING,
+        WriteAnswer::Pending => abi::kernel_abi::answer::IN_PROGRESS,
     }
 }
 
 /// Preconditions a write may carry, by the contract's discriminants
 /// (`storage::object::precondition`). Named here rather than in each module so
 /// a conditional write reads the same wherever it is issued.
-const PRE_ANY: u8 = 0;
-/// Apply only if the key does not exist; the provider answers `EEXIST` (-17).
-const PRE_ABSENT: u8 = 1;
-/// Apply only if the key is still at the given revision; `EAGAIN` (-11) if
+pub const PRE_ANY: u8 = 0;
+/// Apply only if the key does not exist; the provider answers `EXISTS` (-17).
+pub const PRE_ABSENT: u8 = 1;
+/// Apply only if the key is still at the given revision; `RETRY` (-11) if
 /// it moved — re-read and retry.
-const PRE_ETAG: u8 = 2;
-const ERR_EEXIST: i32 = -17;
-const ERR_EAGAIN: i32 = -11;
-/// `EINPROGRESS`: [`code`] of a write not yet decided.
-const ERR_PENDING: i32 = -36;
-/// `ENOSPC`: a write a serve's journal has no room to hold, refused unasked.
-const ERR_NO_ROOM: i32 = -28;
-/// `EIO`: a write of a serve that took another path than its record.
-const ERR_DIVERGED: i32 = -5;
+pub const PRE_ETAG: u8 = 2;
 
 /// What a write of a pass whose read was refused for good (`rc`) answers,
 /// unasked: the refusal — never one a conditional caller takes for a lost
-/// precondition (`EEXIST`, `EAGAIN`), which reads as "someone else won".
+/// precondition (`EXISTS`, `RETRY`), which reads as "someone else won".
 fn unasked(rc: i32) -> i32 {
-    if rc == ERR_EEXIST || rc == ERR_EAGAIN {
-        ERR_DIVERGED
+    if rc == abi::kernel_abi::answer::EXISTS || rc == abi::kernel_abi::answer::RETRY {
+        abi::kernel_abi::answer::IO_FAILED
     } else {
         rc
     }
@@ -1608,14 +1690,22 @@ fn etag_of(rev: u64) -> [u8; 32] {
 
 /// storage.object PUT under a precondition, evaluated by the provider at ONE
 /// linearization point — a HEAD-then-PUT is exactly the race the contract
-/// forbids. Decided: 0, `ERR_EEXIST` (ABSENT lost), `ERR_EAGAIN` (ETAG
-/// moved), or another negative errno.
-unsafe fn put_cond(sys: &Store, key: &[u8], value: &[u8], pre: u8, rev: u64) -> WriteAnswer {
+/// forbids. Decided: 0, `EXISTS` (ABSENT lost), `RETRY` (ETAG
+/// moved), or another negative answer.
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn put_cond(sys: &Store, key: &[u8], value: &[u8], pre: u8, rev: u64) -> WriteAnswer {
     write(sys, key, Some(value), pre, rev)
 }
 
 /// storage.object DELETE under a precondition. Same answers as [`put_cond`].
-unsafe fn delete_cond(sys: &Store, key: &[u8], pre: u8, rev: u64) -> WriteAnswer {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn delete_cond(sys: &Store, key: &[u8], pre: u8, rev: u64) -> WriteAnswer {
     write(sys, key, None, pre, rev)
 }
 
@@ -1629,7 +1719,17 @@ unsafe fn delete_cond(sys: &Store, key: &[u8], pre: u8, rev: u64) -> WriteAnswer
 /// replay must build the same value, which is checked, and is asked again
 /// with it — the provider identifies the write by its bytes, so it is the
 /// same write. Any other value is divergence, refused unasked.
-unsafe fn write(sys: &Store, key: &[u8], value: Option<&[u8]>, pre: u8, rev: u64) -> WriteAnswer {
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn write(
+    sys: &Store,
+    key: &[u8],
+    value: Option<&[u8]>,
+    pre: u8,
+    rev: u64,
+) -> WriteAnswer {
     let Some(j) = sys.j.as_mut() else {
         if let Some(rc) = sys.refusal() {
             // A read of this pass was refused for good: whatever led here is
@@ -1652,11 +1752,13 @@ unsafe fn write(sys: &Store, key: &[u8], value: Option<&[u8]>, pre: u8, rev: u64
         return WriteAnswer::Pending;
     }
     if j.broken {
-        return WriteAnswer::Decided(ERR_DIVERGED);
+        // IO_FAILED: a write of a serve that took another path than its
+        // record (divergence), refused unasked.
+        return WriteAnswer::Decided(abi::kernel_abi::answer::IO_FAILED);
     }
     let kh = key_hash(key);
     match j.replay(J_WRITE, kh) {
-        Err(()) => return WriteAnswer::Decided(ERR_DIVERGED),
+        Err(()) => return WriteAnswer::Decided(abi::kernel_abi::answer::IO_FAILED),
         Ok(Some(c)) if c.rc != J_PENDING => return WriteAnswer::Decided(c.rc as i32),
         Ok(Some(c)) => {
             // The write this record is held for, asked again as it was
@@ -1666,7 +1768,7 @@ unsafe fn write(sys: &Store, key: &[u8], value: Option<&[u8]>, pre: u8, rev: u64
             let d = j.data(&c);
             let (Some(&flags), Some(&p)) = (d.first(), d.get(1)) else {
                 j.broken = true;
-                return WriteAnswer::Decided(ERR_DIVERGED);
+                return WriteAnswer::Decided(abi::kernel_abi::answer::IO_FAILED);
             };
             let put = flags & W_PUT != 0;
             let r = u64::from_le_bytes(
@@ -1680,7 +1782,7 @@ unsafe fn write(sys: &Store, key: &[u8], value: Option<&[u8]>, pre: u8, rev: u64
                 .map_or(0, |b| u16::from_le_bytes(b) as usize);
             let (Some(k), Some(tail)) = (d.get(12..12 + kl), d.get(12 + kl..)) else {
                 j.broken = true;
-                return WriteAnswer::Decided(ERR_DIVERGED);
+                return WriteAnswer::Decided(abi::kernel_abi::answer::IO_FAILED);
             };
             let v: &[u8] = if flags & W_DIGEST == 0 {
                 tail
@@ -1694,7 +1796,7 @@ unsafe fn write(sys: &Store, key: &[u8], value: Option<&[u8]>, pre: u8, rev: u64
                         j.broken = true;
                         let m = b"[store] a held write replayed with another value - the serve DIVERGED, not asked";
                         dev_log(sys.table(), 1, m.as_ptr(), m.len());
-                        return WriteAnswer::Decided(ERR_DIVERGED);
+                        return WriteAnswer::Decided(abi::kernel_abi::answer::IO_FAILED);
                     }
                 }
             };
@@ -1726,7 +1828,8 @@ unsafe fn write(sys: &Store, key: &[u8], value: Option<&[u8]>, pre: u8, rev: u64
         j.broken = true;
         let m = b"[store] a serve outgrew its journal - its write REFUSED, not asked";
         dev_log(sys.table(), 1, m.as_ptr(), m.len());
-        return WriteAnswer::Decided(ERR_NO_ROOM);
+        // NO_SPACE: no room in the journal to hold it.
+        return WriteAnswer::Decided(abi::kernel_abi::answer::NO_SPACE);
     }
     // What this serve read whole of the key it now writes is kept: its
     // replay must see what it first read, not its own write.
@@ -1769,7 +1872,11 @@ unsafe fn write(sys: &Store, key: &[u8], value: Option<&[u8]>, pre: u8, rev: u64
 }
 
 /// The write itself: a PUT of `value`, or a DELETE.
-unsafe fn write_live(
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn write_live(
     sys: &SyscallTable,
     key: &[u8],
     value: Option<&[u8]>,
@@ -1828,13 +1935,13 @@ unsafe fn write_live(
 
 /// What a [`take_value`] answered.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Took {
+pub enum Took {
     /// Taken, by this take and no other: the value's length in `dst`.
     Taken(usize),
     /// Not there: never stored, or taken already (by any take).
     Absent,
     /// Not decided this step — a read waits (the contract's "not yet") or
-    /// a write is pending (`EINPROGRESS`). In a serve the record is held and
+    /// a write is pending (`IN_PROGRESS`). In a serve the record is held and
     /// served again; nothing may be answered from it, least of all "absent".
     Waiting,
     /// Not taken, and not known absent: the record kept moving under every
@@ -1871,7 +1978,11 @@ fn take_mark(nonce: &[u8; 16]) -> [u8; TAKE_MARK_LEN] {
 /// none — the clock and `salt` mixed. Drawn once per record, before its
 /// first serve, and kept while the record is held: every serve of one take
 /// must write and recognise the same claim.
-unsafe fn take_nonce(sys: &SyscallTable, salt: u64) -> [u8; 16] {
+///
+/// # Safety
+///
+/// `sys` is the syscall table the kernel handed this module.
+pub unsafe fn take_nonce(sys: &SyscallTable, salt: u64) -> [u8; 16] {
     const CSPRNG_FILL: u32 = abi::registry::kernel::RANDOM_FILL;
     let mut n = [0u8; 16];
     let rc = (sys.provider_call)(
@@ -1901,7 +2012,7 @@ unsafe fn take_nonce(sys: &SyscallTable, salt: u64) -> [u8; 16] {
 /// The value is read with its revision from one read, then CLAIMED: the
 /// record is replaced, conditional on that revision, by this take's mark
 /// ([`TAKE_MARK`] + `nonce`); only then is it deleted. A claim that lost
-/// its revision (`EAGAIN`) is read again: the take's own mark there means
+/// its revision (`RETRY`) is read again: the take's own mark there means
 /// its claim applied although its answer was lost (a store may answer a
 /// write asked again as a fresh one), another take's mark means that take
 /// has it, and the record changed means it is claimed again on its new
@@ -1917,7 +2028,11 @@ unsafe fn take_nonce(sys: &SyscallTable, salt: u64) -> [u8; 16] {
 ///
 /// `scratch` holds each read (at least as large as `dst`). Outside a serve
 /// the caller asks again on [`Took::Waiting`] with the same nonce.
-unsafe fn take_value(
+///
+/// # Safety
+///
+/// `sys` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn take_value(
     sys: &Store,
     key: &[u8],
     nonce: &[u8; 16],
@@ -1935,7 +2050,7 @@ unsafe fn take_value(
             if sys.waiting() {
                 return Took::Waiting;
             }
-            // Absent only as the store answers absence (`ENXIO`/`ENOENT`): a
+            // Absent only as the store answers absence (`NOT_FOUND`): a
             // record the read refused for itself (past `scratch`) is there,
             // and answering it absent would spend nothing and say "missing".
             let there = exists(sys, key);
@@ -1985,7 +2100,7 @@ unsafe fn take_value(
             WriteAnswer::Pending => return Took::Waiting,
             // Moved since it was read (or our own claim, its answer lost):
             // read again.
-            WriteAnswer::Decided(ERR_EAGAIN) => {}
+            WriteAnswer::Decided(abi::kernel_abi::answer::RETRY) => {}
             WriteAnswer::Decided(_) => return Took::Failed,
         }
     }
@@ -1996,7 +2111,7 @@ unsafe fn take_value(
 /// its answer was lost finds nothing there, which is done too.
 unsafe fn take_finish(sys: &Store, key: &[u8], len: usize) -> Took {
     match delete_value(sys, key) {
-        WriteAnswer::Decided(0 | -2 | -6) => Took::Taken(len),
+        WriteAnswer::Decided(0 | -2) => Took::Taken(len),
         WriteAnswer::Pending => Took::Waiting,
         WriteAnswer::Decided(_) => Took::Failed,
     }

@@ -37,7 +37,7 @@ fn jq_split<'a>(path: &'a [u8], segs: &mut [&'a [u8]; JQ_SEGS]) -> usize {
 }
 
 /// A plain dotted path: a subtree as its bytes, a scalar as its token.
-fn jq_plain<'a>(doc: &'a [u8], path: &[u8]) -> Option<&'a [u8]> {
+pub fn jq_plain<'a>(doc: &'a [u8], path: &[u8]) -> Option<&'a [u8]> {
     if path.is_empty() {
         return Some(doc);
     }
@@ -66,13 +66,9 @@ fn jq_esc(out: &mut [u8], mut at: usize, src: &[u8]) -> Option<usize> {
 
 /// Evaluate `query` over `doc` into `out`. `Some(len)` (possibly 0 — absent),
 /// or None when the answer does not fit `out`.
-#[allow(
-    clippy::manual_contains,
-    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
-)]
-fn jq(doc: &[u8], query: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn jq(doc: &[u8], query: &[u8], out: &mut [u8]) -> Option<usize> {
     let (query, modifier) = match query.iter().rposition(|&c| c == b'!') {
-        Some(i) if !query[i..].iter().any(|&c| c == b']') => (&query[..i], Some(&query[i + 1..])),
+        Some(i) if !fluxor_rt::has_byte(&query[i..], b']') => (&query[..i], Some(&query[i + 1..])),
         _ => (query, None),
     };
     let decode = |v: &[u8], buf: &mut [u8; 512]| -> usize {

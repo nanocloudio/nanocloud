@@ -1,6 +1,6 @@
 # Lattice as a workload image: a standalone key-value node speaking RESP —
 # redis_edge_anchor on the node's network through a lane of the Pod's own
-# (its `linux_net` wires), kv_request_router, the state machine with its disk
+# (its `node_net` wires), kv_request_router, the state machine with its disk
 # store and command log (`state_store: 1`, `command_log: 1`), and the TTL
 # clock: lattice's configs/single-minimal-disk-log.yaml, derived by
 # scripts/support/to-workload.py.
@@ -43,10 +43,10 @@ workloads:
       propose_wrap: 0
     type: ttl_scheduler
   wiring:
-  - from: linux_net.net_out
+  - from: node_net.net_out
     to: redis_edge_anchor.net_in
   - from: redis_edge_anchor.net_out
-    to: linux_net.net_in
+    to: node_net.net_in
   - from: redis_edge_anchor.kv_out
     to: kv_request_router.redis_in
   - from: kv_request_router.redis_out

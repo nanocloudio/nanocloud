@@ -11,9 +11,9 @@ composed graph the kernel admits, in the layout fluxor's one codec
             0 u16  owner_uid (16, zero: the kernel copies the CREATE header's
             identity in)  state_cap u32 = 0  buffer_cap u32 = 0
     order   u16 per module, the stepping order; zero pad to 4
-    module  entry_len u16 (20 + params)  flags u8 = 0  domain u8 = 0
-            name_hash u32 (FNV-1a of the type name)  step_deadline_us u32
-            burst_us u32  fault_policy u8  0 0 0  (zeros: the node's default
+    module  entry_len u32 (20 + params)  flags u8 = 0  domain u8 = 0
+            fault_policy u8 = 0  0  name_hash u32 (FNV-1a of the type name)
+            step_deadline_us u32  burst_us u32  (zeros: the node's default
             budget, skip)  params (the SDK TLV: FE 01 [len LE16]
             [tag len value]... FF 00 [extended entries])  zero pad to 4
     edge    from_kind u8  from_port u8  from_idx u16  to_kind u8  to_port u8
@@ -103,7 +103,7 @@ def module(spec: str) -> bytes:
             v, is_ext = value(val)
             (ext if is_ext else entries).append((int(tag), v))
     p = params_tlv(entries, ext) if entries or ext else b""
-    head = struct.pack("<HBBIIIB3x", MODULE_HEAD_LEN + len(p), 0, 0, name_hash(name), 0, 0, 0)
+    head = struct.pack("<IBBBxIII", MODULE_HEAD_LEN + len(p), 0, 0, 0, name_hash(name), 0, 0)
     return pad4(head + p)
 
 

@@ -41,7 +41,7 @@ fn pl_secs(v: Option<&[u8]>) -> Option<u64> {
 /// The grace a DELETE asks for in its body — a DeleteOptions'
 /// `gracePeriodSeconds`, or an Eviction's `deleteOptions.gracePeriodSeconds`
 /// — `None` when it states none.
-fn pl_asked(opts: &[u8]) -> Option<u64> {
+pub fn pl_asked(opts: &[u8]) -> Option<u64> {
     let first = opts.iter().position(|&c| !j_is_ws(c))?;
     if opts.get(first) != Some(&b'{') {
         return None;
@@ -53,7 +53,7 @@ fn pl_asked(opts: &[u8]) -> Option<u64> {
 /// The grace of the Pod `pod` itself: a delete already under way's
 /// (`metadata.deletionGracePeriodSeconds`), else its own
 /// `spec.terminationGracePeriodSeconds`, else the default.
-fn pl_own(pod: &[u8]) -> u64 {
+pub fn pl_own(pod: &[u8]) -> u64 {
     pl_secs(j_get2(pod, b"metadata", b"deletionGracePeriodSeconds"))
         .or_else(|| pl_secs(j_get2(pod, b"spec", b"terminationGracePeriodSeconds")))
         .unwrap_or(PL_GRACE_DEFAULT)
@@ -62,7 +62,7 @@ fn pl_own(pod: &[u8]) -> u64 {
 /// Whether a delete of `pod` may wait at all: it is scheduled, not
 /// terminal (Succeeded, Failed), and not graph-backed (a module subgraph has
 /// no SIGTERM window: its node tears it down at once).
-fn pl_waits(pod: &[u8]) -> bool {
+pub fn pl_waits(pod: &[u8]) -> bool {
     let node = j_get2(pod, b"spec", b"nodeName").unwrap_or(&[]);
     let phase = j_get2(pod, b"status", b"phase").unwrap_or(&[]);
     !node.is_empty()
@@ -78,7 +78,11 @@ fn pl_waits(pod: &[u8]) -> bool {
 /// when the store refused one for good (the pass has failed:
 /// [`Store::refusal`]); never "nothing runs" on a listing that did not
 /// complete.
-unsafe fn pl_live(st: &Store, node: &[u8], uid: &[u8]) -> Option<bool> {
+///
+/// # Safety
+///
+/// `st` is a pass's [`Store`]: its syscall table is the one the kernel handed this module, and its journal and nag, when set, outlive the call.
+pub unsafe fn pl_live(st: &Store, node: &[u8], uid: &[u8]) -> Option<bool> {
     let mut pre = [0u8; MAX_KEY];
     let mut n = append(&mut pre, 0, b"/~node/");
     n = append(&mut pre, n, node);
@@ -129,7 +133,7 @@ fn pl_days(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` for Unix ms, into `out`.
-fn pl_rfc3339(ms: u64, out: &mut [u8; 20]) {
+pub fn pl_rfc3339(ms: u64, out: &mut [u8; 20]) {
     let secs = ms / 1000;
     let days = (secs / 86_400) as i64;
     let sod = secs % 86_400;
@@ -162,7 +166,7 @@ fn pl_rfc3339(ms: u64, out: &mut [u8; 20]) {
 
 /// Unix ms of an RFC 3339 time (`YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`);
 /// `None` for anything else.
-fn pl_parse_time(t: &[u8]) -> Option<u64> {
+pub fn pl_parse_time(t: &[u8]) -> Option<u64> {
     let num = |a: usize, w: usize| -> Option<i64> {
         let mut v = 0i64;
         for k in 0..w {

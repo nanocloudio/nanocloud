@@ -147,7 +147,7 @@ def parts(path):
 # The kubelet's graph-pod slice, and its image resolution (pi_*); WN_KEEP
 # names more prefixes (`vb_`: a Pod's volumes, bound and lent).
 KEEP_PREFIX = ("pj_", "pl_", "pr_", "pi_") + tuple(os.environ.get("WN_KEEP", "").split())
-KEEP = {"wl", "owner_fs", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
+KEEP = {"wl", "linux_workload", "linux_volume", "owner_fs", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
 def kept(name): return name in KEEP or name.startswith(KEEP_PREFIX)
 blocks, pairs = parts(f"{root}/packaging/debian/fluxor-podlifecycle.yaml")
 kube_mods = "".join(b for b in blocks if kept(b.split()[2]))
@@ -160,6 +160,7 @@ iblocks, ipairs = parts(f"{root}/packaging/debian/fluxor-imagepull.yaml")
 img_mods = "".join(iblocks)
 img_mods = sub('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"', img_mods)
 img_mods = sub('dir: "/var/lib/nanocloud.io/image/blobs"', f'dir: "{blobs}"', img_mods)
+img_mods = sub('blobs: "/var/lib/nanocloud.io/image/blobs"', f'blobs: "{blobs}"', img_mods)
 if ca:
     # fetch <-> fetch_tls <-> linux_net, in place of fetch <-> linux_net.
     ipairs = [(a, b) for a, b in ipairs if not ({a.split(".")[0], b.split(".")[0]} == {"fetch", "linux_net"})]

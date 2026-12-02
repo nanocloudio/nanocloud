@@ -79,7 +79,7 @@ sudo -n true 2>/dev/null || skip "passwordless sudo unavailable (the node runs a
 D="$(mktemp -d /tmp/nc-podspec-XXXXXX)"
 chmod 755 "$D"
 STORE="$D/store"
-mkdir -p "$STORE" "$D/blobs" "$D/rootfs" "$D/owners" "$D/pods" "$D/host"
+mkdir -p "$STORE" "$D/blobs" "$D/owners" "$D/pods" "$D/host"
 nc_lattice_prepare "$STORE"
 . "$ROOT/scripts/support/workload-node.sh"
 . "$ROOT/scripts/support/pod-node.sh"
@@ -98,11 +98,9 @@ expect() { [ "$2" = "$3" ] || fail "$1:
 echo "== 1. images: the probe as app (1234:2345), and as root (no User) =="
 pn_probe_image probe app
 pn_probe_image rootprobe ""
-cp "$ROOT/packaging/debian/assemble-image.sh" "$D/assemble-image.sh"
-chmod 755 "$D/assemble-image.sh"
 wn_registry "$REG_PORT"
 wn_seed_identity
-put_text "/config/image" "script=$D/assemble-image.sh;rootfs=$D/rootfs;blobs=$D/blobs"
+put_text "/config/image" "rootfs=$D/rootfs"
 # node-1 with an address: its Pods' hostIP and podIP (they share its network).
 put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"conditions":[{"type":"Ready","status":"True"}],"addresses":[{"type":"InternalIP","address":"127.0.0.1"}],"allocatable":{"cpu":"4","memory":"4Gi"}}}'
 # The cluster DNS's address, as cluster_dns keeps it once it serves.

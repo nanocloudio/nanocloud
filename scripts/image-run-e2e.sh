@@ -28,9 +28,11 @@
 # PASS = pod reaches Succeeded and /sandbox-logs/ carries the binary's output,
 # with the whiteout applied in the assembled rootfs.
 #
-# Needs passwordless sudo (pivot_root/mknod): the RUNTIME runs under sudo,
-# exactly as the production node service does (root). Without it the suite
-# skips, and NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
+# Needs passwordless sudo: the RUNTIME is started as root, exactly as the
+# production node service starts it, so its spawner can give the workload
+# provider its privileges, and the node users (`sudo make node-users` in
+# fluxor). Without it the suite skips, and NANOCLOUD_REQUIRE_E2E=1 makes
+# that a failure.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -107,7 +109,7 @@ PY
 }
 
 echo "== 1. author two runnable images (static binaries + a whiteout) =="
-mkdir -p "$D/reg" "$D/blobcache" "$D/rootfs" "$D/l1/bin" "$D/l2/etc" "$D/l3/bin"
+mkdir -p "$D/reg" "$D/blobcache" "$D/l1/bin" "$D/l2/etc" "$D/l3/bin"
 cat > "$D/hello.c" <<'EOF'
 #include <unistd.h>
 int main(void) { write(1, "hello-from-image\n", 17); return 0; }
@@ -191,8 +193,6 @@ DCFG="$(sed -n 3p "$D/reg/digests.txt")"
 NCFG="$(sed -n 4p "$D/reg/digests.txt")"
 DMAN="$(sed -n 5p "$D/reg/digests.txt")"
 DMAN2="$(sed -n 6p "$D/reg/digests.txt")"
-cp "$ROOT/packaging/debian/assemble-image.sh" "$D/assemble-image.sh"
-chmod 755 "$D/assemble-image.sh"
 
 echo "== 2. start the registry stub (:$PORT) =="
 python3 - "$D/reg" "$PORT" >"$D/reg.log" 2>&1 <<'PY' &
@@ -307,7 +307,7 @@ echo "== 4. build config + module table; seed the image-backed pods =="
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D"
 # No `cmd=`: argv must come from the image config the pull brings.
 # Where assembly runs, for this test (the packaged paths otherwise).
-wal_put "/config/image" "script=$D/assemble-image.sh;rootfs=$D/rootfs;blobs=$D/blobcache"
+wal_put "/config/image" "rootfs=$D/rootfs"
 # A volume: a host directory, bound read-only into the container at /data.
 mkdir -p "$D/voldata" && echo "from-the-host" >"$D/voldata/note"
 wal_put "/volumes/data" "path=$D/voldata"
@@ -331,8 +331,11 @@ terminal() { # terminal <uid>: Succeeded / Failed / ""
   esac
 }
 run_until_done() { # run_until_done <uid>... — the graph (as root: pivot_root) until each terminates
+  local policy
+  policy="$(nc_root_runtime_flags "$D")" || fail "the node's policy did not apply"
+  # shellcheck disable=SC2086 # the flags are words
   sudo -n env FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
-    --image "$D/node.img" >>"$D/run.log" 2>&1 &
+    --image "$D/node.img" $policy >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   local i u left
   for i in $(seq 1 240); do
@@ -391,7 +394,7 @@ for dg in "$D1" "$D2"; do
 done
 echo "   blob cache: both layers digest-verified"
 rfs="$(wal_last "/image-rootfs/$DMAN")"
-[ "$rfs" = "path=$D/rootfs/$DMAN;state=ready" ] || fail "rootfs record wrong: '$rfs'"
+[ "$rfs" = "path=$D/rootfs/$DMAN;state=ready;code=0" ] || fail "rootfs record wrong: '$rfs'"
 sudo -n test -x "$D/rootfs/$DMAN/bin/hello-static" || fail "assembled rootfs missing the binary"
 sudo -n test -f "$D/rootfs/$DMAN/etc/tag" || fail "assembled rootfs missing layer2 file"
 sudo -n test -e "$D/rootfs/$DMAN/marker" && fail "whiteout NOT applied (marker survived)"
@@ -400,11 +403,9 @@ ran pod-img-1 "$DMAN" hello-from-image
 echo "   container ran: logs carry 'hello-from-image'"
 [ "$(wal_last /volume-binds/pod-img-1/0)" = "$D/voldata:/data:ro" ] || fail "volume bind row: '$(wal_last /volume-binds/pod-img-1/0)'"
 echo "   volume: $D/voldata bound read-only at /data (the pod ran with it)"
-asm="$(wal_last "/sandbox-status/img-asm-$DMAN")"
-case "$asm" in
-  *destroyed*|*exited*) echo "   assembly job torn down ($asm)" ;;
-  *) fail "assembly job not cleaned up: '$asm'" ;;
-esac
+# Assembled by image_unpack, not a job: no sandbox was made for it.
+[ -z "$(wal_last "/sandboxes/img-asm-$DMAN")" ] || fail "an assembly sandbox was made: '$(wal_last "/sandboxes/img-asm-$DMAN")'"
+echo "   assembled by image_unpack (no job, no sandbox)"
 
 echo "== 7. a tag change runs the other image: v1 and v2, different Entrypoints =="
 ran pod-v1 "$DMAN" hello-from-image

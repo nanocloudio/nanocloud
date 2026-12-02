@@ -220,6 +220,10 @@ s = s.replace("    port: 7446\n", f"    port: {kagi}\n")
 s = s.replace('    device_key_label: "nanocloud/device"\n',
               f'    device_key_label: "nanocloud/device"\n    nbd_port_base: {nbd}\n    nbd_index_base: {idx}\n'
               '    clock_unchecked: 1\n')
+# The devices volume_host publishes on, from this run's index, declared node
+# volumes to the volume provider.
+s = s.replace('    node_volumes: "/dev/nbd0,/dev/nbd1,/dev/nbd2,/dev/nbd3"\n',
+              '    node_volumes: "' + ",".join(f"/dev/nbd{int(idx) + i}" for i in range(4)) + '"\n')
 mods, wiring = s.split("\nwiring:\n")
 if who == "plane":
     # The driver's door into the store (MERGE rows, as an operator or the
@@ -301,11 +305,12 @@ if [ -n "$NODE_HOST" ]; then
 fi
 run_node() {
   # The ssh session (or the local sudo) is the runtime's parent: NODE_PID
-  # waits on it.
+  # waits on it. Started as root, the runtime drops to a service identity
+  # once its spawner is up: the owner of its work directory there.
   on_node "cd $D/node-a && exec env FLUXOR_SEAL_KEY=$SEAL \
     PATH=/usr/sbin:/sbin:/usr/bin:/bin FLUXOR_LOG=${NC_LOG:-info} \
     $NODE_RUNTIME --image $D/node-a/node.img \
-    --mount-root $D/mnt --proc-allow blkid,mkfs,fsck,nbd-client,blockdev \
+    --mount-root $D/mnt --tree-root $D/trees --service-user \$(stat -c %u:%g $D/node-a) \
     >> $D/node-a/run.log 2>&1 < /dev/null" < /dev/null &
   NODE_PID=$!
 }

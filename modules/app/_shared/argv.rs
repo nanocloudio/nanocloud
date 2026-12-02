@@ -10,16 +10,16 @@
 /// bounds through the record and the reader splits on whitespace and
 /// unescapes each token. Writes nothing past `out`; [`ArgvOut::len`] is 0
 /// when the argv did not fit, so a truncated command is never rendered.
-struct ArgvOut<'a> {
-    out: &'a mut [u8],
-    o: usize,
+pub struct ArgvOut<'a> {
+    pub out: &'a mut [u8],
+    pub o: usize,
     /// Bytes written to the current token.
-    tok: usize,
-    full: bool,
+    pub tok: usize,
+    pub full: bool,
 }
 
 impl<'a> ArgvOut<'a> {
-    fn new(out: &'a mut [u8]) -> Self {
+    pub fn new(out: &'a mut [u8]) -> Self {
         ArgvOut {
             out,
             o: 0,
@@ -28,7 +28,7 @@ impl<'a> ArgvOut<'a> {
         }
     }
 
-    fn put(&mut self, b: u8) {
+    pub fn put(&mut self, b: u8) {
         match self.out.get_mut(self.o) {
             Some(slot) => {
                 *slot = b;
@@ -38,7 +38,7 @@ impl<'a> ArgvOut<'a> {
         }
     }
 
-    fn byte(&mut self, b: u8) {
+    pub fn byte(&mut self, b: u8) {
         if self.tok == 0 && self.o > 0 {
             self.put(b' ');
         }
@@ -55,11 +55,16 @@ impl<'a> ArgvOut<'a> {
 
     /// End the current token. An empty token cannot be carried by a
     /// whitespace-split argv; it is dropped.
-    fn next_token(&mut self) {
+    pub fn next_token(&mut self) {
         self.tok = 0;
     }
 
-    fn len(&self) -> usize {
+    /// Whether it holds nothing ([`len`](Self::len) is 0).
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn len(&self) -> usize {
         if self.full {
             0
         } else {
@@ -69,7 +74,7 @@ impl<'a> ArgvOut<'a> {
 }
 
 /// A hex digit's value.
-fn argv_hex(c: u8) -> Option<u8> {
+pub fn argv_hex(c: u8) -> Option<u8> {
     match c {
         b'0'..=b'9' => Some(c - b'0'),
         b'a'..=b'f' => Some(c - b'a' + 10),
@@ -80,7 +85,7 @@ fn argv_hex(c: u8) -> Option<u8> {
 
 /// Decode one token of a record's argv into `out`: `%XX` is the byte it
 /// names, anything else itself. `None` when `out` cannot hold it.
-fn argv_decode(tok: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn argv_decode(tok: &[u8], out: &mut [u8]) -> Option<usize> {
     let mut o = 0usize;
     let mut i = 0usize;
     while i < tok.len() {
@@ -99,7 +104,7 @@ fn argv_decode(tok: &[u8], out: &mut [u8]) -> Option<usize> {
 }
 
 /// A record's argv split into its (still encoded) tokens.
-fn argv_tokens(cmd: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub fn argv_tokens(cmd: &[u8]) -> impl Iterator<Item = &[u8]> {
     cmd.split(|&c| c == b' ' || c == b'\t' || c == b'\n')
         .filter(|t| !t.is_empty())
 }

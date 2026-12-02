@@ -1,4 +1,4 @@
-name = "node_net"
+name = "node_routes"
 version = "0.1.0"
 description = "The node's own segment, its peer routes and the load-balancer addresses it answers for, written to net.route as its one writer, with what took effect stated"
 type = "Transformer"
@@ -67,7 +67,7 @@ hardware_targets = ["bcm2712", "linux"]
 #
 # With `graph_pods = 1` (a runtime that attaches its module workloads to the
 # segment: bare metal), its graph-backed Pods (/metal-sandboxes/) are given
-# addresses too: node_net asks for each (`/ipam-request/<uid>`, as
+# addresses too: node_routes asks for each (`/ipam-request/<uid>`, as
 # pod_resolve does for a container Pod), and /sandbox-net says `graph=1`, so
 # their CREATE waits for the lease (sandbox.plan `mspec`).
 #
@@ -77,8 +77,8 @@ hardware_targets = ["bcm2712", "linux"]
 # destroyed): the request, then its lease (a lease of the node's CIDR left
 # with no request) — what frees the address (ipam_pod_release).
 #
-# A store write the store answers EINPROGRESS is asked again, byte-identical,
-# before anything else; a read answered EAGAIN drops the pass and runs it
+# A store write the store answers IN_PROGRESS is asked again, byte-identical,
+# before anything else; a read answered RETRY drops the pass and runs it
 # again.
 #
 # Parameters:
@@ -102,7 +102,7 @@ content_type = "OctetStream"
 # An address controller on this node — any module that moves the node's
 # load-balancer addresses between nodes (optional, both wired or neither):
 # Fluxor's `addr_ctl` contract (contracts/net/identity.rs) — ADDR_ADD
-# (disarmed), ADDR_ARM and ADDR_FENCE under the install token node_net
+# (disarmed), ADDR_ARM and ADDR_FENCE under the install token node_routes
 # mints, ADDR_DEL — realised over the HOLD table, answered on `addr_evt`
 # (MSG_ADDR_ADDED/ARMED/FENCED/REFUSED; a fence's cutoff is the hand-off to
 # the host provider). See HOLD below for how an address moves between the
@@ -111,7 +111,7 @@ content_type = "OctetStream"
 # Named `vip_ctl`/`vip_evt`, not `addr_ctl`/`addr_evt`: on a workload node
 # Fluxor keeps the network stack's `addr_ctl` to one writer (the kernel's
 # workload identities) and refuses any edge into a port of that name. This
-# is not that ring: node_net realises the controller's frames as net.route
+# is not that ring: node_routes realises the controller's frames as net.route
 # HOLD rows itself, which is the path that rule asks for.
 [[ports]]
 name = "vip_ctl"

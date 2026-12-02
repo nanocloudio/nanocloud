@@ -10,7 +10,7 @@
 # tag of its `nanocloud/owner-key` over the owner's uid), and once the
 # CREATE answers writes it on the lane (`workload::LANE [k, FROM_CALLER]`),
 # before START. Until the key arrives the vault answers every labelled op
-# EAGAIN; owner_key_probe (modules/fixtures) asks it for a labelled key every
+# RETRY; owner_key_probe (modules/fixtures) asks it for a labelled key every
 # step and logs `[okp] ready` once it is served.
 #
 # A graph not built as a workload's — encoded by hand, its owner-sealed vault
@@ -84,10 +84,13 @@ assert b[:4] == b"FLXG", b[:4]
 mods, edges = struct.unpack_from("<HH", b, 6)
 p = 36 + 2 * mods
 p += (-p) % 4
+# A module record (fluxor_contracts::graph): [len u32][flags u8][domain u8]
+# [fault_policy u8][0][name_hash u32][step_deadline_us u32][burst_us u32]
+# then its params, aligned to 4.
 hashes = []
 for _ in range(mods):
-    n = struct.unpack_from("<H", b, p)[0]
-    hashes.append(struct.unpack_from("<I", b, p + 4)[0])
+    n = struct.unpack_from("<I", b, p)[0]
+    hashes.append(struct.unpack_from("<I", b, p + 8)[0])
     p += n + (-n) % 4
 def fnv(s):
     h = 0x811c9dc5
@@ -127,7 +130,7 @@ store_put "/pod-specs/ok-bare" "graph=bare;desired=running;restart=never;grace=0
 
 echo "== 4. run =="
 FLUXOR_LOG="${FLUXOR_LOG:-info}" timeout 8 "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" >"$D/run.log" 2>&1 || true
+  --image "$D/node.img" $(nc_node_roots "$D") >"$D/run.log" 2>&1 || true
 
 echo "== 5. verify =="
 st="$(store_last /sandbox-status/ok-key)"

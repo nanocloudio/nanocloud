@@ -77,15 +77,15 @@ const BEGIN_TRIES: u8 = 8;
 
 pub struct LoamOp {
     pub job: Job,
-    root: [u8; KEY_CAP],
-    root_len: u8,
-    path: [u8; KEY_CAP],
-    path_len: u8,
+    pub root: [u8; KEY_CAP],
+    pub root_len: u8,
+    pub path: [u8; KEY_CAP],
+    pub path_len: u8,
     /// `Bind`: the root and path whose committed root is bound.
-    src_root: [u8; KEY_CAP],
-    src_root_len: u8,
-    src_path: [u8; KEY_CAP],
-    src_path_len: u8,
+    pub src_root: [u8; KEY_CAP],
+    pub src_root_len: u8,
+    pub src_path: [u8; KEY_CAP],
+    pub src_path_len: u8,
     pub holder: [u8; 16],
     pub ttl_ms: u32,
     /// The fence the lease answered (Acquire), or the one renewed under.
@@ -100,13 +100,13 @@ pub struct LoamOp {
     pub revision: u64,
     /// `Bind`: the root bound; `Create`: the new root.
     pub digest: [u8; 32],
-    step: u8,
-    cid: u32,
-    sent_at: i64,
-    tries: u8,
+    pub step: u8,
+    pub cid: u32,
+    pub sent_at: i64,
+    pub tries: u8,
     /// The code a job that failed after taking its lease reports once the
     /// lease is released.
-    pending: Code,
+    pub pending: Code,
 }
 
 impl LoamOp {
@@ -179,16 +179,16 @@ impl LoamOp {
         self.step == S_DONE
     }
 
-    fn root(&self) -> &[u8] {
+    pub fn root(&self) -> &[u8] {
         &self.root[..self.root_len as usize]
     }
-    fn path(&self) -> &[u8] {
+    pub fn path(&self) -> &[u8] {
         &self.path[..self.path_len as usize]
     }
-    fn src_root(&self) -> &[u8] {
+    pub fn src_root(&self) -> &[u8] {
         &self.src_root[..self.src_root_len as usize]
     }
-    fn src_path(&self) -> &[u8] {
+    pub fn src_path(&self) -> &[u8] {
         &self.src_path[..self.src_path_len as usize]
     }
 
@@ -300,7 +300,7 @@ impl LoamOp {
 
     /// A failure: once a job holds its lease it releases it first, and then
     /// reports.
-    fn fail(&mut self, code: Code) -> Progress {
+    pub fn fail(&mut self, code: Code) -> Progress {
         let holds = matches!(self.job, Job::Create | Job::Delete | Job::Bind)
             && matches!(self.step, S_BEGIN | S_PAGE | S_COMMIT | S_DELETE);
         if holds {

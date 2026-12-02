@@ -2,7 +2,7 @@
 #
 # The board must provide a control-plane store, and that is not incidental:
 # every source SUBSCRIBEs a prefix and every effect PUTs a key, so a target
-# registering neither `storage.object` nor `storage.namespace` answers ENOSYS
+# registering neither `storage.object` nor `storage.namespace` answers UNKNOWN_OP
 # and the whole chain sits idle without an error anyone would see.
 #
 # A ReplicaSet is seeded into the store; the `rs_` chain — the same nodes and

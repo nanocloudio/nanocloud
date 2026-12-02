@@ -4,14 +4,11 @@
 //! See `manifest.toml` for the record layouts. The chains decide what happens
 //! to a sandbox; this performs the op, keeps the one thing that cannot live in
 //! the store — the live workload handles — and reports what it observes:
-//! lifecycle transitions (WAIT), output (READ), exec results and PTY traffic.
+//! lifecycle transitions (WAIT), and, for a host process, its output, exec
+//! results and PTY traffic, which are sessions on the host's workload
+//! provider's lane (`host_process::session`).
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -26,15 +23,29 @@ use fluxor_contracts::graph::{self as cgraph, Endpoint};
 use fluxor_contracts::params_tlv;
 
 use fluxor_rt::*;
-include!("../_shared/argv.rs");
+pub mod argv {
+    include!("../_shared/argv.rs");
+}
+pub use argv::*;
 // `Got`, `refused` and the rate-limited `ReadNag` of every store read.
 const MAX_KEY: usize = 256;
-include!("../_shared/head_rev.rs");
+pub mod head_rev {
+    use super::*;
+    include!("../_shared/head_rev.rs");
+}
 use fluxor_sdk::crypto::sha256::*;
+pub use head_rev::*;
 // The moment a run starts, as a record keeps one (`mo_now`).
-include!("../_shared/moment.rs");
+pub mod moment {
+    use super::*;
+    include!("../_shared/moment.rs");
+}
+pub use moment::*;
 // A Graph object's `spec.endpoints`, read where its flxa is.
-include!("../_shared/json.rs");
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
 
 const WL_CREATE: u32 = abi::registry::workload::CREATE;
 const WL_START: u32 = abi::registry::workload::START;
@@ -44,16 +55,38 @@ const WL_DESTROY: u32 = abi::registry::workload::DESTROY;
 const WL_PAUSE: u32 = abi::registry::workload::PAUSE;
 const WL_RESUME: u32 = abi::registry::workload::RESUME;
 const WL_CAPS: u32 = abi::registry::workload::CAPS;
-const WL_READ: u32 = abi::registry::host_process::READ;
-const WL_EXEC: u32 = abi::registry::host_process::EXEC;
-const WL_TTY_OPEN: u32 = abi::registry::host_process::TTY_OPEN;
-const WL_TTY_STEP: u32 = abi::registry::host_process::TTY_STEP;
-const WL_TTY_CLOSE: u32 = abi::registry::host_process::TTY_CLOSE;
+/// The name a host's workload provider (`linux_workload`) is bound by, for
+/// `workload` and for `host_process`'s CAPS (`kernel::BIND` NAME). A graph
+/// or pack workload is the kernel's own backend's (handle -1).
+const HOST_PROVIDER: &[u8] = b"host";
+/// A host process's sessions: its own output, a command, a terminal, as
+/// records on the workload provider's lane (`sess_out` down, `sess_in` up).
+use abi::platform::linux::host_process::session as hs;
+/// The largest session record either way: its frame head, the session
+/// number and one `OUTPUT` at most.
+const SESS_REC: usize = hs::FRAME_HDR + 4 + hs::OUTPUT_MAX;
+/// The largest session record this module writes: an `OPEN` with its
+/// command, or an `INPUT` of a terminal's queued bytes.
+const SESS_OUT_REC: usize = hs::FRAME_HDR + hs::OPEN_HEAD + CMD_MAX;
+/// A command or terminal command line at most.
+const CMD_MAX: usize = 1024;
+/// Commands and terminals open at once.
+const MAX_SESS: usize = MAX_TTY + 4;
+/// The carried context of the op that opened a session (fields 30..39 and
+/// 254), kept as a record of its own for the event that ends it.
+const CARRY_MAX: usize = 2048;
+/// The most of a session's output one event carries.
+const OUT_CHUNK: usize = 4096;
+/// Session records read from the lane in one step at most.
+const SESS_READS: usize = 8;
+/// The lane's ports: `sess_in` (input 7), `sess_out` (output 3).
+const SESS_IN: u8 = 7;
+const SESS_OUT: u8 = 3;
 
 const CAPS_OP_SIGNAL: u32 = abi::contracts::workload::caps::SIGNAL;
 const CAPS_OP_PAUSE: u32 = abi::contracts::workload::caps::PAUSE;
-const SIG_TERM: u32 = 1;
-const SIG_KILL: u32 = 2;
+const SIG_TERM: u32 = wl::SIG_TERM;
+const SIG_KILL: u32 = wl::SIG_KILL;
 
 const WL_CREATE_HEADER: usize = wl::CREATE_HEADER_SIZE;
 /// The node's owner facts (`workload::OWNERS`): where a new workload's owner
@@ -65,12 +98,9 @@ const WL_OWNERS: u32 = abi::registry::workload::OWNERS;
 const OWNERS_BUF: usize = wl::owners::HEADER_LEN + wl::owners::RECORD_LEN * 2 * MAX_SB;
 /// The workload an identity names (a caller that lost its handle).
 const WL_LOOKUP: u32 = abi::registry::workload::LOOKUP;
-const WL_EINPROGRESS: i32 = -36;
-const WL_EEXIST: i32 = -17;
-const WL_ENOENT: i32 = -2;
 /// `LOOKUP` answered, `DESTROY` by identity served.
 const CAPS_OP_LOOKUP: u32 = abi::contracts::workload::caps::LOOKUP;
-/// A CREATE the kernel says is live (`EEXIST`) but `LOOKUP` cannot find is
+/// A CREATE the kernel says is live (`EXISTS`) but `LOOKUP` cannot find is
 /// asked again this many times before it is reported failed.
 const CREATE_EEXIST_RETRIES: u8 = 8;
 const POSTURE_SHARED: u8 = 0;
@@ -116,6 +146,10 @@ const MANIFESTS_PREFIX: &[u8] = b"/image-manifests/";
 /// /image-config/<pack>: a workload image's config as image.plan records it,
 /// the endpoints it listens on as aligned `protocols=` / `ports=` lists.
 const CONFIGS_PREFIX: &[u8] = b"/image-config/";
+/// /pod-specs/<id>: a graph Pod's node record (pod_resolve's), whose
+/// container `ports` are aligned `protocols=` / `ports=` lists, as an image
+/// config's are: the endpoints the Pod itself is granted.
+const POD_SPECS_PREFIX: &[u8] = b"/pod-specs/";
 use abi::contracts::net::net_proto::grant as ep_grant;
 /// The most endpoints one workload is granted.
 const MAX_ENDPOINTS: usize = ep_grant::MAX_ADMITTED_ENDPOINTS;
@@ -129,12 +163,6 @@ const MAX_DIR: usize = 96;
 const FS_OPEN: u32 = abi::registry::fs::OPEN;
 const FS_READ: u32 = abi::registry::fs::READ;
 const FS_CLOSE: u32 = abi::registry::fs::CLOSE;
-/// The fs provider never waits on its device inside a call: `EAGAIN` is
-/// "not now, nothing moved" and `EINPROGRESS` "taken, ask again"; neither is
-/// a failure or the end of a layer. The read resumes on a later step from
-/// the FD and the bytes it already has (`Asm::fd`, `Asm::got`).
-const EAGAIN: i32 = -11;
-const EINPROGRESS: i32 = -36;
 /// `storage.object`: the composed graph of a graph-backed workload is read from
 /// the Graph object (`graphs.nanocloud.io/v1`, `kubectl apply`'d to the
 /// plane and replicated to every node) at `/graphs.nanocloud.io/<name>`,
@@ -152,15 +180,15 @@ const OPT_REQUIRED: u8 = 0x01;
 /// provider waits up to 2 s for the owner's facts) before its CREATE is
 /// reported failed and the workload destroyed.
 const ADDR_WAIT_MS: u64 = 10_000;
-/// A workload whose address the net provider refused: the CREATE's errno.
-const E_ADDRNOTAVAIL: i64 = -99;
+/// A workload whose address the net provider refused: the CREATE's answer.
+const ADDR_UNAVAILABLE: i64 = answer::ADDRESS_UNAVAILABLE as i64;
 /// No answer from the net provider within [`ADDR_WAIT_MS`].
-const E_TIMEDOUT: i64 = -110;
+const ADDR_TIMED_OUT: i64 = answer::TIMED_OUT as i64;
 /// A graph or image workload's CREATE refused because an endpoint it
 /// declares is held by another workload on the node's shared addresses
-/// (the kernel's `EEXIST` for a CREATE carrying endpoints, its identity
-/// not live): the CREATE's errno, `EADDRINUSE`.
-const E_ADDRINUSE: i64 = -98;
+/// (the kernel's `EXISTS` for a CREATE carrying endpoints, its identity
+/// not live): the CREATE's answer, `ADDRESS_IN_USE`.
+const ENDPOINT_HELD: i64 = answer::ADDRESS_IN_USE as i64;
 /// A graph workload's volumes (field 10) as its CREATE named them, kept so
 /// each is withdrawn from the node's workload `fs` layer when it goes.
 const BINDS_MAX: usize = 1024;
@@ -174,13 +202,20 @@ const CTL_PATH_MAX: usize = 128;
 const CTL_REC: usize = 1 + 16 + 1 + CTL_DST_MAX + 1 + CTL_VOL_MAX + 2 + CTL_PATH_MAX + 1;
 /// The largest `addr_evt` record a net provider declares.
 const ADDR_EVT_MAX: usize = 265;
-/// The node's own file system, the volume a host directory is lent from.
-const CTL_PLATFORM: &[u8] = b"platform";
+/// The node's volume provider's file system (`linux_volume`, bound by the
+/// name `volumes`), which a host directory beneath a volume root is lent
+/// from: the runtime's own file system refuses every path beneath the
+/// volume roots.
+const CTL_VOLUMES: &[u8] = b"volumes";
 
-const ST_RUNNING: u8 = 0;
-const ST_EXITED: u8 = 1;
-const ST_SIGNALLED: u8 = 2;
-const ST_PAUSED: u8 = 3;
+const ST_RUNNING: u8 = wl::STATE_RUNNING;
+const ST_EXITED: u8 = wl::STATE_EXITED;
+const ST_SIGNALLED: u8 = wl::STATE_SIGNALLED;
+const ST_PAUSED: u8 = wl::STATE_PAUSED;
+/// Being realised after the workload provider's asynchronous CREATE.
+const ST_CREATING: u8 = wl::STATE_CREATING;
+/// It could not be realised; the code is why.
+const ST_FAILED: u8 = wl::STATE_FAILED;
 
 const OP_CREATE: i64 = 1;
 const OP_START: i64 = 2;
@@ -208,38 +243,26 @@ const CARRY_HI: u8 = 39;
 /// The record's carried context (chronicle `CARRY_FIELD`): one nested
 /// message, echoed unchanged beside the legacy 30..=39 range.
 const CARRY_FIELD: u8 = 254;
-const CHAN_EINVAL: i32 = -22;
 
 const REQ_BUF: usize = 8192;
 const EV_BUF: usize = 8192;
 /// `pack=<name>;layers=<64 hex>,…;at=<index>,…` for every layer at most.
 const BAD_MAX: usize = 32 + MAX_ID + MAX_LAYERS * 65 + MAX_LAYERS * 3;
-/// The kernel's refusal of a pack whose staged module is not the one that
-/// was verified here. The bytes are wrong, nothing is forbidden — so this
-/// is the one refusal fetching the layers again can mend.
-const WL_ENOEXEC: i32 = -8;
-/// The kernel's refusal of a pack whose modules hold a grant reaching the
-/// kernel, which a workload may never do. No fetch can mend it: the pack
-/// would have to be built with other grants, so the Pod is told once and
-/// the layers are left alone.
-const WL_EACCES: i32 = -13;
 const MAX_ID: usize = 128;
 /// A moment's text at most (`mo_now`: `m<20 digits>@<32 hex>` fits).
 const MOMENT_MAX: usize = 64;
 /// Workloads held at once, a finished one until it is destroyed: a node keeps
 /// a sandbox for every container of every Pod it hosts, its exit and logs
-/// with it, running or not — so this is the runtime's own sandbox table
-/// (fluxor's Linux host-process backend, which matches its owner table), and
-/// a create past it is refused (`failed`, -12) by the runtime, not here.
+/// with it, running or not — so this is the node's own sandbox table (the
+/// kernel's owner table, which the host's workload provider matches), and a
+/// create past it is refused (`failed`, -12) by the kernel, not here.
 const MAX_SB: usize = 64;
 const MAX_TTY: usize = 4;
 const MAX_SRC: usize = 4096;
 /// A host process's CREATE options at most (its volumes), and the room a
 /// graph's env binds may add to it.
 const MAX_OPTS: usize = 4096;
-const LOG_READ: usize = 512;
 const EXEC_CAP: usize = 2048;
-const TTY_CAP: usize = 4096;
 const TTY_IN_CAP: usize = 1024;
 const INPUTS: usize = 6;
 const EXEC_SEEN: usize = 16;
@@ -272,6 +295,16 @@ struct Sandbox {
     /// the node's workload `fs` layer: each withdrawn when it is destroyed.
     binds_len: u16,
     binds: [u8; BINDS_MAX],
+    /// A host process, the workload provider's (its sessions are on that
+    /// provider's lane); else the kernel's graph backend's.
+    host: bool,
+    /// Its own output's session (`LOG`), opened once START started it: its
+    /// number, 0 for none.
+    log_sid: u32,
+    /// The `LOG` open is still to be written (the lane was full).
+    log_open_owed: bool,
+    /// Output emitted and not yet given back as credit.
+    log_credit_owed: u32,
 }
 
 const SB_EMPTY: Sandbox = Sandbox {
@@ -291,34 +324,91 @@ const SB_EMPTY: Sandbox = Sandbox {
     addr: [0; 4],
     binds_len: 0,
     binds: [0; BINDS_MAX],
+    host: false,
+    log_sid: 0,
+    log_open_owed: false,
+    log_credit_owed: 0,
 };
 
+/// A command (`EXEC`) or a terminal (`TTY`) joined to a host process: a
+/// session on the workload provider's lane.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Tty {
+struct Sess {
     in_use: bool,
-    sid: i32,
-    tail_len: u8,
-    tail: [u8; MAX_ID],
-    stdin_len: u16,
+    /// `hs::EXEC` or `hs::TTY`.
+    kind: u8,
+    /// Its workload ended with its provider (a handle answered
+    /// `BAD_HANDLE`): the session's end is reported without an `EXITED`.
+    lost: bool,
+    /// `CLOSE` asked (TTY_CLOSE) and still to be written: the slot is freed
+    /// once it is.
+    close_owed: bool,
+    /// `EOF` still to be written (a command takes no input).
+    eof_owed: bool,
+    sid: u32,
+    /// The event's id: a terminal's tail, a command's workload id.
+    name_len: u8,
+    name: [u8; MAX_ID],
+    /// The workload it is joined to.
+    sb_len: u8,
+    sb: [u8; MAX_ID],
+    /// The op's correlation and carried context, for the event that ends
+    /// the session (a command's result, a terminal's open or refusal).
+    cid: i64,
+    carry_len: u16,
+    carry: [u8; CARRY_MAX],
+    /// A command's output so far (past [`EXEC_CAP`] it is credited and
+    /// dropped, as the old one-call EXEC answered at most that much).
+    out_len: u16,
+    out: [u8; EXEC_CAP],
+    /// Output taken and not yet given back as credit.
+    credit_owed: u32,
+    /// A terminal's input not yet written.
+    in_len: u16,
     /// The revision of the last input taken (op field 5): the same bytes
     /// re-offered before their key is cleared are not typed twice.
     in_rev: i64,
-    stdin: [u8; TTY_IN_CAP],
+    input: [u8; TTY_IN_CAP],
 }
 
-const TTY_EMPTY: Tty = Tty {
+const SESS_EMPTY: Sess = Sess {
     in_use: false,
-    sid: -1,
-    tail_len: 0,
-    tail: [0; MAX_ID],
-    stdin_len: 0,
+    kind: 0,
+    lost: false,
+    close_owed: false,
+    eof_owed: false,
+    sid: 0,
+    name_len: 0,
+    name: [0; MAX_ID],
+    sb_len: 0,
+    sb: [0; MAX_ID],
+    cid: 0,
+    carry_len: 0,
+    carry: [0; CARRY_MAX],
+    out_len: 0,
+    out: [0; EXEC_CAP],
+    credit_owed: 0,
+    in_len: 0,
     in_rev: 0,
-    stdin: [0; TTY_IN_CAP],
+    input: [0; TTY_IN_CAP],
 };
 
+/// Output read from the lane and owed to `event_out`, a chunk an event.
+#[repr(C)]
+struct Owed {
+    /// `EV_LOG` or `EV_TTY_OUT`; 0 when nothing is owed.
+    kind: i64,
+    sid: u32,
+    id_len: u8,
+    id: [u8; MAX_ID],
+    at: u16,
+    len: u16,
+    buf: [u8; hs::OUTPUT_MAX],
+}
+
 /// A workload image being read into a pack, a step at a time (a provider
-/// may answer EAGAIN): one at a time, and no other op is taken meanwhile —
+/// may answer RETRY): one at a time, and no other op is taken meanwhile —
 /// they wait in their channels, so none is lost or reordered behind it.
 #[repr(C)]
 struct Asm {
@@ -341,7 +431,7 @@ struct Asm {
     pack_at: u32,
     pack_len: u32,
     cur: u8,
-    fd: i32,
+    file: i32,
     got: u32,
     hasher: Sha256,
     /// The manifest the pack is (its /image-manifests/ name), for a failed
@@ -349,7 +439,7 @@ struct Asm {
     name: [u8; MAX_ID],
     name_len: u8,
     /// The pack's CREATE is the one `creating` holds: a kernel refusal of
-    /// its pins (EACCES) names every module layer.
+    /// its pins (DENIED) names every module layer.
     pending: bool,
     /// The endpoints the image listens on (`[protocol][port u16 LE]`), from
     /// its config: what its CREATE grants the workload's owner.
@@ -357,7 +447,7 @@ struct Asm {
     ep_n: u8,
 }
 
-/// A CREATE the kernel stages over several calls (`EINPROGRESS`): asked
+/// A CREATE the kernel stages over several calls (`IN_PROGRESS`): asked
 /// again each step with the same spec, byte for byte, until it answers the
 /// handle. The spec is the pack grant (a workload image) or `cbuf`. No other
 /// op is taken meanwhile, so the spec cannot change under it.
@@ -365,9 +455,9 @@ struct Asm {
 struct Pend {
     active: bool,
     eexist: u8,
-    /// The CREATE grants endpoints: its `EEXIST`, once no live workload
+    /// The CREATE grants endpoints: its `EXISTS`, once no live workload
     /// answers its identity, is an endpoint held by another
-    /// ([`E_ADDRINUSE`]).
+    /// ([`ENDPOINT_HELD`]).
     endpoints: bool,
     cid: i64,
     req_len: u16,
@@ -382,6 +472,12 @@ struct Pend {
     /// the provider says the address is added, failed (and destroyed) if
     /// it refuses or says nothing by `deadline`.
     net: bool,
+    /// A host process: CREATE goes to the workload provider (`host_wl`).
+    host: bool,
+    /// The workload provider answered the CREATE with `handle` and is
+    /// realising the workload (its WAIT answers `STATE_CREATING`): it is
+    /// asked each step until it is realised or has failed.
+    realising: bool,
     handle: i32,
     addr: [u8; 4],
     deadline: u64,
@@ -398,16 +494,31 @@ struct Pend {
 
 #[repr(C)]
 struct State {
-    /// The host-process companion class (0x1B: READ, EXEC) answered
-    /// ENOSYS: a node that runs module subgraphs, not processes (bcm2712).
-    /// Asked once; a READ every tick for every live workload otherwise
-    /// floods the kernel's provider log (pi5-a: 150 lines/s) and drowns
-    /// every other telemetry line.
-    hp_absent: bool,
-    /// What the host realizes of the host-process source
-    /// (`host_process::CAPS`, asked once: 0 where the class is absent):
-    /// a read-only root, numeric groups, the strict group policy.
+    /// What the host's workload provider realizes of the host-process
+    /// source (`host_process::CAPS` through the `host` binding, asked once it
+    /// is bound: 0 until then): a read-only root, numeric groups, the strict
+    /// group policy.
     hp_caps: u32,
+    /// The handle bound to the host's workload provider (`BIND workload`
+    /// NAME `host`): CREATE of a host process, and LOOKUP and DESTROY by
+    /// identity of one. Negative until bound (a node with no workload
+    /// provider — a bare-metal one — never binds it).
+    host_wl: i32,
+    /// The workload provider's `CAPS` word, through `host_wl`.
+    host_ops: u32,
+    /// The workload provider's lane: session records down (`sess_out`) and
+    /// up (`sess_in`). -1 unwired.
+    sess_out: i32,
+    sess_in: i32,
+    /// The next session number (never 0, which names none).
+    next_sid: u32,
+    sessions: [Sess; MAX_SESS],
+    /// Output owed to `event_out` (read before anything else on the lane).
+    owed: Owed,
+    /// One session record read from the lane.
+    srec: [u8; SESS_REC],
+    /// One session record being written.
+    swr: [u8; SESS_OUT_REC],
     syscalls: *const SyscallTable,
     inputs: [i32; INPUTS],
     event_out: i32,
@@ -428,7 +539,6 @@ struct State {
     booted: u8,
 
     sandboxes: [Sandbox; MAX_SB],
-    ttys: [Tty; MAX_TTY],
     /// The exec requests already run (by their name, carried at 30), so a
     /// level-triggered re-offer before its result lands does not run twice.
     execs: [[u8; MAX_ID]; EXEC_SEEN],
@@ -758,10 +868,11 @@ fn find_slot(s: &State, id: &[u8]) -> Option<usize> {
         .position(|sb| sb.in_use && &sb.id[..sb.id_len as usize] == id)
 }
 
+/// The open terminal session of `tail` (one being closed is not).
 fn find_tty(s: &State, tail: &[u8]) -> Option<usize> {
-    s.ttys
-        .iter()
-        .position(|t| t.in_use && &t.tail[..t.tail_len as usize] == tail)
+    s.sessions.iter().position(|t| {
+        t.in_use && t.kind == hs::TTY && !t.close_owed && &t.name[..t.name_len as usize] == tail
+    })
 }
 
 /// The host-process source (`SOURCE_HOST_PROCESS`, the linux backend's
@@ -792,7 +903,7 @@ fn find_tty(s: &State, tail: &[u8]) -> Option<usize> {
 /// realize (`caps`, the host's CAPS): RuntimeDefault asked for by name on a
 /// host that installs no filter, an addition on one that cannot grant it. It is
 /// refused `EOPNOTSUPP` rather than run without it, as a read-only root
-/// without isolation is `EINVAL`: a container is never run with less than
+/// without isolation is `INVALID`: a container is never run with less than
 /// its securityContext asks.
 /// Whether a host process runs in namespaces of its own: asked (field 6
 /// `1`), or given an address of its own (field 8), whose network namespace
@@ -939,7 +1050,7 @@ fn spawn_parts(
 
 /// Say why a CREATE was refused: `what` (the process spec or the volume
 /// binds, which this module could not state; the runtime, which answered
-/// `rc`), so a CreateContainerError's errno has its cause beside it.
+/// `rc`), so a CreateContainerError's answer has its cause beside it.
 unsafe fn say_create_refused(sys: &SyscallTable, what: &[u8], rc: i64) {
     let mut m = [0u8; 96];
     let mut n = 0usize;
@@ -1364,8 +1475,10 @@ fn each_bind(
 
 /// One owner_fs `ctl` record for owner `uid`'s volume at `dst` into `out`:
 /// `REMOVE` when `lend` is None, else `ADD` of `lend` = `(src, ro)`. A host
-/// directory (`/…`) is lent from the node's own file system beneath it; any
-/// other `src` names a keyed `fs` provider of the node, whole. Its length,
+/// directory (`/…`) is lent from the node's volume provider's file system
+/// (`volumes`) beneath it, so it must lie beneath one of the node's volume
+/// roots; any other `src` names a keyed `fs` provider of the node, whole.
+/// Its length,
 /// or None when a field passes the layer's bounds.
 fn ctl_record(
     out: &mut [u8; CTL_REC],
@@ -1385,7 +1498,7 @@ fn ctl_record(
         return Some(p);
     };
     let (vol, path): (&[u8], &[u8]) = if src.first() == Some(&b'/') {
-        (CTL_PLATFORM, src)
+        (CTL_VOLUMES, src)
     } else {
         (src, &[])
     };
@@ -1407,7 +1520,7 @@ fn ctl_record(
 /// Lend graph workload `uid` the volumes `binds` names (field 10) through
 /// the node's workload `fs` layer: one `ADD` record each on its `ctl`,
 /// written before the CREATE, so each is in force at the workload's first
-/// call. `Err` with the errno the CREATE fails with: -22 for a volume that
+/// call. `Err` with the answer the CREATE fails with: -22 for a volume that
 /// cannot be stated, -38 when no layer is wired (a graph workload is never
 /// run without the volumes it names), -11 when a record could not be
 /// written (asked again by the chain).
@@ -1465,7 +1578,7 @@ unsafe fn withdraw_volumes(sys: &SyscallTable, ctl: i32, uid: &[u8; 16], binds: 
 /// `failed(-2)` by the caller. [`Got::Pending`] when the
 /// store has not answered yet (its "not yet": [`not_yet`]): the op is asked
 /// again, never failed for it. [`Got::Refused`] when the store refused the
-/// read for good: the op fails with that errno, never held for it.
+/// read for good: the op fails with that answer, never held for it.
 ///
 /// Found, it is the graph's length and the endpoints its `spec.endpoints`
 /// declares, written into `eps` ([`graph_endpoints`]). A declaration that
@@ -1601,10 +1714,19 @@ unsafe fn wl_call(sys: &SyscallTable, handle: i32, op: u32) -> i32 {
     )
 }
 
-/// The `CAPS` word op `op` answers in `arg` (0 when it does not answer).
-unsafe fn caps_word(sys: &SyscallTable, op: u32) -> u32 {
+/// The `CAPS` word op `op` answers in `arg` through `handle` (-1 for the
+/// kernel's own backend, a bound handle for the provider it names; 0 when
+/// it does not answer).
+unsafe fn caps_word(sys: &SyscallTable, handle: i32, op: u32) -> u32 {
     let mut w = [0u8; 4];
-    let rc = (sys.provider_call)(-1, op, w.as_mut_ptr(), w.len(), core::ptr::null_mut(), 0);
+    let rc = (sys.provider_call)(
+        handle,
+        op,
+        w.as_mut_ptr(),
+        w.len(),
+        core::ptr::null_mut(),
+        0,
+    );
     if rc == 0 {
         u32::from_le_bytes(w)
     } else {
@@ -1612,17 +1734,40 @@ unsafe fn caps_word(sys: &SyscallTable, op: u32) -> u32 {
     }
 }
 
-/// Kill, reap and free TTY session `sid`, the session's own handle
-/// (`host_process::TTY_CLOSE`).
-unsafe fn tty_close(sys: &SyscallTable, sid: i32) {
-    (sys.provider_call)(
-        sid,
-        WL_TTY_CLOSE,
-        core::ptr::null_mut(),
-        0,
-        core::ptr::null_mut(),
-        0,
-    );
+/// The handle bound to the host's workload provider (`BIND workload` NAME
+/// `host`), bound the first time it is asked for and kept: a handle bound
+/// by name outlives a restart of the provider it names. Bound, the
+/// provider's `workload` CAPS word and its `host_process` CAPS word (through
+/// the same name) are read once. The bind's negative answer when nothing
+/// carries the name (a node with no workload provider).
+unsafe fn host_bind(s: &mut State) -> i32 {
+    if s.host_wl >= 0 {
+        return s.host_wl;
+    }
+    let sys = &*s.syscalls;
+    let h = dev_bind_name(sys, abi::registry::workload::ID, HOST_PROVIDER);
+    if h < 0 {
+        return h;
+    }
+    s.host_wl = h;
+    s.host_ops = caps_word(sys, h, WL_CAPS);
+    let hh = dev_bind_name(sys, abi::registry::host_process::ID, HOST_PROVIDER);
+    s.hp_caps = if hh >= 0 {
+        caps_word(sys, hh, hp::CAPS)
+    } else {
+        0
+    };
+    h
+}
+
+/// The handle a workload of this kind is created, looked up and destroyed
+/// by identity through, and the CAPS word of the backend behind it.
+unsafe fn backend(s: &mut State, host: bool) -> (i32, u32) {
+    if host {
+        (host_bind(s), s.host_ops)
+    } else {
+        (-1, s.caps_ops)
+    }
 }
 
 /// The identity a workload is created under (`create_header`): the first
@@ -1708,7 +1853,7 @@ fn seal_lanes(graph: &[u8], out: &mut [u8; wl::MAX_CALLER_LANES]) -> Result<usiz
 
 /// The pending CREATE's owner's key, into `s.creating.key`: the node
 /// vault's tag over the owner's uid (the CREATE header's identity).
-/// `Err(EAGAIN)` while the vault cannot answer yet; `ENOSYS` with no vault
+/// `Err(RETRY)` while the vault cannot answer yet; `UNKNOWN_OP` with no vault
 /// composed beside this module.
 unsafe fn owner_key(s: &mut State) -> Result<(), i32> {
     use abi::contracts::key_vault as kv;
@@ -1763,7 +1908,7 @@ unsafe fn owner_key(s: &mut State) -> Result<(), i32> {
     core::hint::black_box(&data);
     match rc {
         r if r == OWNER_KEY_LEN as i32 => Ok(()),
-        EAGAIN => Err(EAGAIN),
+        answer::RETRY => Err(answer::RETRY),
         r => {
             // A handle the vault no longer knows (it restarted) is opened
             // again on the next workload.
@@ -1774,7 +1919,7 @@ unsafe fn owner_key(s: &mut State) -> Result<(), i32> {
 }
 
 /// Write the owner's key on each of the pending CREATE's seal lanes into
-/// `handle`, then forget it. 0, or the errno of the lane or write that
+/// `handle`, then forget it. 0, or the answer of the lane or write that
 /// failed.
 unsafe fn deliver_owner_key(s: &mut State, handle: i32) -> i32 {
     let sys = &*s.syscalls;
@@ -1803,7 +1948,7 @@ fn forget_owner_key(s: &mut State) {
 }
 
 /// This module's lane `key` into the workload `handle` (`workload::LANE`),
-/// in direction `dir`: its channel, or a negative errno.
+/// in direction `dir`: its channel, or a negative answer.
 unsafe fn wl_lane(sys: &SyscallTable, handle: i32, key: u8, dir: u8) -> i32 {
     let mut arg = [key, dir];
     (sys.provider_call)(
@@ -1816,7 +1961,7 @@ unsafe fn wl_lane(sys: &SyscallTable, handle: i32, key: u8, dir: u8) -> i32 {
     )
 }
 
-/// storage.object GET of `key`: the read handle, or the provider's errno.
+/// storage.object GET of `key`: the read handle, or the provider's answer.
 unsafe fn obj_get(sys: &SyscallTable, key: &[u8]) -> i32 {
     let mut arg = [0u8; abi::contracts::storage::object::key::ARG_MAX];
     let Some(n) = abi::contracts::storage::object::key::encode(&mut arg, key) else {
@@ -1826,7 +1971,7 @@ unsafe fn obj_get(sys: &SyscallTable, key: &[u8]) -> i32 {
 }
 
 /// storage.object RANGE_GET on read handle `h` from `offset` into `dst`: the
-/// bytes read, or the provider's errno.
+/// bytes read, or the provider's answer.
 unsafe fn obj_range(sys: &SyscallTable, h: i32, offset: u64, dst: &mut [u8]) -> i32 {
     let mut arg = abi::contracts::storage::object::range_get::encode(offset);
     (sys.provider_call)(
@@ -2047,6 +2192,13 @@ unsafe fn owner_of(s: &mut State, uid: &[u8; 16]) -> Option<(u16, u32)> {
         let Some(r) = ans.get(at..at + rl) else {
             break;
         };
+        // A drained owner's record stays listed while the plan names it; the
+        // workload's own is active, or still being realised
+        // (`STATE_CREATING`: the provider's CREATE is asynchronous and its
+        // owner is admitted before the workload exists).
+        if r.get(wl::owners::STATE) == Some(&wl::owners::STATE_GONE) {
+            continue;
+        }
         if r.get(wl::owners::UID..wl::owners::UID + 16) == Some(&uid[..]) {
             let slot = u16::from_le_bytes([r[wl::owners::SLOT], r[wl::owners::SLOT + 1]]);
             let g = wl::owners::GENERATION;
@@ -2062,7 +2214,7 @@ unsafe fn owner_of(s: &mut State, uid: &[u8; 16]) -> Option<(u16, u32)> {
 /// (field 23, `OWNER_RESOLVER`, not answered) and its own address (fields
 /// 8, 9 and 22: `ADDR_ADD` with its prefix, its owner slot and its segment,
 /// answered on `addr_evt`). `Ok(Some(addr))` when an address was asked and
-/// its answer is awaited, `Ok(None)` when nothing is awaited, `Err(errno)`
+/// its answer is awaited, `Ok(None)` when nothing is awaited, `Err(answer)`
 /// when it could not be asked.
 unsafe fn net_begin(s: &mut State, req: &[u8], id: &[u8]) -> Result<Option<[u8; 4]>, i64> {
     let addr = frame_bytes(req, 8);
@@ -2108,7 +2260,7 @@ unsafe fn net_begin(s: &mut State, req: &[u8], id: &[u8]) -> Result<Option<[u8; 
     }
     let a = parse_ipv4(addr).ok_or(-22i64)?;
     let prefix = parse_u32(frame_bytes(req, 9)).min(32) as u8;
-    // The identity's segment (field 22): the node's (node_net's
+    // The identity's segment (field 22): the node's (node_routes's
     // `/sandbox-net`), whose gateway the workload reaches everything
     // through; 0 none.
     let segment = parse_u32(frame_bytes(req, 22)).min(u16::MAX as u32) as u16;
@@ -2154,7 +2306,7 @@ unsafe fn addr_del(s: &mut State, addr: [u8; 4]) {
 }
 
 /// The net provider's answer to the pending CREATE's `ADDR_ADD`: `Some(0)`
-/// added, `Some(errno)` refused or unanswered by the deadline, None not yet.
+/// added, `Some(answer)` refused or unanswered by the deadline, None not yet.
 /// Events for other addresses are read and dropped: this module is the
 /// provider's one writer, and asks one address at a time.
 unsafe fn net_answer(s: &mut State) -> Option<i64> {
@@ -2191,10 +2343,10 @@ unsafe fn net_answer(s: &mut State) -> Option<i64> {
                 }
             }
             dev_log(sys, 1, m.as_ptr(), k);
-            return Some(E_ADDRNOTAVAIL);
+            return Some(ADDR_UNAVAILABLE);
         }
     }
-    (dev_millis(sys) > s.creating.deadline).then_some(E_TIMEDOUT)
+    (dev_millis(sys) > s.creating.deadline).then_some(ADDR_TIMED_OUT)
 }
 
 /// A live workload's slot, taken for `handle` and reported created: with
@@ -2212,6 +2364,7 @@ unsafe fn seat(s: &mut State, handle: i32, cid: i64, id: &[u8], req: &[u8], addr
     *sb = SB_EMPTY;
     sb.in_use = true;
     sb.handle = handle;
+    sb.host = !graph;
     sb.id_len = id.len() as u8;
     sb.id[..id.len()].copy_from_slice(id);
     if let Some(a) = addr {
@@ -2282,6 +2435,30 @@ unsafe fn asm_begin(s: &mut State, req: &[u8], cid: i64, id: &[u8], name: &[u8])
         emit(s, cid, EV_STATUS, id, b"failed", -22, &[], Some(req));
         return;
     };
+    // The Pod's own ports, beside the image's: one image serves on the
+    // port each Pod states.
+    // `rec` is free until the manifest is read into it.
+    let ep_n = match pod_endpoints(sys, &s.nag, id, &mut rec, &mut s.asm.ep, ep_n) {
+        Got::Found(n) => n,
+        Got::Pending => {
+            hold_op(s, req);
+            return;
+        }
+        Got::Refused(rc) => {
+            emit(
+                s,
+                cid,
+                EV_STATUS,
+                id,
+                b"failed",
+                i64::from(rc),
+                &[],
+                Some(req),
+            );
+            return;
+        }
+        Got::Absent => ep_n,
+    };
     s.asm.ep_n = ep_n as u8;
     key[..MANIFESTS_PREFIX.len()].copy_from_slice(MANIFESTS_PREFIX);
     key[MANIFESTS_PREFIX.len()..MANIFESTS_PREFIX.len() + name.len()].copy_from_slice(name);
@@ -2292,7 +2469,7 @@ unsafe fn asm_begin(s: &mut State, req: &[u8], cid: i64, id: &[u8], name: &[u8])
             hold_op(s, req);
             return;
         }
-        // Refused for good: failed with the store's errno, never held.
+        // Refused for good: failed with the store's answer, never held.
         Got::Refused(rc) => {
             emit(
                 s,
@@ -2405,7 +2582,7 @@ unsafe fn asm_begin(s: &mut State, req: &[u8], cid: i64, id: &[u8], name: &[u8])
     a.pack_len = t as u32;
     a.n = n as u8;
     a.cur = 0;
-    a.fd = -1;
+    a.file = -1;
     a.got = 0;
     a.hasher = Sha256::new();
     a.cid = cid;
@@ -2458,20 +2635,87 @@ fn image_endpoints(
     Some(n)
 }
 
+/// The endpoints the Pod of workload `id` states itself (its container's
+/// `ports`, which pod_resolve records in its node record, /pod-specs/<id>,
+/// as aligned `protocols=` / `ports=` lists) added to the `n` in `eps`
+/// that its image or Graph declares: the new count. The Pod's grant, so one
+/// image serves on whatever port each Pod names (a namespace's device
+/// broker, its port the Pod's). [`Got::Absent`] when there is no such record
+/// (a sandbox no Pod made) or it states no ports: `eps` stands. Ports that
+/// cannot be stated, or more than [`MAX_ENDPOINTS`] together, are
+/// [`Got::Refused`] `-22`: never run granted fewer than asked. The record
+/// is read into `rec`.
+unsafe fn pod_endpoints(
+    sys: &SyscallTable,
+    nag: &ReadNag,
+    id: &[u8],
+    rec: &mut [u8],
+    eps: &mut [[u8; wl::endpoint::LEN]; MAX_ENDPOINTS],
+    n: usize,
+) -> Got<usize> {
+    if id.is_empty() || id.len() > MAX_ID {
+        return Got::Absent;
+    }
+    let mut key = [0u8; POD_SPECS_PREFIX.len() + MAX_ID];
+    key[..POD_SPECS_PREFIX.len()].copy_from_slice(POD_SPECS_PREFIX);
+    key[POD_SPECS_PREFIX.len()..POD_SPECS_PREFIX.len() + id.len()].copy_from_slice(id);
+    let rl = match store_get(sys, nag, &key[..POD_SPECS_PREFIX.len() + id.len()], rec) {
+        Got::Found(rl) => rl,
+        Got::Absent => return Got::Absent,
+        Got::Pending => return Got::Pending,
+        Got::Refused(rc) => return Got::Refused(rc),
+    };
+    let mut own = [[0u8; wl::endpoint::LEN]; MAX_ENDPOINTS];
+    let Some(k) = image_endpoints(&rec[..rl], &mut own) else {
+        say_create_refused(sys, b"the Pod's ports", -22);
+        return Got::Refused(-22);
+    };
+    if k == 0 {
+        return Got::Absent;
+    }
+    let mut n = n;
+    for ep in &own[..k] {
+        if eps[..n].contains(ep) {
+            continue;
+        }
+        if n == MAX_ENDPOINTS {
+            say_create_refused(sys, b"the Pod's ports beside its image's", -22);
+            return Got::Refused(-22);
+        }
+        eps[n] = *ep;
+        n += 1;
+    }
+    Got::Found(n)
+}
+
+/// [`pod_endpoints`] with a buffer of its own, on the stack only while it
+/// runs (a graph CREATE's frame holds its source already).
+#[inline(never)]
+unsafe fn pod_endpoints_read(
+    sys: &SyscallTable,
+    nag: &ReadNag,
+    id: &[u8],
+    eps: &mut [[u8; wl::endpoint::LEN]; MAX_ENDPOINTS],
+    n: usize,
+) -> Got<usize> {
+    let mut rec = [0u8; MAX_MANIFEST];
+    pod_endpoints(sys, nag, id, &mut rec, eps, n)
+}
+
 /// The pack is done (or failed): the heap block goes, the slot is free.
 unsafe fn asm_end(s: &mut State, rc: i64) {
     let sys = &*s.syscalls;
-    if s.asm.fd >= 0 {
+    if s.asm.file >= 0 {
         let mut z = [0u8; 4];
         (sys.provider_call)(
-            s.asm.fd,
+            s.asm.file,
             FS_CLOSE,
             z.as_mut_ptr(),
             0,
             core::ptr::null_mut(),
             0,
         );
-        s.asm.fd = -1;
+        s.asm.file = -1;
     }
     s.asm.buf = core::ptr::null_mut();
     s.asm.active = false;
@@ -2547,13 +2791,13 @@ unsafe fn asm_step(s: &mut State) {
     let sys = &*s.syscalls;
     let a = &mut s.asm;
     let i = a.cur as usize;
-    if a.fd < 0 {
+    if a.file < 0 {
         let mut path = [0u8; MAX_DIR + 1 + 64];
         let dl = s.blobs_len as usize;
         path[..dl].copy_from_slice(&s.blobs[..dl]);
         path[dl] = b'/';
         path[dl + 1..dl + 65].copy_from_slice(&a.hex[i]);
-        let fd = (sys.provider_call)(
+        let file = (sys.provider_call)(
             -1,
             FS_OPEN,
             path.as_mut_ptr(),
@@ -2561,26 +2805,26 @@ unsafe fn asm_step(s: &mut State) {
             core::ptr::null_mut(),
             0,
         );
-        if fd == EAGAIN || fd == EINPROGRESS {
+        if file == answer::RETRY || file == answer::IN_PROGRESS {
             return;
         }
-        if fd < 0 {
+        if file < 0 {
             asm_end(s, -2); // a layer the cache does not hold
             return;
         }
-        a.fd = fd;
+        a.file = file;
     }
     let want = (a.size[i] - a.got) as usize;
     let dst = a.buf.add(a.at[i] as usize + a.got as usize);
     let n = (sys.provider_call)(
-        a.fd,
+        a.file,
         FS_READ,
         core::ptr::null_mut(),
         0,
         dst,
         want.min(READ_CHUNK),
     );
-    if n == EAGAIN || n == EINPROGRESS {
+    if n == answer::RETRY || n == answer::IN_PROGRESS {
         return;
     }
     if n <= 0 || n as usize > want {
@@ -2594,8 +2838,15 @@ unsafe fn asm_step(s: &mut State) {
         return;
     }
     let mut z = [0u8; 4];
-    (sys.provider_call)(a.fd, FS_CLOSE, z.as_mut_ptr(), 0, core::ptr::null_mut(), 0);
-    a.fd = -1;
+    (sys.provider_call)(
+        a.file,
+        FS_CLOSE,
+        z.as_mut_ptr(),
+        0,
+        core::ptr::null_mut(),
+        0,
+    );
+    a.file = -1;
     // The cache's bytes are the layer the manifest names, or nothing runs.
     let h = core::mem::take(&mut a.hasher).finalize();
     const HX: &[u8; 16] = b"0123456789abcdef";
@@ -2763,6 +3014,10 @@ unsafe fn create_begin(
     let p = &mut s.creating;
     p.active = true;
     p.net = false;
+    // A host process is the workload provider's; a graph or pack workload
+    // (field 12 or 13) the kernel's own backend's.
+    p.host = frame_bytes(req, 12).is_empty() && frame_bytes(req, 13).is_empty();
+    p.realising = false;
     p.eexist = 0;
     p.endpoints = endpoints;
     p.seal_keys = *seal.0;
@@ -2807,10 +3062,16 @@ unsafe fn pending_refused(s: &mut State, what: &[u8], rc: i64) {
     emit(s, cid, EV_STATUS, &idb[..il], b"failed", rc, &[], Some(req));
 }
 
-/// Ask the pending CREATE again: the handle seats the workload; EINPROGRESS
-/// waits for the next step; EEXIST (a workload of this identity is live — a
+/// Ask the pending CREATE again: the handle seats the workload; IN_PROGRESS
+/// waits for the next step; EXISTS (a workload of this identity is live — a
 /// CREATE that completed while this module was faulted mid-call, or a
 /// restart of this module) adopts it by LOOKUP; anything else fails it.
+///
+/// A host process is created through the workload provider (`host_wl`), a
+/// graph or pack workload through the kernel's own backend (-1). The
+/// provider's CREATE is asynchronous: it answers the handle at once and
+/// realises the workload meanwhile ([`realise_step`]), so the workload is
+/// reported created only once its WAIT has left `STATE_CREATING`.
 unsafe fn create_step(s: &mut State) {
     let sys = &*s.syscalls;
     // The owner's key is in hand before the workload exists: once the
@@ -2818,30 +3079,38 @@ unsafe fn create_step(s: &mut State) {
     if s.creating.seal_n > 0 && !s.creating.key_ready {
         match owner_key(s) {
             Ok(()) => {}
-            Err(EAGAIN) => return,
+            Err(answer::RETRY) => return,
             Err(rc) => {
                 pending_refused(s, b"the node's key vault", i64::from(rc));
                 return;
             }
         }
     }
+    let host = s.creating.host;
+    let (bh, ops) = backend(s, host);
+    if host && bh < 0 {
+        // No workload provider answers the name: a host process is never
+        // created anywhere else.
+        create_answered(s, bh);
+        return;
+    }
     let rc = (sys.provider_call)(
-        -1,
+        bh,
         WL_CREATE,
         s.creating.arg,
         s.creating.arg_len as usize,
         s.creating.data,
         s.creating.data_len as usize,
     );
-    if rc == WL_EINPROGRESS {
+    if rc == answer::IN_PROGRESS {
         return;
     }
     let mut handle = rc;
-    if rc == WL_EEXIST && s.caps_ops & CAPS_OP_LOOKUP != 0 {
+    if rc == answer::EXISTS && ops & CAPS_OP_LOOKUP != 0 {
         let mut ident = [0u8; 16];
         core::ptr::copy_nonoverlapping(s.creating.arg, ident.as_mut_ptr(), 16);
         let h = (sys.provider_call)(
-            -1,
+            bh,
             WL_LOOKUP,
             ident.as_mut_ptr(),
             ident.len(),
@@ -2850,7 +3119,7 @@ unsafe fn create_step(s: &mut State) {
         );
         if h >= 0 {
             handle = h;
-        } else if h == WL_EINPROGRESS {
+        } else if h == answer::IN_PROGRESS {
             return; // still being staged: the same spec continues it
         } else if s.creating.eexist < CREATE_EEXIST_RETRIES {
             s.creating.eexist += 1;
@@ -2859,10 +3128,59 @@ unsafe fn create_step(s: &mut State) {
     }
     // No live workload answers its identity: what is held is an endpoint
     // it declares, by another workload on the node's shared addresses.
-    if handle == WL_EEXIST && s.creating.endpoints {
-        say_create_refused(sys, b"an endpoint another workload holds", E_ADDRINUSE);
-        handle = E_ADDRINUSE as i32;
+    if handle == answer::EXISTS && s.creating.endpoints {
+        say_create_refused(sys, b"an endpoint another workload holds", ENDPOINT_HELD);
+        handle = ENDPOINT_HELD as i32;
     }
+    if handle >= 0 && host {
+        // Answered at once; realised by the provider meanwhile.
+        s.creating.realising = true;
+        s.creating.handle = handle;
+        realise_step(s);
+        return;
+    }
+    create_answered(s, handle);
+}
+
+/// The workload provider's CREATE, being realised: its WAIT asked each step.
+/// Realised, the CREATE is answered with its handle; failed (`STATE_FAILED`,
+/// whose code is why, or a handle the provider no longer knows because it
+/// ended meanwhile), the CREATE fails with that answer and what the provider
+/// still holds of it is destroyed.
+unsafe fn realise_step(s: &mut State) {
+    let sys = &*s.syscalls;
+    let handle = s.creating.handle;
+    let mut w = [0u8; 5];
+    let rc = (sys.provider_call)(
+        handle,
+        WL_WAIT,
+        w.as_mut_ptr(),
+        w.len(),
+        core::ptr::null_mut(),
+        0,
+    );
+    if rc == 5 && w[0] == ST_CREATING {
+        return;
+    }
+    s.creating.realising = false;
+    if rc == answer::BAD_HANDLE {
+        create_answered(s, answer::BAD_HANDLE);
+        return;
+    }
+    if rc == 5 && w[0] == ST_FAILED {
+        wl_call(sys, handle, WL_DESTROY);
+        let code = i32::from_le_bytes([w[1], w[2], w[3], w[4]]);
+        create_answered(s, if code < 0 { code } else { -1 });
+        return;
+    }
+    create_answered(s, handle);
+}
+
+/// The pending CREATE answered `handle` (a negative answer when it failed):
+/// a failure is reported and undone; a workload is given its owner's key,
+/// then its network, then seated and reported created.
+unsafe fn create_answered(s: &mut State, handle: i32) {
+    let sys = &*s.syscalls;
     let mut req = [0u8; REQ_BUF];
     let rl = s.creating.req_len as usize;
     req[..rl].copy_from_slice(&s.creating.req[..rl]);
@@ -2876,7 +3194,7 @@ unsafe fn create_step(s: &mut State) {
     let pack = core::mem::replace(&mut s.asm.pending, false);
     if handle < 0 {
         forget_owner_key(s);
-        say_create_refused(sys, b"the runtime", handle as i64);
+        say_create_refused(sys, b"the workload backend", handle as i64);
         if !frame_bytes(req, 12).is_empty() || !frame_bytes(req, 13).is_empty() {
             withdraw_volumes(
                 sys,
@@ -2885,8 +3203,8 @@ unsafe fn create_step(s: &mut State) {
                 frame_bytes(req, 10),
             );
         }
-        // ENOEXEC says the staged bytes are not the module verified here,
-        // which fetching the layers again can mend; EACCES says the pack's
+        // NOT_EXECUTABLE says the staged bytes are not the module verified here,
+        // which fetching the layers again can mend; DENIED says the pack's
         // grants reach the kernel, which no fetch can mend. Only the first
         // is the cache's fault, so only it names the layers bad.
         //
@@ -2903,7 +3221,10 @@ unsafe fn create_step(s: &mut State) {
             dst.copy_from_slice(src);
         }
         let repeat = pack && s.blamed_len as usize == pl && s.blamed.get(..pl) == pn.get(..pl);
-        let bl = if pack && handle as i64 == WL_ENOEXEC as i64 && !repeat {
+        // NOT_EXECUTABLE: the kernel's refusal of a pack whose staged module
+        // is not the one verified here. The bytes are wrong, nothing is
+        // forbidden, so it is the one refusal fetching the layers again mends.
+        let bl = if pack && handle as i64 == answer::NOT_EXECUTABLE as i64 && !repeat {
             let n = bad_layers(s, 1, MAX_LAYERS);
             s.blamed_len = pl as u8;
             if let (Some(dst), Some(src)) = (s.blamed.get_mut(..pl), pn.get(..pl)) {
@@ -3021,6 +3342,26 @@ unsafe fn op_create(s: &mut State, req: &[u8], cid: i64, id: &[u8]) {
         return;
     }
     let graph = frame_bytes(req, 12);
+    if graph.is_empty() {
+        // A host process is the host's workload provider's: bound first,
+        // so its CAPS (what it realizes of the source) is known before the
+        // source is composed.
+        let hb = host_bind(s);
+        if hb < 0 {
+            say_create_refused(sys, b"the node's workload provider", i64::from(hb));
+            emit(
+                s,
+                cid,
+                EV_STATUS,
+                id,
+                b"failed",
+                i64::from(hb),
+                &[],
+                Some(req),
+            );
+            return;
+        }
+    }
     let mut src = [0u8; MAX_SRC];
     // The spec is held in `cbuf` until the CREATE answers (it may stage).
     let st = s as *mut State;
@@ -3041,6 +3382,28 @@ unsafe fn op_create(s: &mut State, req: &[u8], cid: i64, id: &[u8]) {
                 return;
             }
             Got::Found((n, e)) => {
+                // The Pod's own ports, beside the Graph's.
+                let e = match pod_endpoints_read(sys, &s.nag, id, &mut eps, e) {
+                    Got::Found(e) => e,
+                    Got::Pending => {
+                        hold_op(s, req);
+                        return;
+                    }
+                    Got::Refused(rc) => {
+                        emit(
+                            s,
+                            cid,
+                            EV_STATUS,
+                            id,
+                            b"failed",
+                            i64::from(rc),
+                            &[],
+                            Some(req),
+                        );
+                        return;
+                    }
+                    Got::Absent => e,
+                };
                 ep_n = e;
                 let raw = src.get(..n).unwrap_or(&[]);
                 let own = !frame_bytes(req, 8).is_empty();
@@ -3061,7 +3424,7 @@ unsafe fn op_create(s: &mut State, req: &[u8], cid: i64, id: &[u8]) {
                     }
                 }
             }
-            // Refused for good: failed with the store's errno, never held.
+            // Refused for good: failed with the store's answer, never held.
             Got::Refused(rc) => {
                 emit(
                     s,
@@ -3155,7 +3518,21 @@ unsafe fn op(s: &mut State, req: &[u8]) {
         OP_CREATE => op_create(s, req, cid, id),
         OP_START => {
             if let Some(i) = slot {
-                if !s.sandboxes[i].started && wl_call(sys, s.sandboxes[i].handle, WL_START) >= 0 {
+                if s.sandboxes[i].started {
+                    return;
+                }
+                let rc = wl_call(sys, s.sandboxes[i].handle, WL_START);
+                if rc == answer::BAD_HANDLE {
+                    // Its provider ended and was started again: the
+                    // workload went with it.
+                    gone(s, i);
+                    return;
+                }
+                // `RETRY`: still being realised (a workload is reported
+                // created only once it is, so only a provider that started
+                // again between the two says so): not started, START is
+                // asked again when the chain re-offers it.
+                if rc >= 0 {
                     // The run's start, stamped as the process starts.
                     let mut at = [0u8; MOMENT_MAX];
                     let al = mo_now(sys, &mut at);
@@ -3163,6 +3540,11 @@ unsafe fn op(s: &mut State, req: &[u8]) {
                     sb.started = true;
                     sb.run_len = al.min(MOMENT_MAX) as u8;
                     sb.run_at = at;
+                    // Its own output, from now on, on the provider's lane.
+                    if sb.host && s.sess_out >= 0 {
+                        sb.log_sid = take_sid(&mut s.next_sid);
+                        sb.log_open_owed = true;
+                    }
                     emit(s, cid, EV_STATUS, id, b"running", 0, &[], Some(req));
                 }
             }
@@ -3174,27 +3556,36 @@ unsafe fn op(s: &mut State, req: &[u8]) {
             // whatever the last boot recorded, and its delete never settle.
             if let Some(i) = slot {
                 let sb = s.sandboxes[i];
+                // A handle its provider no longer knows (`BAD_HANDLE`) names a
+                // workload already gone: nothing is left to destroy.
                 wl_call(sys, sb.handle, WL_DESTROY);
                 if sb.has_addr {
                     addr_del(s, sb.addr);
                 }
                 let bl = (sb.binds_len as usize).min(BINDS_MAX);
                 withdraw_volumes(sys, s.fs_ctl, &identity_of(id), &sb.binds[..bl]);
+                // Its sessions are ended by the provider (`EXITED` each).
                 s.sandboxes[i] = SB_EMPTY;
-            } else if s.caps_ops & CAPS_OP_LOOKUP != 0 {
+            } else {
                 // No handle held: a workload of this identity may still be
                 // live or staged (this module faulted, or restarted, mid
-                // CREATE). Destroyed by identity, or nothing carries it.
-                let mut ident = identity_of(id);
-                let _ = (sys.provider_call)(
-                    -1,
-                    WL_DESTROY,
-                    ident.as_mut_ptr(),
-                    ident.len(),
-                    core::ptr::null_mut(),
-                    0,
-                );
-                let _ = WL_ENOENT;
+                // CREATE), on either backend. Destroyed by identity on each
+                // that answers LOOKUP, or nothing carries it (`NOT_FOUND`).
+                for host in [false, true] {
+                    let (bh, ops) = backend(s, host);
+                    if (host && bh < 0) || ops & CAPS_OP_LOOKUP == 0 {
+                        continue;
+                    }
+                    let mut ident = identity_of(id);
+                    let _ = (sys.provider_call)(
+                        bh,
+                        WL_DESTROY,
+                        ident.as_mut_ptr(),
+                        ident.len(),
+                        core::ptr::null_mut(),
+                        0,
+                    );
+                }
             }
             emit(s, cid, EV_STATUS, id, b"destroyed", 0, &[], Some(req));
         }
@@ -3207,7 +3598,7 @@ unsafe fn op(s: &mut State, req: &[u8]) {
             if let Some(i) = slot {
                 let sb = s.sandboxes[i];
                 if want > 0
-                    && s.caps_ops & CAPS_OP_SIGNAL != 0
+                    && ops_of(s, sb.host) & CAPS_OP_SIGNAL != 0
                     && sb.started
                     && !sb.exited
                     && sb.sig_sent < want
@@ -3231,7 +3622,7 @@ unsafe fn op(s: &mut State, req: &[u8]) {
             let want: u8 = if opc == OP_PAUSE { 1 } else { 2 };
             if let Some(i) = slot {
                 let sb = s.sandboxes[i];
-                if s.caps_ops & CAPS_OP_PAUSE != 0
+                if ops_of(s, sb.host) & CAPS_OP_PAUSE != 0
                     && sb.started
                     && !sb.exited
                     && sb.pause_sent != want
@@ -3266,43 +3657,27 @@ unsafe fn op(s: &mut State, req: &[u8]) {
             }
             // A sandbox that is not live answers 255 rather than hanging the
             // caller (a probe must fail deterministically).
-            let mut buf = [0u8; EXEC_CAP];
-            let (code, out_len) = match slot {
-                Some(i) if s.sandboxes[i].started && !s.sandboxes[i].exited => {
-                    let cmd = frame_bytes(req, 4);
-                    if cmd.len() > buf.len() {
-                        (255, 0)
-                    } else {
-                        buf[..cmd.len()].copy_from_slice(cmd);
-                        // In `[cmd_len u32]`, out `[out_len u32]`, through
-                        // the workload's handle.
-                        let mut arg = (cmd.len() as u32).to_le_bytes();
-                        let c = (sys.provider_call)(
-                            s.sandboxes[i].handle,
-                            WL_EXEC,
-                            arg.as_mut_ptr(),
-                            arg.len(),
-                            buf.as_mut_ptr(),
-                            buf.len(),
-                        );
-                        let ol = u32::from_le_bytes(arg);
-                        (c, (ol as usize).min(buf.len()))
-                    }
-                }
-                _ => (255, 0),
+            let live = slot.is_some_and(|i| s.sandboxes[i].started && !s.sandboxes[i].exited);
+            let cmd = frame_bytes(req, 4);
+            if !live || cmd.len() > CMD_MAX {
+                emit(s, cid, EV_EXEC, id, b"", 255, &[], Some(req));
+                return;
+            }
+            // A command is a session on the workload provider's lane: its
+            // output and its exit code come back as records (`pump`), and
+            // the result is one exec event, as before.
+            let open = OpenReq {
+                kind: hs::EXEC,
+                name: id,
+                sb: id,
+                rows: 0,
+                cols: 0,
+                cmd,
             };
-            let mut out = [0u8; EXEC_CAP];
-            out[..out_len].copy_from_slice(&buf[..out_len]);
-            emit(
-                s,
-                cid,
-                EV_EXEC,
-                id,
-                b"",
-                code as i64,
-                &out[..out_len],
-                Some(req),
-            );
+            let rc = sess_open(s, &open, cid, req);
+            if rc < 0 {
+                emit(s, cid, EV_EXEC, id, b"", i64::from(rc), &[], Some(req));
+            }
         }
         OP_TTY_OPEN => {
             if find_tty(s, id).is_some()
@@ -3311,9 +3686,7 @@ unsafe fn op(s: &mut State, req: &[u8]) {
                 return;
             }
             let sbid = frame_bytes(req, 4);
-            let started =
-                find_slot(s, sbid).map(|i| (s.sandboxes[i].started, s.sandboxes[i].handle));
-            let Some((true, wh)) = started else {
+            let Some(true) = find_slot(s, sbid).map(|i| s.sandboxes[i].started) else {
                 return; // not live yet: the chain re-offers it
             };
             let rows = parse_u32(frame_bytes(req, 5)).min(u16::MAX as u32) as u16;
@@ -3324,68 +3697,58 @@ unsafe fn op(s: &mut State, req: &[u8]) {
             } else {
                 cmd
             };
-            // `[rows u16][cols u16]`, through the workload's handle; the
-            // answer is the session's own handle.
-            let mut arg = [0u8; hp::TTY_OPEN_ARG_LEN];
-            arg[0..2].copy_from_slice(&(if rows == 0 { 24 } else { rows }).to_le_bytes());
-            arg[2..4].copy_from_slice(&(if cols == 0 { 80 } else { cols }).to_le_bytes());
-            let mut line = [0u8; 1024];
-            let cl = cmd.len().min(line.len());
-            line[..cl].copy_from_slice(&cmd[..cl]);
-            let sid = (sys.provider_call)(
-                wh,
-                WL_TTY_OPEN,
-                arg.as_mut_ptr(),
-                arg.len(),
-                line.as_mut_ptr(),
-                cl,
-            );
-            if sid < 0 {
+            let cmd = cmd.get(..cmd.len().min(CMD_MAX)).unwrap_or(&[]);
+            let rows = if rows == 0 { 24 } else { rows };
+            let cols = if cols == 0 { 80 } else { cols };
+            // Reported `open` when the provider answers `OPENED`, `failed`
+            // with its answer when it answers `REFUSED`.
+            let open = OpenReq {
+                kind: hs::TTY,
+                name: id,
+                sb: sbid,
+                rows,
+                cols,
+                cmd,
+            };
+            let rc = sess_open(s, &open, cid, req);
+            if rc == answer::RETRY {
+                return; // the lane is full: the chain re-offers it
+            }
+            if rc < 0 {
                 emit(
                     s,
                     cid,
                     EV_TTY_STATUS,
                     id,
                     b"failed",
-                    sid as i64,
+                    i64::from(rc),
                     &[],
                     Some(req),
                 );
-                return;
-            }
-            if let Some(t) = s.ttys.iter().position(|t| !t.in_use) {
-                let tt = &mut s.ttys[t];
-                *tt = TTY_EMPTY;
-                tt.in_use = true;
-                tt.sid = sid;
-                tt.tail_len = id.len() as u8;
-                tt.tail[..id.len()].copy_from_slice(id);
-                emit(s, cid, EV_TTY_STATUS, id, b"open", 0, &[], Some(req));
-            } else {
-                tty_close(sys, sid);
-                emit(s, cid, EV_TTY_STATUS, id, b"failed", -12, &[], Some(req));
             }
         }
         OP_TTY_CLOSE => {
             if let Some(t) = find_tty(s, id) {
-                tty_close(sys, s.ttys[t].sid);
-                s.ttys[t] = TTY_EMPTY;
+                // `CLOSE` written by the pump; the slot is freed once it is,
+                // and what the provider still sends of it is dropped.
+                s.sessions[t].close_owed = true;
             }
         }
         OP_TTY_IN => {
             if let Some(t) = find_tty(s, id) {
                 let rev = frame_i64(req, 11).unwrap_or(0);
-                if rev != 0 && rev <= s.ttys[t].in_rev {
+                if rev != 0 && rev <= s.sessions[t].in_rev {
                     return;
                 }
-                s.ttys[t].in_rev = rev;
+                s.sessions[t].in_rev = rev;
                 let bytes = frame_bytes(req, 4);
-                let have = s.ttys[t].stdin_len as usize;
+                let have = s.sessions[t].in_len as usize;
                 let n = bytes.len().min(TTY_IN_CAP - have);
-                s.ttys[t].stdin[have..have + n].copy_from_slice(&bytes[..n]);
-                s.ttys[t].stdin_len = (have + n) as u16;
-                // Acknowledged at once: the bytes are queued for the pty and
-                // the chain may clear the key they came from.
+                s.sessions[t].input[have..have + n].copy_from_slice(&bytes[..n]);
+                s.sessions[t].in_len = (have + n) as u16;
+                // Acknowledged at once: the bytes are queued for the
+                // terminal (written as `INPUT` by the pump) and the chain may
+                // clear the key they came from.
                 emit(s, cid, EV_TTY_IN, id, b"", n as i64, &[], Some(req));
             }
         }
@@ -3405,7 +3768,7 @@ unsafe fn take(s: &mut State, k: usize) -> Option<usize> {
         return None;
     }
     let pk = (sys.channel_peek)(ch, s.req.as_mut_ptr(), REQ_BUF);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(ch, s.req.as_mut_ptr(), REQ_BUF)
     } else if pk <= 0 {
         return None;
@@ -3424,6 +3787,56 @@ unsafe fn take(s: &mut State, k: usize) -> Option<usize> {
 
 // ---- observation ----
 
+/// The CAPS word of the backend a workload is on.
+fn ops_of(s: &State, host: bool) -> u32 {
+    if host {
+        s.host_ops
+    } else {
+        s.caps_ops
+    }
+}
+
+/// A session number not in use (never 0, which names none).
+fn take_sid(next: &mut u32) -> u32 {
+    *next = next.wrapping_add(1);
+    if *next == 0 {
+        *next = 1;
+    }
+    *next
+}
+
+/// Workload `i` went with its provider: a call on its handle answered
+/// `BAD_HANDLE` (the provider ended and was started again, retiring every
+/// handle it had minted; its sandboxes die with it). Reported `failed`
+/// with that answer; its commands and terminals end with it (`lost`, their
+/// ends reported by the pump); its own output's session is gone.
+unsafe fn gone(s: &mut State, i: usize) {
+    let sb = &mut s.sandboxes[i];
+    sb.exited = true;
+    sb.paused = false;
+    sb.log_sid = 0;
+    sb.log_open_owed = false;
+    sb.log_credit_owed = 0;
+    let mut idb = [0u8; MAX_ID];
+    let il = (sb.id_len as usize).min(MAX_ID);
+    idb[..il].copy_from_slice(&sb.id[..il]);
+    for t in s.sessions.iter_mut() {
+        if t.in_use && t.sb[..t.sb_len as usize] == idb[..il] {
+            t.lost = true;
+        }
+    }
+    emit(
+        s,
+        0,
+        EV_STATUS,
+        &idb[..il],
+        b"failed",
+        i64::from(answer::BAD_HANDLE),
+        &[],
+        None,
+    );
+}
+
 unsafe fn poll_sandboxes(s: &mut State) {
     let sys = &*s.syscalls;
     for i in 0..MAX_SB {
@@ -3431,46 +3844,11 @@ unsafe fn poll_sandboxes(s: &mut State) {
             return;
         }
         let sb = s.sandboxes[i];
-        if !sb.in_use || !sb.started {
+        if !sb.in_use || !sb.started || sb.exited {
             continue;
         }
-        // Output first: a workload that printed and exited has its output
-        // recorded before its end.
-        let mut log = [0u8; LOG_READ];
-        let n = if s.hp_absent {
-            0
-        } else {
-            (sys.provider_call)(
-                sb.handle,
-                WL_READ,
-                core::ptr::null_mut(),
-                0,
-                log.as_mut_ptr(),
-                log.len(),
-            )
-        };
-        if n == E_NOSYS {
-            s.hp_absent = true;
-        }
-        if n > 0 {
-            let n = (n as usize).min(LOG_READ);
-            let mut out = [0u8; LOG_READ];
-            out[..n].copy_from_slice(&log[..n]);
-            emit(
-                s,
-                0,
-                EV_LOG,
-                &sb.id[..sb.id_len as usize],
-                b"",
-                0,
-                &out[..n],
-                None,
-            );
-            continue;
-        }
-        if sb.exited {
-            continue;
-        }
+        // Its output is the lane's (`pump`), read before this: a workload
+        // that printed and exited has its output recorded before its end.
         let mut w = [0u8; 5];
         let rc = (sys.provider_call)(
             sb.handle,
@@ -3480,6 +3858,10 @@ unsafe fn poll_sandboxes(s: &mut State) {
             core::ptr::null_mut(),
             0,
         );
+        if rc == answer::BAD_HANDLE {
+            gone(s, i);
+            continue;
+        }
         if rc != 5 {
             continue;
         }
@@ -3498,6 +3880,10 @@ unsafe fn poll_sandboxes(s: &mut State) {
                     emit(s, 0, EV_STATUS, id, b"paused", 0, &[], None);
                 }
             }
+            // Not realised yet: a started workload never reads so, but a
+            // state that is not an end is never reported as one.
+            ST_CREATING => {}
+            // EXITED, SIGNALLED, FAILED (the code its answer).
             _ => {
                 s.sandboxes[i].exited = true;
                 s.sandboxes[i].paused = false;
@@ -3516,60 +3902,389 @@ unsafe fn poll_sandboxes(s: &mut State) {
     }
 }
 
-unsafe fn poll_ttys(s: &mut State) {
+/// What a session open asks for.
+struct OpenReq<'a> {
+    /// `hs::EXEC` or `hs::TTY`.
+    kind: u8,
+    /// The event id: a command's workload id, a terminal's tail.
+    name: &'a [u8],
+    /// The workload the session joins.
+    sb: &'a [u8],
+    rows: u16,
+    cols: u16,
+    cmd: &'a [u8],
+}
+
+/// The op's carried context (fields 30..39 and 254) as a record of its own
+/// in `out`: its length, or None when it does not fit.
+fn carry_of(req: &[u8], out: &mut [u8; CARRY_MAX]) -> Option<usize> {
+    let mut p = 1usize;
+    let mut n = 0u8;
+    for f in (CARRY_LO..=CARRY_HI).chain(core::iter::once(CARRY_FIELD)) {
+        if let Some((ty, v)) = frame_field(req, f) {
+            p = put_field(out, p, f, ty, v)?;
+            n += 1;
+        }
+    }
+    out[0] = n;
+    Some(p)
+}
+
+/// One session record, `[kind][len u16][session u32][rest]`, written whole
+/// on the lane: false when the lane cannot take it now.
+unsafe fn sess_send(s: &mut State, kind: u8, sid: u32, rest: &[u8]) -> bool {
     let sys = &*s.syscalls;
-    for i in 0..MAX_TTY {
+    let body_len = 4 + rest.len();
+    if s.sess_out < 0 || hs::FRAME_HDR + body_len > s.swr.len() {
+        return false;
+    }
+    let mut body = [0u8; SESS_OUT_REC];
+    body[..4].copy_from_slice(&sid.to_le_bytes());
+    body[4..body_len].copy_from_slice(rest);
+    net_write_frame(
+        sys,
+        s.sess_out,
+        kind,
+        body.as_ptr(),
+        body_len,
+        s.swr.as_mut_ptr(),
+        s.swr.len(),
+    ) != 0
+}
+
+/// The `OPEN` head after the session number: `[kind][identity 16][rows
+/// u16][cols u16]`, then the command.
+unsafe fn sess_send_open(
+    s: &mut State,
+    sid: u32,
+    kind: u8,
+    sb: &[u8],
+    size: (u16, u16),
+    cmd: &[u8],
+) -> bool {
+    let mut rest = [0u8; hs::OPEN_HEAD - 4 + CMD_MAX];
+    if cmd.len() > CMD_MAX {
+        return false;
+    }
+    rest[0] = kind;
+    rest[1..17].copy_from_slice(&identity_of(sb));
+    rest[17..19].copy_from_slice(&size.0.to_le_bytes());
+    rest[19..21].copy_from_slice(&size.1.to_le_bytes());
+    let h = hs::OPEN_HEAD - 4;
+    rest[h..h + cmd.len()].copy_from_slice(cmd);
+    sess_send(s, hs::OPEN, sid, &rest[..h + cmd.len()])
+}
+
+/// Open a command or a terminal on workload `o.sb` (a host process): its
+/// `OPEN` written now. 0 when written; else the answer the op is failed
+/// with: `UNKNOWN_OP` for a workload with no host sessions (a graph workload,
+/// or no lane wired), `NO_MEMORY` with every session in use, `TOO_BIG` for a
+/// carried context past [`CARRY_MAX`], `RETRY` when the lane is full.
+unsafe fn sess_open(s: &mut State, o: &OpenReq<'_>, cid: i64, req: &[u8]) -> i32 {
+    let host = find_slot(s, o.sb).is_some_and(|i| s.sandboxes[i].host);
+    if !host || s.sess_out < 0 || s.sess_in < 0 {
+        return -38;
+    }
+    let Some(k) = s.sessions.iter().position(|t| !t.in_use) else {
+        return -12;
+    };
+    let mut carry = [0u8; CARRY_MAX];
+    let Some(cl) = carry_of(req, &mut carry) else {
+        return -7;
+    };
+    if o.name.len() > MAX_ID || o.sb.len() > MAX_ID {
+        return -22;
+    }
+    let sid = take_sid(&mut s.next_sid);
+    if !sess_send_open(s, sid, o.kind, o.sb, (o.rows, o.cols), o.cmd) {
+        return answer::RETRY;
+    }
+    let t = &mut s.sessions[k];
+    *t = SESS_EMPTY;
+    t.in_use = true;
+    t.kind = o.kind;
+    t.sid = sid;
+    // A command takes no input.
+    t.eof_owed = o.kind == hs::EXEC;
+    t.name_len = o.name.len() as u8;
+    t.name[..o.name.len()].copy_from_slice(o.name);
+    t.sb_len = o.sb.len() as u8;
+    t.sb[..o.sb.len()].copy_from_slice(o.sb);
+    t.cid = cid;
+    t.carry_len = cl as u16;
+    t.carry[..cl].copy_from_slice(&carry[..cl]);
+    0
+}
+
+/// Session `k` is over: its slot freed and, for a command it ended, its
+/// result reported (`code`, its output) under the op's carried context; a
+/// terminal's end is reported `exited` with `code` (spontaneous, as a
+/// terminal's output is) and remembered, so a re-offered open does not run
+/// it again.
+unsafe fn sess_end(s: &mut State, k: usize, code: i32) {
+    let t = s.sessions[k];
+    s.sessions[k] = SESS_EMPTY;
+    let name = &t.name[..t.name_len as usize];
+    if t.kind == hs::EXEC {
+        let carry = &t.carry[..t.carry_len as usize];
+        let out = &t.out[..(t.out_len as usize).min(EXEC_CAP)];
+        emit(
+            s,
+            t.cid,
+            EV_EXEC,
+            name,
+            b"",
+            i64::from(code),
+            out,
+            Some(carry),
+        );
+        return;
+    }
+    emit(
+        s,
+        0,
+        EV_TTY_STATUS,
+        name,
+        b"exited",
+        i64::from(code),
+        &[],
+        None,
+    );
+    let d = s.tty_done_next as usize % EXEC_SEEN;
+    let tl = t.name_len as usize;
+    s.tty_done[d][..tl].copy_from_slice(&t.name[..tl]);
+    s.tty_done_lens[d] = tl as u8;
+    s.tty_done_next = s.tty_done_next.wrapping_add(1);
+}
+
+/// The workload provider's lane, both ways, once a step:
+/// - what this module owes it: a workload's `LOG` open, a command's `EOF`,
+///   a terminal's input and `CLOSE`, and the credit for output already
+///   taken (each given back once its bytes are emitted or kept, so a
+///   session's window stays [`hs::INITIAL_CREDIT`]);
+/// - output owed to `event_out`, a chunk an event, before any further
+///   record is read, so the events keep the lane's order;
+/// - the records it sends: `OPENED`, `REFUSED`, `OUTPUT`, `DROPPED`,
+///   `EXITED`.
+unsafe fn pump(s: &mut State) {
+    if s.sess_out < 0 || s.sess_in < 0 {
+        return;
+    }
+    let sys = &*s.syscalls;
+    // Owed down the lane.
+    for i in 0..MAX_SB {
+        let sb = s.sandboxes[i];
+        if !sb.in_use || sb.log_sid == 0 {
+            continue;
+        }
+        if sb.log_open_owed {
+            let id = &sb.id[..sb.id_len as usize];
+            if sess_send_open(s, sb.log_sid, hs::LOG, id, (0, 0), &[]) {
+                s.sandboxes[i].log_open_owed = false;
+            }
+        } else if sb.log_credit_owed > 0
+            && sess_send(s, hs::CREDIT, sb.log_sid, &sb.log_credit_owed.to_le_bytes())
+        {
+            s.sandboxes[i].log_credit_owed = 0;
+        }
+    }
+    for k in 0..MAX_SESS {
+        let t = s.sessions[k];
+        if !t.in_use {
+            continue;
+        }
+        if t.lost {
+            if !s.can_emit() {
+                continue;
+            }
+            sess_end(s, k, answer::BAD_HANDLE);
+            continue;
+        }
+        if t.close_owed {
+            if sess_send(s, hs::CLOSE, t.sid, &[]) {
+                s.sessions[k] = SESS_EMPTY;
+            }
+            continue;
+        }
+        if t.eof_owed && sess_send(s, hs::EOF, t.sid, &[]) {
+            s.sessions[k].eof_owed = false;
+        }
+        if t.in_len > 0 {
+            let n = (t.in_len as usize).min(TTY_IN_CAP);
+            if sess_send(s, hs::INPUT, t.sid, &t.input[..n]) {
+                s.sessions[k].in_len = 0;
+            }
+        }
+        if t.credit_owed > 0 && sess_send(s, hs::CREDIT, t.sid, &t.credit_owed.to_le_bytes()) {
+            s.sessions[k].credit_owed = 0;
+        }
+    }
+    for _ in 0..SESS_READS {
+        // Output owed to `event_out` first, a chunk an event.
+        while s.owed.kind != 0 {
+            if !s.can_emit() {
+                return;
+            }
+            let (at, len) = (s.owed.at as usize, s.owed.len as usize);
+            let n = (len - at).min(OUT_CHUNK);
+            let mut chunk = [0u8; OUT_CHUNK];
+            chunk[..n].copy_from_slice(&s.owed.buf[at..at + n]);
+            let mut idb = [0u8; MAX_ID];
+            let il = (s.owed.id_len as usize).min(MAX_ID);
+            idb[..il].copy_from_slice(&s.owed.id[..il]);
+            let (okind, osid) = (s.owed.kind, s.owed.sid);
+            emit(s, 0, okind, &idb[..il], b"", 0, &chunk[..n], None);
+            s.owed.at = (at + n) as u16;
+            if at + n >= len {
+                // Emitted whole: the session may send as much again.
+                credit(s, osid, len as u32);
+                s.owed.kind = 0;
+            }
+        }
         if !s.can_emit() {
             return;
         }
-        if !s.ttys[i].in_use {
+        let (kind, n) = net_read_frame(sys, s.sess_in, s.srec.as_mut_ptr(), s.srec.len());
+        if kind == 0 {
+            return;
+        }
+        let Some(body) = s.srec.get(hs::FRAME_HDR..hs::FRAME_HDR + n) else {
+            continue;
+        };
+        let Some(sid) = body
+            .get(..4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        else {
+            continue;
+        };
+        let mut rest = [0u8; hs::OUTPUT_MAX];
+        let rl = (n - 4).min(rest.len());
+        rest[..rl].copy_from_slice(&body[4..4 + rl]);
+        let rest = &rest[..rl];
+        let word = rest
+            .get(..4)
+            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .unwrap_or(-1);
+        // A workload's own output.
+        if let Some(i) = s
+            .sandboxes
+            .iter()
+            .position(|sb| sb.in_use && sb.log_sid == sid)
+        {
+            match kind {
+                hs::OUTPUT => {
+                    let (sid_b, sl) = (s.sandboxes[i].id, s.sandboxes[i].id_len as usize);
+                    owe(s, EV_LOG, sid, &sid_b[..sl], rest);
+                }
+                // Its end, after its last output: the workload's own end is
+                // WAIT's to report.
+                hs::EXITED => s.sandboxes[i].log_sid = 0,
+                // Refused (a workload that ended before the open reached
+                // it): its output is not read.
+                hs::REFUSED => s.sandboxes[i].log_sid = 0,
+                // `DROPPED`: output the provider held past its bound and
+                // dropped, oldest first; nothing to report but the gap.
+                _ => {}
+            }
             continue;
         }
-        let t = s.ttys[i];
-        let sn = (t.stdin_len as usize).min(TTY_CAP);
-        // In `[wlen u32]`, out `[rlen u32][state u8][code i32]`, through
-        // the session's handle.
-        let mut arg = [0u8; hp::TTY_STEP_ARG_LEN];
-        arg[0..4].copy_from_slice(&(sn as u32).to_le_bytes());
-        let mut io = [0u8; TTY_CAP];
-        io[..sn].copy_from_slice(&t.stdin[..sn]);
-        let rc = (sys.provider_call)(
-            t.sid,
-            WL_TTY_STEP,
-            arg.as_mut_ptr(),
-            arg.len(),
-            io.as_mut_ptr(),
-            io.len(),
-        );
-        let tail = &t.tail[..t.tail_len as usize];
-        if rc < 0 {
-            s.ttys[i] = TTY_EMPTY;
+        let Some(k) = s.sessions.iter().position(|t| t.in_use && t.sid == sid) else {
+            // A session closed here (TTY_CLOSE) or gone: what it still
+            // sends is dropped.
+            continue;
+        };
+        let t = &mut s.sessions[k];
+        if t.close_owed || t.lost {
             continue;
         }
-        s.ttys[i].stdin_len = 0;
-        let rlen = (u32::from_le_bytes([arg[0], arg[1], arg[2], arg[3]]) as usize).min(TTY_CAP);
-        let state = arg[4];
-        let code = i32::from_le_bytes([arg[5], arg[6], arg[7], arg[8]]);
-        if rlen > 0 {
-            emit(s, 0, EV_TTY_OUT, tail, b"", 0, &io[..rlen], None);
-            if state != hp::TTY_EXITED {
-                continue;
+        match kind {
+            // A command's open needs no report: its result is the event.
+            hs::OPENED if t.kind == hs::TTY => {
+                let t = s.sessions[k];
+                let carry = &t.carry[..t.carry_len as usize];
+                let name = &t.name[..t.name_len as usize];
+                emit(s, t.cid, EV_TTY_STATUS, name, b"open", 0, &[], Some(carry));
             }
-            if !s.can_emit() {
-                // The exit is seen again on the next pump.
-                continue;
+            hs::REFUSED => {
+                let t = s.sessions[k];
+                s.sessions[k] = SESS_EMPTY;
+                let carry = &t.carry[..t.carry_len as usize];
+                let name = &t.name[..t.name_len as usize];
+                if t.kind == hs::EXEC {
+                    emit(
+                        s,
+                        t.cid,
+                        EV_EXEC,
+                        name,
+                        b"",
+                        i64::from(word),
+                        &[],
+                        Some(carry),
+                    );
+                } else {
+                    emit(
+                        s,
+                        t.cid,
+                        EV_TTY_STATUS,
+                        name,
+                        b"failed",
+                        i64::from(word),
+                        &[],
+                        Some(carry),
+                    );
+                }
             }
+            hs::OUTPUT if t.kind == hs::EXEC => {
+                // Kept up to the bound an exec result carries; credited
+                // whole at once (nothing waits on an event for it).
+                let have = t.out_len as usize;
+                let take = rest.len().min(EXEC_CAP - have);
+                t.out[have..have + take].copy_from_slice(&rest[..take]);
+                t.out_len = (have + take) as u16;
+                t.credit_owed = t.credit_owed.saturating_add(rest.len() as u32);
+            }
+            hs::OUTPUT => {
+                let name = t.name;
+                let nl = t.name_len as usize;
+                owe(s, EV_TTY_OUT, sid, &name[..nl], rest);
+            }
+            hs::EXITED => sess_end(s, k, word),
+            _ => {}
         }
-        if state == hp::TTY_EXITED {
-            emit(s, 0, EV_TTY_STATUS, tail, b"exited", code as i64, &[], None);
-            let k = s.tty_done_next as usize % EXEC_SEEN;
-            let tl = t.tail_len as usize;
-            s.tty_done[k][..tl].copy_from_slice(&t.tail[..tl]);
-            s.tty_done_lens[k] = tl as u8;
-            s.tty_done_next = s.tty_done_next.wrapping_add(1);
-            tty_close(sys, t.sid);
-            s.ttys[i] = TTY_EMPTY;
-        }
+    }
+}
+
+/// Hold `bytes` of session `sid`'s output for `event_out` as events of
+/// `kind` about `id`.
+fn owe(s: &mut State, kind: i64, sid: u32, id: &[u8], bytes: &[u8]) {
+    let n = bytes.len().min(hs::OUTPUT_MAX);
+    let il = id.len().min(MAX_ID);
+    let o = &mut s.owed;
+    o.kind = kind;
+    o.sid = sid;
+    o.id_len = il as u8;
+    o.id[..il].copy_from_slice(&id[..il]);
+    o.buf[..n].copy_from_slice(&bytes[..n]);
+    o.at = 0;
+    o.len = n as u16;
+    if n == 0 {
+        o.kind = 0;
+    }
+}
+
+/// `bytes` of session `sid`'s output were taken: given back as credit (by
+/// the pump's next pass down the lane).
+fn credit(s: &mut State, sid: u32, bytes: u32) {
+    if let Some(sb) = s
+        .sandboxes
+        .iter_mut()
+        .find(|sb| sb.in_use && sb.log_sid == sid)
+    {
+        sb.log_credit_owed = sb.log_credit_owed.saturating_add(bytes);
+        return;
+    }
+    if let Some(t) = s.sessions.iter_mut().find(|t| t.in_use && t.sid == sid) {
+        t.credit_owed = t.credit_owed.saturating_add(bytes);
     }
 }
 
@@ -3580,12 +4295,10 @@ fluxor_rt::module_facts! {
     records: [
         in 6 ADDR_EVT_ACCEPTS_RECORD = ADDR_EVT_MAX,
         out 2 ADDR_CTL_MAX_RECORD = idn::FRAME_HDR + idn::owner_resolver::PAYLOAD_MAX,
+        in 7 SESS_IN_ACCEPTS_RECORD = SESS_REC,
+        out 3 SESS_OUT_MAX_RECORD = SESS_OUT_REC,
     ],
 }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// Say why this module refuses to start: every pack CREATE would otherwise fail
 /// -22 with nothing to read.
@@ -3650,11 +4363,17 @@ pub unsafe extern "C" fn module_new(
         s.resolved = 0;
         s.caps_ops = 0;
         s.hp_caps = 0;
+        s.host_wl = -1;
+        s.host_ops = 0;
+        s.sess_out = -1;
+        s.sess_in = -1;
+        s.next_sid = 0;
+        s.sessions = [SESS_EMPTY; MAX_SESS];
+        s.owed.kind = 0;
         s.next_input = 0;
         s.boot_len = 0;
         s.booted = 0;
         s.sandboxes = [SB_EMPTY; MAX_SB];
-        s.ttys = [TTY_EMPTY; MAX_TTY];
         s.exec_lens = [0; EXEC_SEEN];
         s.exec_revs = [0; EXEC_SEEN];
         s.tty_done_lens = [0; EXEC_SEEN];
@@ -3666,11 +4385,12 @@ pub unsafe extern "C" fn module_new(
         s.blobs_over = 0;
         s.asm.active = false;
         s.asm.buf = core::ptr::null_mut();
-        s.asm.fd = -1;
+        s.asm.file = -1;
         s.grant = core::ptr::null_mut();
         s.grant_len = 0;
         s.creating.active = false;
         s.creating.net = false;
+        s.creating.realising = false;
         s.creating.seal_n = 0;
         s.creating.key_ready = false;
         s.owner_master = -1;
@@ -3703,8 +4423,13 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             s.addr_evt = dev_channel_port(sys, 0, INPUTS as u8);
             s.fs_ctl = dev_channel_port(sys, 1, 1);
             s.addr_ctl = dev_channel_port(sys, 1, 2);
-            s.caps_ops = caps_word(sys, WL_CAPS);
-            s.hp_caps = caps_word(sys, hp::CAPS);
+            // The workload provider's lane (a host node's `linux_workload`):
+            // sessions down, their records up.
+            s.sess_in = dev_channel_port(sys, 0, SESS_IN);
+            s.sess_out = dev_channel_port(sys, 1, SESS_OUT);
+            // The kernel's own backend's CAPS; the workload provider's are
+            // read when it is first bound (`host_bind`).
+            s.caps_ops = caps_word(sys, -1, WL_CAPS);
             // This process's boot: a random nonce drawn at start, which no
             // restart repeats. Never the wall clock: a board reads 0 there
             // until its time protocol has answered, so every boot before
@@ -3747,12 +4472,14 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             if s.can_emit() {
                 if s.creating.net {
                     net_step(s);
+                } else if s.creating.realising {
+                    realise_step(s);
                 } else {
                     create_step(s);
                 }
             }
+            pump(s);
             poll_sandboxes(s);
-            poll_ttys(s);
             return StepReturn::Continue;
         }
         // A pack being read takes the step's op: the rest wait their turn.
@@ -3760,8 +4487,8 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             if s.can_emit() {
                 asm_step(s);
             }
+            pump(s);
             poll_sandboxes(s);
-            poll_ttys(s);
             return StepReturn::Continue;
         }
         // An op held on a store read not answered yet goes before any new
@@ -3774,8 +4501,8 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 req[..n].copy_from_slice(&s.held_op[..n]);
                 op(s, &req[..n]);
             }
+            pump(s);
             poll_sandboxes(s);
-            poll_ttys(s);
             return StepReturn::Continue;
         }
         // Ops, one per input per step, round-robin — then observation.
@@ -3791,8 +4518,8 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 op(s, &req[..n]);
             }
         }
+        pump(s);
         poll_sandboxes(s);
-        poll_ttys(s);
         StepReturn::Continue
     }
 }

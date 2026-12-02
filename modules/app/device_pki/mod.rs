@@ -4,11 +4,6 @@
 //! See `manifest.toml` for the wire layouts and the rationale.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -19,13 +14,25 @@ use fluxor_abi as abi;
 use fluxor_rt::*;
 use fluxor_sdk::crypto::p256::*;
 use fluxor_sdk::crypto::sha256::*;
-include!("../_shared/store.rs");
-include!("../_shared/json.rs");
-include!("../_shared/exchange_call.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod exchange_call {
+    use super::*;
+    include!("../_shared/exchange_call.rs");
+}
+pub use exchange_call::*;
 include!("../_shared/pkcs10.rs");
 
 #[path = "../../../target/fluxor/kagi-common/b64.rs"]
-mod b64;
+pub mod b64;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
@@ -67,6 +74,32 @@ const V_UNSERVED: i64 = 501;
 const M_GET: i64 = 1;
 const M_POST: i64 = 3;
 
+/// The record after authorization (apiplane.plan `Authzed`, as `scoped`
+/// hands it to `gate`), where a Device's claim is answered: RBAC has
+/// granted `get` on `devices/claim` by then.
+const A_GRANTED: u8 = 2;
+const A_METHOD: u8 = 31;
+const A_KEY: u8 = 32;
+const A_VERDICT: u8 = 33;
+const A_NAME: u8 = 34;
+const A_REASON: u8 = 36;
+const A_VERB: u8 = 37;
+const A_RESOURCE: u8 = 38;
+const A_NAMESPACE: u8 = 39;
+/// RBAC's answer when a grant covers the request.
+const GRANTED: i64 = 200;
+/// A Device's claim, as a DeviceClaim document: two CAs and the rest.
+const CLAIM_MAX: usize = 3584;
+/// A CA certificate, PEM.
+const CA_MAX: usize = 1536;
+/// How long a client is told to wait before asking for a claim again.
+const CLAIM_RETRY_S: &[u8] = b"5";
+/// `/device-brokers/<ns>`: the namespace's broker, as device_broker
+/// records it (`{"phase","authority","serverName","ca","port"}`).
+const BROKERS: &[u8] = b"/device-brokers/";
+/// How long after a failed `GET /pki/ca` it is asked again.
+const CA_RETRY_MS: u64 = 2000;
+
 const SIGNER: &[u8] = b"nanocloud.io/device";
 const DEVICES: &[u8] = b"/devices.nanocloud.io/";
 const CLAIM_OF: &[u8] = b"/device-claim-of/";
@@ -100,6 +133,10 @@ struct State {
     response_in: i32,
     result_out: i32,
     request_out: i32,
+    /// The authorized request path's seam (`scoped` -> here -> `gate`);
+    /// -1 when the graph does not wire it.
+    claim_in: i32,
+    claim_out: i32,
     resolved: u32,
     nag: ReadNag,
     call: Call,
@@ -112,6 +149,28 @@ struct State {
     /// The cell's bounds on a Device's `spec.certificate.lifetime`, seconds.
     min_lifetime_s: u32,
     max_lifetime_s: u32,
+    /// What a Device's claim tells its board about the API: where it dials
+    /// it, the name its certificate is checked against, and the CA (PEM;
+    /// the authority's own, from `GET /pki/ca`, when the param is unset).
+    enroll_authority: [u8; PARAM_MAX],
+    enroll_authority_len: u8,
+    enroll_server_name: [u8; PARAM_MAX],
+    enroll_server_name_len: u8,
+    enroll_ca: [u8; CA_MAX],
+    enroll_ca_len: u16,
+    /// The `enroll_ca` blob's stated length (u16::MAX: past CA_MAX).
+    enroll_ca_total: u16,
+    /// A `GET /pki/ca` is the open call, and when one may be asked again.
+    ca_asking: u8,
+    ca_retry_at: u64,
+
+    /// The claim being answered (an `Authzed` record), and the record that
+    /// goes on to `claim_out`: apart from the redemption's, so neither seam
+    /// waits on the other's downstream.
+    cheld: [u8; BUF],
+    cheld_len: u16,
+    cout: [u8; BUF],
+    cout_len: u16,
 
     /// The request being served, and the record that answers it.
     held: [u8; BUF],
@@ -162,7 +221,7 @@ struct State {
     mint_uid_len: u8,
     sweep_at: u64,
 
-    /// The write the store has taken and not yet decided (`EINPROGRESS`):
+    /// The write the store has taken and not yet decided (`IN_PROGRESS`):
     /// asked again from these same buffers, byte for byte, until it is, and
     /// no other write is asked before (storage.object's pending rule).
     owed: u8,
@@ -208,6 +267,29 @@ mod params_def {
             => |s, d, len| { s.min_lifetime_s = p_u32(d, len, 0, 3600); };
         5, max_lifetime_s, u32, 7776000
             => |s, d, len| { s.max_lifetime_s = p_u32(d, len, 0, 7776000); };
+        6, enroll_authority, str, 0
+            => |s, d, len| { set(&mut s.enroll_authority, &mut s.enroll_authority_len, d, len); };
+        7, enroll_server_name, str, 0
+            => |s, d, len| { set(&mut s.enroll_server_name, &mut s.enroll_server_name_len, d, len); };
+        // A blob, so it may come from a file (`enroll_ca: "${file:<pem>}"`).
+        // Chunks; the first led by the total length (2 bytes LE).
+        8, enroll_ca, blob, 0
+            => |s, d, len| {
+                let (mut p, mut n) = (d, len);
+                if s.enroll_ca_total == 0 {
+                    if n < 2 { return; }
+                    s.enroll_ca_total = u16::from_le_bytes([*p, *p.add(1)]);
+                    p = p.add(2);
+                    n -= 2;
+                    if s.enroll_ca_total as usize > super::CA_MAX {
+                        s.enroll_ca_total = u16::MAX;
+                    }
+                }
+                let at = s.enroll_ca_len as usize;
+                if s.enroll_ca_total == u16::MAX || at + n > super::CA_MAX { return; }
+                core::ptr::copy_nonoverlapping(p, s.enroll_ca.as_mut_ptr().add(at), n);
+                s.enroll_ca_len = (at + n) as u16;
+            };
     }
 }
 
@@ -397,11 +479,28 @@ fn frame_i64(frame: &[u8], number: u8) -> i64 {
 /// body and credential (`c_body`, `c_key`) emptied: the chain answers what is
 /// left, and a token or a request has no business in the records after this.
 fn answered_frame(held: &[u8], status: i64, answer: &[u8], out: &mut [u8]) -> usize {
+    rewrite_frame(held, F_VERDICT, F_ANSWER, true, status, answer, out)
+}
+
+/// `held` again with field `fv` = `status` (an int) and `fa` = `answer`,
+/// each added when the record does not carry it; with `scrub`, `c_body`
+/// and `c_key` (the admit layout's) emptied.
+fn rewrite_frame(
+    held: &[u8],
+    fv: u8,
+    fa: u8,
+    scrub: bool,
+    status: i64,
+    answer: &[u8],
+    out: &mut [u8],
+) -> usize {
     let Some(&count) = held.first() else {
         return 0;
     };
+    let st = status.to_le_bytes();
     let mut p = 1usize;
     let mut w = 1usize;
+    let (mut has_v, mut has_a) = (false, false);
     for _ in 0..count {
         if p + 4 > held.len() {
             return 0;
@@ -413,12 +512,16 @@ fn answered_frame(held: &[u8], status: i64, answer: &[u8], out: &mut [u8]) -> us
             return 0;
         }
         let payload: &[u8] = &held[p + 4..p + 4 + len];
-        let st = status.to_le_bytes();
-        let (ty, v): (u8, &[u8]) = match num {
-            F_VERDICT => (TY_I64, &st),
-            F_ANSWER => (TY_BYTES, answer),
-            F_BODY | F_KEY => (TY_BYTES, b""),
-            _ => (ty, payload),
+        let (ty, v): (u8, &[u8]) = if num == fv {
+            has_v = true;
+            (TY_I64, &st)
+        } else if num == fa {
+            has_a = true;
+            (TY_BYTES, answer)
+        } else if scrub && (num == F_BODY || num == F_KEY) {
+            (TY_BYTES, b"")
+        } else {
+            (ty, payload)
         };
         if w + 4 + v.len() > out.len() || v.len() > u16::MAX as usize {
             return 0;
@@ -429,6 +532,21 @@ fn answered_frame(held: &[u8], status: i64, answer: &[u8], out: &mut [u8]) -> us
         cp(&mut out[w + 4..w + 4 + v.len()], v);
         w += 4 + v.len();
         p += 4 + len;
+    }
+    let mut count = count;
+    for (num, ty, v, had) in [(fv, TY_I64, &st[..], has_v), (fa, TY_BYTES, answer, has_a)] {
+        if had {
+            continue;
+        }
+        if w + 4 + v.len() > out.len() || count == u8::MAX {
+            return 0;
+        }
+        out[w] = num;
+        out[w + 1] = ty;
+        cp(&mut out[w + 2..w + 4], &(v.len() as u16).to_le_bytes());
+        cp(&mut out[w + 4..w + 4 + v.len()], v);
+        w += 4 + v.len();
+        count += 1;
     }
     out[0] = count;
     w
@@ -652,10 +770,6 @@ fn validity_time(cert: &[u8], which: u8, out: &mut [u8; 20]) -> bool {
 
 fluxor_rt::module_facts! { state: State }
 
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
-
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
 /// instance arena and syscall table; `params` is the config TLV blob (may be
@@ -685,7 +799,17 @@ pub unsafe extern "C" fn module_new(
         s.result_out = out_chan;
         s.response_in = -1;
         s.request_out = -1;
+        s.claim_in = -1;
+        s.claim_out = -1;
         s.resolved = 0;
+        s.enroll_authority_len = 0;
+        s.enroll_server_name_len = 0;
+        s.enroll_ca_len = 0;
+        s.enroll_ca_total = 0;
+        s.ca_asking = 0;
+        s.ca_retry_at = 0;
+        s.cheld_len = 0;
+        s.cout_len = 0;
         s.call.reset();
         s.held_len = 0;
         s.out_len = 0;
@@ -698,6 +822,10 @@ pub unsafe extern "C" fn module_new(
         s.refused = 0;
         params_def::set_defaults(s);
         params_def::parse_tlv(s, params, params_len);
+        if s.enroll_ca_total == u16::MAX || s.enroll_ca_len != s.enroll_ca_total {
+            // Not whole: the authority's own is asked for instead.
+            s.enroll_ca_len = 0;
+        }
         if s.trust_domain_len == 0 {
             let td = b"nanocloud.local";
             cp(&mut s.trust_domain[..td.len()], td);
@@ -722,7 +850,20 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         if s.resolved == 0 {
             s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
             s.request_out = dev_channel_port(sys, PORT_OUTPUT, 1);
+            s.claim_in = dev_channel_port(sys, PORT_INPUT, 2);
+            s.claim_out = dev_channel_port(sys, PORT_OUTPUT, 2);
             s.resolved = 1;
+        }
+        // The claim seam first, and on its own buffers: a record there
+        // never waits on the redemption seam's downstream.
+        if s.cout_len != 0 {
+            let n = s.cout_len as usize;
+            if (sys.channel_write)(s.claim_out, s.cout.as_ptr(), n) > 0 {
+                s.cout_len = 0;
+            }
+        }
+        if s.claim_in >= 0 && s.claim_out >= 0 && s.cout_len == 0 {
+            serve_claim(s, sys);
         }
         if s.out_len != 0 {
             let n = s.out_len as usize;
@@ -744,6 +885,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             _ => take_record(s, sys),
         }
         if s.phase == P_IDLE && s.out_len == 0 {
+            ask_ca(s, sys);
             sweep(s, sys);
         }
         StepReturn::Continue
@@ -1018,7 +1160,9 @@ unsafe fn prep(s: &mut State, sys: &SyscallTable) {
         }
         let a = wr(s, sys, &key[..kl], Some(&next[..nl]), PRE_ETAG, orev);
         match a {
-            WriteAnswer::Decided(0) | WriteAnswer::Pending | WriteAnswer::Decided(ERR_EAGAIN) => {}
+            WriteAnswer::Decided(0)
+            | WriteAnswer::Pending
+            | WriteAnswer::Decided(answer::RETRY) => {}
             _ => {
                 return refuse(
                     s,
@@ -1389,9 +1533,19 @@ unsafe fn drain_answers(s: &mut State, sys: &SyscallTable) {
             CallEvent::Answered => {
                 let (status, body) = s.call.answer();
                 let body = core::slice::from_raw_parts(body.as_ptr(), body.len());
-                signed(s, status, body);
+                if s.ca_asking != 0 {
+                    ca_answered(s, sys, status, body);
+                } else {
+                    signed(s, status, body);
+                }
             }
-            CallEvent::Failed(status) => signed(s, status, &[]),
+            CallEvent::Failed(status) => {
+                if s.ca_asking != 0 {
+                    ca_answered(s, sys, status, &[]);
+                } else {
+                    signed(s, status, &[]);
+                }
+            }
             _ => {}
         }
     }
@@ -1537,9 +1691,9 @@ unsafe fn finish(s: &mut State, sys: &SyscallTable) {
                 .unwrap_or(0);
             let csr = core::slice::from_raw_parts(s.csr.as_ptr(), s.csr_len as usize);
             match wr(s, sys, &ck[..ckl], Some(csr), PRE_ABSENT, 0) {
-                // EEXIST: a concurrent redemption under this token and key
+                // EXISTS: a concurrent redemption under this token and key
                 // made it first, and theirs stands.
-                WriteAnswer::Decided(0) | WriteAnswer::Decided(ERR_EEXIST) => s.fin = 1,
+                WriteAnswer::Decided(0) | WriteAnswer::Decided(answer::EXISTS) => s.fin = 1,
                 WriteAnswer::Pending => {}
                 _ => refuse(
                     s,
@@ -1576,6 +1730,14 @@ unsafe fn finish(s: &mut State, sys: &SyscallTable) {
             }
             let mut life = [0u8; 20];
             let lifen = dec_u64(u64::from(s.issued_s), &mut life);
+            // When it was last seen: this enrollment, on the wall clock.
+            let tt = dev_trusted_unix(sys);
+            let now = u64::from_le_bytes(tt[0..8].try_into().unwrap());
+            let mut seen = [0u8; 20];
+            if now != 0 {
+                unix_rfc3339(now, &mut seen);
+            }
+            let seen: &[u8] = if now != 0 { &seen } else { b"" };
             let mut next = [0u8; 1024];
             let mut w = W::new(&mut next);
             w.s(b"{\"uid\":\"")
@@ -1590,6 +1752,8 @@ unsafe fn finish(s: &mut State, sys: &SyscallTable) {
                 .s(&s.not_after)
                 .s(b"\",\"spiffe\":\"")
                 .s(&s.spiffe[..s.spiffe_len as usize])
+                .s(b"\",\"seen\":\"")
+                .s(seen)
                 .s(b"\",\"lifetime\":")
                 .s(&life[..lifen])
                 .s(b"}");
@@ -1599,7 +1763,7 @@ unsafe fn finish(s: &mut State, sys: &SyscallTable) {
             };
             match wr(s, sys, &k[..kl], Some(&next[..nl]), PRE_ETAG, rev) {
                 WriteAnswer::Decided(0) => s.fin = 2,
-                WriteAnswer::Decided(ERR_EAGAIN) | WriteAnswer::Pending => {}
+                WriteAnswer::Decided(answer::RETRY) | WriteAnswer::Pending => {}
                 _ => s.fin = 2,
             }
         }
@@ -1655,7 +1819,12 @@ fn enrolled_status(claim: &[u8], broker: &[u8], out: &mut [u8]) -> Option<usize>
     let mut life = [0u8; 24];
     let ln = fmt_duration(parse_u64(js1(claim, b"lifetime")).unwrap_or(0), &mut life);
     let mut w = W::new(out);
-    w.s(b"{\"phase\":\"Enrolled\",\"identity\":{\"spiffeId\":\"").s(js1(claim, b"spiffe"))
+    w.s(b"{\"phase\":\"Enrolled\",");
+    let seen = js1(claim, b"seen");
+    if !seen.is_empty() {
+        w.s(b"\"lastSeen\":\"").s(seen).s(b"\",");
+    }
+    w.s(b"\"identity\":{\"spiffeId\":\"").s(js1(claim, b"spiffe"))
         .s(b"\",\"keyFingerprint\":\"sha256:").s(js1(claim, b"fp"))
         .s(b"\",\"certificateNotAfter\":\"").s(js1(claim, b"notAfter"))
         .s(b"\",\"certificateLifetime\":\"").s(&life[..ln])
@@ -1663,6 +1832,409 @@ fn enrolled_status(claim: &[u8], broker: &[u8], out: &mut [u8]) -> Option<usize>
         .s(b"\",\"topicPrefix\":\"").s(js1(claim, b"prefix"))
         .s(b"\"},\"conditions\":[{\"type\":\"Claimed\",\"status\":\"True\"},{\"type\":\"CertificateValid\",\"status\":\"True\"}]}");
     w.end()
+}
+
+// ── CLAIM ──────────────────────────────────────────────────────────────────
+
+/// The API's CA, when no `enroll_ca` names it: the authority's own
+/// (`GET /pki/ca`, PEM), asked once while nothing else is.
+unsafe fn ask_ca(s: &mut State, sys: &SyscallTable) {
+    if s.enroll_ca_len != 0
+        || s.ca_asking != 0
+        || s.request_out < 0
+        || s.claim_in < 0
+        || !s.call.idle()
+        || dev_millis(sys) < s.ca_retry_at
+    {
+        return;
+    }
+    if s.call.begin(s.request_out, |id, out| {
+        call_head(id, exh::method::GET, b"/pki/ca", b"", b"", out)
+    }) {
+        s.ca_asking = 1;
+        flush_call(s, sys);
+    }
+}
+
+unsafe fn ca_answered(s: &mut State, sys: &SyscallTable, status: u16, body: &[u8]) {
+    s.ca_asking = 0;
+    let pem = b"-----BEGIN CERTIFICATE-----";
+    let mut n = body.len();
+    while n > 0 && (body[n - 1] == b'\n' || body[n - 1] == b'\r') {
+        n -= 1;
+    }
+    if status == 200 && body.starts_with(pem) && n <= CA_MAX {
+        cp(&mut s.enroll_ca[..n], &body[..n]);
+        s.enroll_ca_len = n as u16;
+        return;
+    }
+    s.ca_retry_at = dev_millis(sys) + CA_RETRY_MS;
+}
+
+/// The claim seam: an authorized `GET …/devices/<name>/claim` is answered
+/// here; every other record goes on as it came.
+unsafe fn serve_claim(s: &mut State, sys: &SyscallTable) {
+    if s.cheld_len == 0 {
+        let poll = (sys.channel_poll)(s.claim_in, POLL_IN);
+        if poll <= 0 || ((poll as u32) & POLL_IN) == 0 {
+            return;
+        }
+        let n = (sys.channel_read)(s.claim_in, s.cheld.as_mut_ptr(), BUF);
+        if n <= 0 {
+            return;
+        }
+        let len = n as usize;
+        let rec = &s.cheld[..len];
+        let ours = frame_i64(rec, A_VERDICT) == 0
+            && frame_i64(rec, A_GRANTED) == GRANTED
+            && frame_bytes(rec, A_RESOURCE) == b"devices/claim"
+            && frame_bytes(rec, A_KEY).starts_with(DEVICES);
+        if !ours {
+            cp(&mut s.cout[..len], rec);
+            s.cout_len = len as u16;
+            return;
+        }
+        s.cheld_len = len as u16;
+    }
+    claim(s, sys);
+}
+
+/// Answer the held claim request and let the next one in.
+unsafe fn claim_answer(s: &mut State, status: i64, body: &[u8]) {
+    let n = {
+        let held = core::slice::from_raw_parts(s.cheld.as_ptr(), s.cheld_len as usize);
+        rewrite_frame(held, A_VERDICT, A_REASON, false, status, body, &mut s.cout)
+    };
+    s.cout_len = n as u16;
+    s.cheld_len = 0;
+}
+
+unsafe fn claim_refuse(s: &mut State, code: i64, reason: &[u8], msg: &[u8]) {
+    let mut d = [0u8; 20];
+    let dn = dec_u64(code as u64, &mut d);
+    let mut j = [0u8; 512];
+    let mut w = W::new(&mut j);
+    w.s(b"{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"reason\":\"")
+        .s(reason)
+        .s(b"\",\"code\":")
+        .s(&d[..dn])
+        .s(b",\"message\":\"")
+        .s(msg)
+        .s(b"\"");
+    if code == 503 {
+        // What `Retry-After` says, in the body: the front puts its own
+        // header on every 503.
+        w.s(b",\"details\":{\"retryAfterSeconds\":")
+            .s(CLAIM_RETRY_S)
+            .s(b"}");
+    }
+    w.s(b"}");
+    let n = w.end().unwrap_or(0);
+    claim_answer(s, code, &j[..n]);
+}
+
+/// `pem` as a JSON string's content: newlines escaped.
+fn json_text(w: &mut W, pem: &[u8]) {
+    let mut from = 0;
+    for (i, &c) in pem.iter().enumerate() {
+        let esc: &[u8] = match c {
+            b'\n' => b"\\n",
+            b'"' => b"\\\"",
+            b'\\' => b"\\\\",
+            b'\r' => b"",
+            _ => continue,
+        };
+        w.s(&pem[from..i]).s(esc);
+        from = i + 1;
+    }
+    w.s(&pem[from..]);
+}
+
+/// The DeviceClaim of the held request's Device: a read, nothing written.
+/// Each read not yet answered leaves the request held, to be run again.
+unsafe fn claim(s: &mut State, sys: &SyscallTable) {
+    let st = Store::plain(sys, &s.nag);
+    let held = core::slice::from_raw_parts(s.cheld.as_ptr(), s.cheld_len as usize);
+    if frame_i64(held, A_METHOD) != M_GET || frame_bytes(held, A_VERB) != b"get" {
+        return claim_refuse(
+            s,
+            405,
+            b"MethodNotAllowed",
+            b"a Device's claim is read (get), never written",
+        );
+    }
+    let (ns, name) = (frame_bytes(held, A_NAMESPACE), frame_bytes(held, A_NAME));
+    if !name_ok(ns) || !name_ok(name) {
+        return claim_refuse(s, 404, b"NotFound", b"no such Device");
+    }
+    let mut k = [0u8; MAX_KEY];
+
+    // The Device.
+    let kl = [DEVICES, ns, b"/", name]
+        .iter()
+        .try_fold(0usize, |at, p| put(&mut k, at, p))
+        .unwrap_or(0);
+    let got = get_value(&st, &k[..kl], &mut s.doc);
+    if st.waiting() {
+        return;
+    }
+    let Some(dl) = got else {
+        if st.refusal().is_some() {
+            return claim_refuse(
+                s,
+                503,
+                b"ServiceUnavailable",
+                b"the Device could not be read; ask again",
+            );
+        }
+        return claim_refuse(s, 404, b"NotFound", b"devices.nanocloud.io not found");
+    };
+    let dev = core::slice::from_raw_parts(s.doc.as_ptr(), dl);
+    if js2(dev, b"spec", b"class").is_empty() {
+        return claim_refuse(
+            s,
+            404,
+            b"NotFound",
+            b"the Device has no spec.class: it is not adopted by claim",
+        );
+    }
+    if js2(dev, b"spec", b"revoked") == b"true" {
+        return claim_refuse(
+            s,
+            409,
+            b"Conflict",
+            b"the Device is revoked: nothing provisions it",
+        );
+    }
+    let uid = js2(dev, b"metadata", b"uid");
+
+    // Its claim, for this uid.
+    let kl = [CLAIM_OF, ns, b"/", name]
+        .iter()
+        .try_fold(0usize, |at, p| put(&mut k, at, p))
+        .unwrap_or(0);
+    let mut cl = [0u8; 1024];
+    let got = get_value(&st, &k[..kl], &mut cl);
+    if st.waiting() {
+        return;
+    }
+    let cl = &cl[..got.unwrap_or(0)];
+    if uid.is_empty() || js1(cl, b"uid") != uid {
+        return claim_refuse(
+            s,
+            503,
+            b"ServiceUnavailable",
+            b"the Device's claim is still being made; ask again",
+        );
+    }
+    let token = js1(cl, b"token");
+    let prefix = js1(cl, b"prefix");
+
+    // An unredeemed token's expiry, from its offer.
+    let mut exp = [0u8; 20];
+    if !token.is_empty() {
+        if !token_shape(token) {
+            return claim_refuse(s, 503, b"ServiceUnavailable", b"the claim is not whole");
+        }
+        let kl = put(&mut k, 0, CLAIMS)
+            .and_then(|p| put(&mut k, p, &token[..6]))
+            .unwrap_or(0);
+        let mut offer = [0u8; 1024];
+        let got = get_value(&st, &k[..kl], &mut offer);
+        if st.waiting() {
+            return;
+        }
+        let at = got.and_then(|n| parse_u64(js1(&offer[..n], b"exp")));
+        let Some(at) = at else {
+            return claim_refuse(
+                s,
+                503,
+                b"ServiceUnavailable",
+                b"the Device's claim is still being made; ask again",
+            );
+        };
+        unix_rfc3339(at, &mut exp);
+    }
+
+    // The namespace's broker, once it is ready.
+    let kl = put(&mut k, 0, BROKERS)
+        .and_then(|p| put(&mut k, p, ns))
+        .unwrap_or(0);
+    let got = get_value(&st, &k[..kl], &mut s.doc2);
+    if st.waiting() {
+        return;
+    }
+    let br = core::slice::from_raw_parts(s.doc2.as_ptr(), got.unwrap_or(0));
+    let (mq_auth, mq_name, mq_ca) = (
+        js1(br, b"authority"),
+        js1(br, b"serverName"),
+        js1(br, b"ca"),
+    );
+    if js1(br, b"phase") != b"Ready"
+        || !authority_ok(mq_auth)
+        || mq_name.is_empty()
+        || mq_ca.is_empty()
+    {
+        return claim_refuse(
+            s,
+            503,
+            b"ServiceUnavailable",
+            b"the namespace's device broker is not ready yet; ask again",
+        );
+    }
+
+    // The API, as a board dials it.
+    let (ea, en) = (
+        &s.enroll_authority[..s.enroll_authority_len as usize],
+        &s.enroll_server_name[..s.enroll_server_name_len as usize],
+    );
+    let ca = &s.enroll_ca[..s.enroll_ca_len as usize];
+    if !authority_ok(ea) || en.is_empty() {
+        return claim_refuse(
+            s,
+            503,
+            b"ServiceUnavailable",
+            b"the cell names no API endpoint for devices (device_pki enroll_authority host:port, enroll_server_name)",
+        );
+    }
+    if ca.is_empty() {
+        return claim_refuse(
+            s,
+            503,
+            b"ServiceUnavailable",
+            b"the cell's authority has not answered yet; ask again",
+        );
+    }
+
+    let mut body = [0u8; CLAIM_MAX];
+    let mut w = W::new(&mut body);
+    w.s(b"{\"apiVersion\":\"nanocloud.io/v1\",\"kind\":\"DeviceClaim\",\"device\":{\"namespace\":\"")
+        .s(ns)
+        .s(b"\",\"name\":\"")
+        .s(name)
+        .s(b"\",\"uid\":\"")
+        .s(uid)
+        .s(b"\"},");
+    if !token.is_empty() {
+        w.s(b"\"expires\":\"").s(&exp).s(b"\",");
+    }
+    w.s(b"\"provision\":{\"device.name\":\"")
+        .s(name)
+        .s(b"\",\"enroll.authority\":\"")
+        .s(ea)
+        .s(b"\",\"enroll.server_name\":\"")
+        .s(en)
+        .s(b"\",\"enroll.ca\":\"");
+    json_text(&mut w, ca);
+    // Always present: empty once redeemed. A board's `${provision:…}` of a
+    // missing key leaves its module unconstructed; an empty one is no token.
+    w.s(b"\",\"enroll.token\":\"").s(token);
+    w.s(b"\",\"mqtt.authority\":\"")
+        .s(mq_auth)
+        .s(b"\",\"mqtt.server_name\":\"")
+        .s(mq_name)
+        .s(b"\",\"mqtt.ca\":\"")
+        .s(mq_ca)
+        .s(b"\",\"mqtt.topic_prefix\":\"")
+        .s(prefix)
+        .s(b"\",\"mqtt.client_id\":\"")
+        .s(name)
+        .s(b"\"}}");
+    let Some(n) = w.end() else {
+        return claim_refuse(
+            s,
+            500,
+            b"InternalError",
+            b"the claim does not fit one answer",
+        );
+    };
+    let body = core::slice::from_raw_parts(body.as_ptr(), n);
+    claim_answer(s, 200, body);
+}
+
+/// Whether `a` is an authority a board can dial: `host:port` (an IPv6
+/// address bracketed), the host non-empty and plain, the port 1..=65535.
+/// The claim never hands a board an empty or partial one (an unset param,
+/// an unrendered placeholder): it answers 503 instead.
+fn authority_ok(a: &[u8]) -> bool {
+    let Some(colon) = a.iter().rposition(|&c| c == b':') else {
+        return false;
+    };
+    let (host, port) = (&a[..colon], &a[colon + 1..]);
+    let host = match (host.first(), host.last()) {
+        (Some(b'['), Some(b']')) if host.len() > 2 => &host[1..host.len() - 1],
+        _ => host,
+    };
+    !host.is_empty()
+        && host
+            .iter()
+            .all(|&c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-' || c == b':')
+        && (fluxor_rt::has_byte(host, b':') == a.starts_with(b"["))
+        && !port.is_empty()
+        && port.len() <= 5
+        && parse_u64(port).is_some_and(|p| (1..=65535).contains(&p))
+}
+
+/// The namespace's broker as a Device's status names it: `mqtts://` and
+/// the authority of its record once that is Ready, else the `broker`
+/// param. `None` while the record's read is not answered.
+unsafe fn broker_url(s: &State, st: &Store, ns: &[u8], out: &mut [u8; 192]) -> Option<usize> {
+    let mut k = [0u8; MAX_KEY];
+    let kl = put(&mut k, 0, BROKERS)
+        .and_then(|p| put(&mut k, p, ns))
+        .unwrap_or(0);
+    let mut rec = [0u8; 2048];
+    let got = get_value(st, &k[..kl], &mut rec);
+    if st.waiting() {
+        return None;
+    }
+    if let Some(n) = got {
+        let rec = &rec[..n];
+        let auth = js1(rec, b"authority");
+        if js1(rec, b"phase") == b"Ready" && authority_ok(auth) {
+            let mut w = W::new(out);
+            w.s(b"mqtts://").s(auth);
+            if let Some(n) = w.end() {
+                return Some(n);
+            }
+        }
+    }
+    let br = &s.broker[..s.broker_len as usize];
+    cp(&mut out[..br.len()], br);
+    Some(br.len())
+}
+
+/// Seconds since the epoch as RFC 3339 UTC (`2026-12-02T10:00:00Z`).
+fn unix_rfc3339(t: u64, out: &mut [u8; 20]) {
+    let days = t / 86400;
+    let sod = t % 86400;
+    // Civil from days (Howard Hinnant).
+    let z = days + 719468;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + u64::from(m <= 2);
+    let two = |v: u64, o: &mut [u8]| {
+        o[0] = b'0' + (v / 10 % 10) as u8;
+        o[1] = b'0' + (v % 10) as u8;
+    };
+    two(y / 100, &mut out[0..2]);
+    two(y % 100, &mut out[2..4]);
+    out[4] = b'-';
+    two(m, &mut out[5..7]);
+    out[7] = b'-';
+    two(d, &mut out[8..10]);
+    out[10] = b'T';
+    two(sod / 3600, &mut out[11..13]);
+    out[13] = b':';
+    two(sod / 60 % 60, &mut out[14..16]);
+    out[16] = b':';
+    two(sod % 60, &mut out[17..19]);
+    out[19] = b'Z';
 }
 
 // ── writes, under the pending rule ─────────────────────────────────────────
@@ -1865,16 +2437,23 @@ unsafe fn tend(s: &mut State, sys: &SyscallTable, st: &Store, key: &[u8]) -> boo
         return mint(s, sys, st, &ck[..ckl], ns, name, uid);
     };
     let claim = &claim[..cn];
+    // The broker its status names: the namespace's, once it is Ready.
+    let mut brb = [0u8; 192];
+    let Some(brl) = broker_url(s, st, ns, &mut brb) else {
+        return false;
+    };
+    let br = &brb[..brl];
     if !js1(claim, b"fp").is_empty() {
         // Redeemed: the Device reads Enrolled, from the claim's facts, as of
-        // its latest certificate.
+        // its latest certificate and the enrollment that brought it.
         if js2(dev, b"status", b"phase") == b"Enrolled"
             && js3(dev, b"status", b"identity", b"certificateNotAfter") == js1(claim, b"notAfter")
+            && js2(dev, b"status", b"lastSeen") == js1(claim, b"seen")
+            && js3(dev, b"status", b"mqtt", b"broker") == br
         {
             return true;
         }
         let mut status = [0u8; 768];
-        let br = &s.broker[..s.broker_len as usize];
         let Some(sl) = enrolled_status(claim, br, &mut status) else {
             return true;
         };
@@ -1936,12 +2515,13 @@ unsafe fn tend(s: &mut State, sys: &SyscallTable, st: &Store, key: &[u8]) -> boo
     }
 
     // The Device's status, Claimable.
-    if js3(dev, b"status", b"mqtt", b"topicPrefix") == prefix {
+    if js3(dev, b"status", b"mqtt", b"topicPrefix") == prefix
+        && js3(dev, b"status", b"mqtt", b"broker") == br
+    {
         return true;
     }
     let mut status = [0u8; 768];
     let td = &s.trust_domain[..s.trust_domain_len as usize];
-    let br = &s.broker[..s.broker_len as usize];
     let sl = [
         &b"{\"phase\":\"Claimable\",\"identity\":{\"spiffeId\":\"spiffe://"[..],
         td,

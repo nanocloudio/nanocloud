@@ -230,7 +230,7 @@ is /~node/node-a/pod-specs/uid-job "node=node-a;image=busybox:1.36;pull=;restart
 echo "   job-0: a Job's Never kept"
 is /~node/node-a/pod-specs/uid-g "node=node-a;graph=probe;restart=always;grace=0;desired=running;cmd=;env=CELL=c-1,NODE=node-a;cpu=100;mem=67108864;eph=;pod=default/g;paused=;hostnet=;volumes=/srv/g:/data;cfgerr="
 is /~node/node-a/pod-specs/uid-wimg "node=node-a;graph=nanocloud/probe:1;image=nanocloud/probe:1;restart=never;grace=0;desired=running;cmd=;env=;cpu=;mem=;eph=10485760;pod=default/wimg;paused=;hostnet=;volumes=;envok=;cfgerr="
-# hostNetwork: the node's network, no address of its own (node_net and the
+# hostNetwork: the node's network, no address of its own (node_routes and the
 # metal sandbox read hostnet=true).
 is /~node/node-a/pod-specs/uid-hnet "node=node-a;graph=nanocloud/kv:1;image=nanocloud/kv:1;restart=always;grace=0;desired=running;cmd=;env=;cpu=;mem=;eph=;pod=default/hnet;paused=;hostnet=true;volumes=;envok=;cfgerr="
 echo "   g, wimg: graph-backed Pods defaulted alike, their limits, environment (a literal, the downward API) and volumes carried"

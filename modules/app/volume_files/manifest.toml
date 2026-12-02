@@ -5,13 +5,14 @@ type = "Transformer"
 entry = "mod.rs"
 edition = "2021"
 # A Linux node, because it makes a Pod's volume directories through the node's host mount service
-# (`host_mount`), which only the Linux platform serves.
+# (`host_mount`) and reads them through its volumes' `fs`, both served by the node graph's
+# `linux_volume`, which only a Linux node carries.
 hardware_targets = ["linux"]
 
 # The volumes a Pod brings itself rather than claims (volume.plan, from
 # pod_resolve's list): each is a directory of the Pod's own on this node,
 # `<mount root>/<root>/<pod uid>/volumes/<volume>` (the mount root is the
-# platform's, `host_mount` ROOT: the runtime's `--mount-root`), bound into every
+# volume provider's, `host_mount` ROOT: `fluxor-linux --mount-root`), bound into every
 # container of the Pod that mounts it — one directory per Pod, whichever
 # container asks first, kept across its containers' restarts and removed
 # once the Pod is gone, as upstream's kubelet keeps them under its pods
@@ -36,8 +37,8 @@ hardware_targets = ["linux"]
 #               files in a `..<timestamp>` directory, `..data` naming it,
 #               each top-level name a link through `..data`), so an update
 #               is swapped in whole: a reader never sees a mix of two. A
-#               Secret's projection is on a memory filesystem (a runtime
-#               without CAP_SYS_ADMIN writes it to disk, and says so once).
+#               Secret's projection is on a memory filesystem (a volume
+#               provider without CAP_SYS_ADMIN writes it to disk, and says so once).
 #               A ConfigMap or Secret that is missing and not `optional`
 #               (or an item's key missing) prepares nothing: the container
 #               waits, as upstream's does on a failed mount
@@ -99,6 +100,9 @@ required = true
 requires_contract = "storage.object"
 access = "read"
 
+# The node's volumes' file system: the volume provider's `fs`, bound by the
+# name `volumes` (the Pods' directories are made, swept and read through
+# it; the platform's own `fs` refuses every path beneath the mount root).
 [[resources]]
 requires_contract = "fs"
 access = "write"

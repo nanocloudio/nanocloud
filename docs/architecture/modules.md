@@ -420,12 +420,12 @@ it calls (fluxor's registry `[[grant]]`s):
 
 | Module | Grants | What it rewrites |
 | ------ | ------ | ---------------- |
-| `workload_effect` | `workload.create`, `host_process.exec` | namespaces, cgroups and the processes in them |
+| `workload_effect` | `workload.create`, `host_process.exec` | namespaces, cgroups and the processes in them, through the workload provider (`linux_workload`) |
 | `net_apply` | `net_policy.replace` | the host's packet policy |
-| `node_net` | `net_route.table` | the node's segment, peer routes and held addresses |
-| `mount_effect` | `host_mount.mount` | the mount table |
-| `volume_files` | `host_mount.mount` | the Pods' directories on the mount tree |
-| `volume_host` | `workload.create`, `key_vault` | a node's block devices and their unlocked mappings |
+| `node_routes` | `net_route.table` | the node's segment, peer routes and held addresses |
+| `mount_effect` | `host_mount.mount` | the mount table, through the volume provider (`linux_volume`) |
+| `volume_files` | `host_mount.mount` | the Pods' directories on the mount tree, through the volume provider |
+| `volume_host` | `workload.create`, `host_mount.mount`, `key_vault` | a node's block devices (NBD attach, flush and detach, through the volume provider) and their unlocked mappings |
 
 `workload.create` has two holders, `workload_effect` and `volume_host`, so
 namespace surgery stays a grant a graph asks for by name.
@@ -434,8 +434,11 @@ The image plane sits beside them, and is chains too: `image.plan` turns
 `/image-requests/` into one work queue `/fetch-q/`, then a manifest (through an
 index: the arm64/linux entry), the runtime config and each missing layer, into
 `/image-manifests/`, `/image-config/`, `/blobs/` and `/image-layer-ok/`;
-`image_asm.plan` waits for every layer to be cached, runs the assembly job over
-the sandbox seam, and writes `/image-rootfs/<name> state=ready|failed`. The
+`image_asm.plan` waits for every layer to be cached, asks fluxor's
+`image_unpack` module (through the `image_effect` connector) to unpack them
+into a tree under the volume provider's tree root, and writes
+`/image-rootfs/<name> state=ready|failed|refused` from its verdict; GC removes
+a tree the same way (`iu.remove`). The
 bytes move through the `http_fetch` connector.
 
 ## 5. The connectors
@@ -455,7 +458,7 @@ thing; `docs/design/encrypted-volumes.md` sets out the pipelines they serve.
 | `net_apply` | `net_policy` (`0x1E`) | rows under a prefix → one `net.policy` table, replaced whole (a row set that does not fit is not applied); the platform's ENFORCED bit and the generation at `/np-status/<table>` |
 | `cluster_dns` | the net pair (datagram) | the cluster's DNS: `<svc>.<ns>.svc.cluster.local` answered from the store as the API keeps it — a Service's ClusterIP, a headless one's ready backends (its `/endpoint-rows/<ns>/<svc>/` rows, a paged walk, `ready` rows only: the first 32 in an answer, a backend's `<a-b-c-d>` name found among all of them), an ExternalName's CNAME, a named port's SRV, NXDOMAIN for no such Service — and every other name forwarded to the node's resolver |
 | `svc_alloc` | `storage.object`, `storage.namespace` | NodePort and LoadBalancer allocation: node ports and a pool address claimed create-only, the node ports written into the Service conditional on its revision and the address recorded at `/lb-addr/<ns>/<svc>` and said in the Service's `status.loadBalancer` (the cell is the load balancer of a Service of no `loadBalancerClass`; one of any class gets node ports only, its address and status its class's external controller's, written through the API), released when no longer held (one module rather than two `is_`-shaped chains: a chain per allocator costs ~3.5 KiB of the runtime's config arena, this ~50 bytes); and every Node's Pod CIDR, a /24 of the cluster CIDR claimed at `/ipam/podcidr/<index>` and written into `spec.podCIDR`/`podCIDRs` |
-| `node_net` | `net_route` (`0x20`), `storage.object`, `storage.namespace` | a node's one `net_route` writer: its segment from its Node's podCIDR (gateway the CIDR's first address, cluster prefixes the Pod and Service ranges), a peer route to every other node's podCIDR via its InternalIP, and the LoadBalancer addresses it holds the claim of (svc_alloc's `/lb-addr/`; `/net-hold/<u32>`, one node each, taken over from a node out of service; `Local` only where a ready endpoint is); what took effect (READ) at `/node-net/<node>` and `/sandbox-net`; its graph-backed Pods' address requests (`graph_pods`, bare metal) and the release of its Pods' leases once Pod and sandbox are gone |
+| `node_routes` | `net_route` (`0x20`), `storage.object`, `storage.namespace` | a node's one `net_route` writer: its segment from its Node's podCIDR (gateway the CIDR's first address, cluster prefixes the Pod and Service ranges), a peer route to every other node's podCIDR via its InternalIP, and the LoadBalancer addresses it holds the claim of (svc_alloc's `/lb-addr/`; `/net-hold/<u32>`, one node each, taken over from a node out of service; `Local` only where a ready endpoint is); what took effect (READ) at `/node-net/<node>` and `/sandbox-net`; its graph-backed Pods' address requests (`graph_pods`, bare metal) and the release of its Pods' leases once Pod and sandbox are gone |
 | `http_fetch` | net pair, `fs` | one GET at a time (behind `tls`, or plaintext); the answer comes back as the JSON members the record asked for (`a[].b` collect, `a[k=v].b` select), or lands as a sha256-verified file (optionally in Range chunks); a request whose result already exists is answered 304 without a byte on the wire |
 | `http_chain` | Wave's `http` (an exchange PROVIDER on an application route) | each exchange → one request envelope for a chain, a large body staged in the store; the chain's reply envelopes → the exchange's response, a watch held open, within the server's credit |
 | `http_effect` | an HTTP endpoint, in the graph or through Wave's `http` client (an exchange REQUESTER) | a record → one exchange (kagi's `certificate_endpoint`) → the answer, with chosen top-level JSON members lifted, as a record |
@@ -494,10 +497,10 @@ below it is debt — it is the platform working as designed.
 | `storage.object` | `0x0F` | keyed byte values, CAS, ranged read, delete — a module's (`store`, lattice's `kv_state_worker_store`) the graph composes |
 | `storage.namespace` | `0x0E` | prefix LIST with cursor, change SUBSCRIBE (an event ring), paged CHANGES since a revision — the same module's |
 | `workload` | `0x17` | isolated workload lifecycle: typed CREATE header (identity, posture, resource intents) + a backend-opaque options envelope; CREATE/START/SIGNAL/WAIT/DESTROY/PAUSE/RESUME, LOOKUP and the node's owner facts (OWNERS) |
-| `host_process` | `0x18` | a host-process workload's output, exec and TTY, through its workload handle; a command the node runs itself (`PROC_*`, the `host_process.exec` grant and the operator's `--proc-allow`) |
+| `host_process` | `0x18` | what the workload provider realises of a host-process source (`CAPS` through the name `host`); a host-process workload's output, exec and TTY are sessions on the workload provider's lane (`host_process::session`), not calls; a command the node runs itself (`PROC_*`, the `host_process.exec` grant and the operator's `--proc-allow`) |
 | `fs` | `0x0D` | files — the blob cache `http_fetch` lands image layers in; a workload's own root through the node's `owner_fs` layer |
 | `net_route` / `net_policy` | `0x16` / `0x15` | the node's segments, peer routes and held addresses, and its packet policy as tables, replaced whole — served by the node's net provider (`linux_net` on Linux, `ip` on metal), which reports what took effect |
-| `host_mount` | `0x19` | the host's mount table: a filesystem mounted and unmounted where a claim asks for it |
+| `host_mount` | `0x19` | the host's mount table: a filesystem mounted and unmounted where a claim asks for it, a volume device attached, flushed, detached, made and checked — served by the volume provider (`linux_volume`), which also serves the volume files as the `fs` bound by the name `volumes` |
 | `key_vault` | `0x05` | private keys held by the graph's `key_vault` module, signed by handle |
 | `timer` | `0x02` | deadline wakeups for the Chronicle store source |
 | `linux_net` / `tls` | channel contract | leased sockets and TLS termination, delivered as a `net_proto` stream |
@@ -607,7 +610,7 @@ A new module is a directory under `modules/app/` with `mod.rs` and
   module keeps, and each step `store_rang` polls them (`HANDLE_POLL`, which
   takes a ring). A ring is coalesced — one per burst — so the pass it
   owes stays owed (`dirty`) until a pass COMPLETES: one the store answered
-  `EAGAIN`, `ENOMEM` or a refusal is run again on the module's timer, never
+  `RETRY`, `NO_MEMORY` or a refusal is run again on the module's timer, never
   left for a next change that may not come. Declare the demand: a
   `store_subscriptions` constant, or `demand_from_params` counting the
   params that name prefixes, and `store_subscribers = 1`; a subscriber never

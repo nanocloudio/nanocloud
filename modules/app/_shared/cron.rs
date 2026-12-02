@@ -15,18 +15,18 @@
 // CronJob is not scheduled) rather than scheduled in the wrong hour.
 
 #[derive(Clone, Copy)]
-struct CronSpec {
-    min: u64,
-    hour: u32,
-    dom: u32,
-    month: u16,
-    dow: u8,
-    dom_star: bool,
-    dow_star: bool,
+pub struct CronSpec {
+    pub min: u64,
+    pub hour: u32,
+    pub dom: u32,
+    pub month: u16,
+    pub dow: u8,
+    pub dom_star: bool,
+    pub dow_star: bool,
 }
 
 /// Days since 1970-01-01 of a civil date (proleptic Gregorian).
-fn cr_days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub fn cr_days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -121,7 +121,7 @@ fn cr_field(f: &[u8], lo: u32, hi: u32, names: &[u8], base: u32) -> Option<(u64,
 }
 
 /// Parse a schedule; None when it is not one.
-fn cr_parse(spec: &[u8]) -> Option<CronSpec> {
+pub fn cr_parse(spec: &[u8]) -> Option<CronSpec> {
     // The descriptors, each its own call: a `match` answering slices would
     // lower to a table of pointers.
     if spec == b"@yearly" || spec == b"@annually" {
@@ -175,7 +175,7 @@ fn cr_parse5(spec: &[u8]) -> Option<CronSpec> {
 }
 
 /// A time zone's offset from UTC in seconds; None for a zone not carried.
-fn cr_zone(tz: &[u8]) -> Option<i64> {
+pub fn cr_zone(tz: &[u8]) -> Option<i64> {
     match tz {
         b"" | b"UTC" | b"Etc/UTC" | b"GMT" | b"Etc/GMT" | b"UCT" | b"Etc/UCT" | b"Zulu"
         | b"Etc/Zulu" | b"Universal" | b"Etc/Universal" | b"Etc/Greenwich" | b"Greenwich"
@@ -223,7 +223,7 @@ const CR_SPAN_DAYS: i64 = 8 * 366;
 
 /// The latest scheduled minute at or before `now` (Unix seconds), in Unix
 /// seconds; None when there is none within the span.
-fn cr_prev(c: &CronSpec, now: i64, off: i64) -> Option<i64> {
+pub fn cr_prev(c: &CronSpec, now: i64, off: i64) -> Option<i64> {
     let local = now + off;
     let day0 = local.div_euclid(86_400);
     let sod = local.rem_euclid(86_400);
@@ -256,7 +256,7 @@ fn cr_prev(c: &CronSpec, now: i64, off: i64) -> Option<i64> {
 }
 
 /// The earliest scheduled minute strictly after `now` (Unix seconds).
-fn cr_next(c: &CronSpec, now: i64, off: i64) -> Option<i64> {
+pub fn cr_next(c: &CronSpec, now: i64, off: i64) -> Option<i64> {
     let local = now + off;
     let day0 = local.div_euclid(86_400);
     let sod = local.rem_euclid(86_400);

@@ -7,11 +7,6 @@
 //! down for the cluster to see.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -19,10 +14,25 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
-include!("../_shared/json.rs");
-include!("../_shared/store.rs");
-include!("../_shared/field.rs");
-include!("../_shared/vip_hold.rs");
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod field {
+    include!("../_shared/field.rs");
+}
+pub use field::*;
+pub mod vip_hold {
+    use super::*;
+    include!("../_shared/vip_hold.rs");
+}
+pub use vip_hold::*;
 
 use abi::contracts::net::route as wire;
 
@@ -33,9 +43,7 @@ const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
-const MAX_VALUE: usize = 2048;
 
-const PORT_INPUT: u8 = 0;
 const MAX_PARAM: usize = 64;
 /// A Service, read whole.
 const DOC: usize = 16 * 1024;
@@ -169,7 +177,7 @@ struct State {
     sb_len: u8,
     sb_said: bool,
 
-    /// A write the store answered EINPROGRESS: asked again, byte-identical,
+    /// A write the store answered IN_PROGRESS: asked again, byte-identical,
     /// before anything else.
     owed: u8,
     owed_pre: u8,
@@ -189,7 +197,7 @@ struct State {
 
     claimed: u32,
     /// Passes run, and those that asked for another; the last write's
-    /// decided answer (0, or the store's errno); when the heartbeat last
+    /// decided answer (0, or the store's answer); when the heartbeat last
     /// spoke, and what it said.
     passes: u32,
     agains: u32,
@@ -1425,8 +1433,8 @@ unsafe fn resync_end(s: &mut State, sys: &SyscallTable) {
 }
 
 /// The provider's CAPS, asked until it answers and then kept: false while
-/// it has not answered (`EAGAIN`) or holds another call of this module's
-/// (`EBUSY`) — a host provider answers on a later step, and takes one call
+/// it has not answered (`RETRY`) or holds another call of this module's
+/// (`BUSY`) — a host provider answers on a later step, and takes one call
 /// of a contract from a caller at a time. A provider that refuses CAPS
 /// realizes nothing: 0.
 unsafe fn provider_caps(s: &mut State, sys: &SyscallTable) -> bool {
@@ -1495,7 +1503,7 @@ unsafe fn pass(s: &mut State) -> Pass {
     release_pass(s, &store)
 }
 
-/// `[node_net] hb passes=… again=… claimed=… released=… replaced=…
+/// `[node_routes] hb passes=… again=… claimed=… released=… replaced=…
 /// refused=… write_rc=…`, every 10 s while any moved, so a writer stuck in
 /// a loop (a write the store keeps refusing) is visible.
 unsafe fn heartbeat(s: &mut State, sys: &SyscallTable, now: u64) {
@@ -1511,7 +1519,7 @@ unsafe fn heartbeat(s: &mut State, sys: &SyscallTable, now: u64) {
     s.hb_ms = now;
     s.hb_sum = sum;
     let mut m = [0u8; 192];
-    let mut p = put(&mut m, 0, b"[node_net] hb passes=").unwrap_or(0);
+    let mut p = put(&mut m, 0, b"[node_routes] hb passes=").unwrap_or(0);
     for (label, v) in [
         (&b""[..], u64::from(s.passes)),
         (&b" again="[..], u64::from(s.agains)),
@@ -1546,10 +1554,6 @@ fluxor_rt::module_facts! {
     state: State,
     records: [in 0 VIP_CTL_ACCEPTS_RECORD = 64, out 1 VIP_EVT_MAX_RECORD = VH_EVT_MAX],
 }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
@@ -1628,7 +1632,7 @@ pub unsafe extern "C" fn module_new(
         params_def::parse_tlv(s, params, params_len);
         let sys = &*s.syscalls;
         if s.node_len == 0 {
-            let m = b"[node_net] FAULT: `node_name` is required";
+            let m = b"[node_routes] FAULT: `node_name` is required";
             dev_log(sys, 1, m.as_ptr(), m.len());
             return -3;
         }
@@ -1658,7 +1662,7 @@ pub unsafe extern "C" fn module_new(
                 s.mtu = m as u16;
             }
             _ => {
-                let m = b"[node_net] FAULT: `cluster_cidr`/`service_cidr` is not <a.b.c.d>/<n>, or `mtu` is not 576..65535";
+                let m = b"[node_routes] FAULT: `cluster_cidr`/`service_cidr` is not <a.b.c.d>/<n>, or `mtu` is not 576..65535";
                 dev_log(sys, 1, m.as_ptr(), m.len());
                 return -3;
             }
@@ -1796,7 +1800,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                     s.agains = s.agains.wrapping_add(1);
                 }
                 Pass::Failed => {
-                    let m = b"[node_net] ERROR a pass FAILED (the store refused a read, or a listing failed) - run again by the periodic pass";
+                    let m = b"[node_routes] ERROR a pass FAILED (the store refused a read, or a listing failed) - run again by the periodic pass";
                     dev_log(sys, 1, m.as_ptr(), m.len());
                 }
                 Pass::Idle => {

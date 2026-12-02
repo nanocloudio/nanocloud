@@ -24,6 +24,19 @@ modules:
     type: workload_effect
     # A pulled workload image's layers (http_fetch's `dir`).
     blobs: "/var/lib/nanocloud.io/image/blobs"
+  # The host's workload provider: host-process workloads, reached by `wl`
+  # binding the name `host` (CREATE, LOOKUP, DESTROY by identity, CAPS), and
+  # their sessions — a command, a terminal, a workload's own output — on its
+  # lane to `wl`. Linked to the net provider, which it hands each owner
+  # network's workload. Its policy (source roots, id range, cgroup root) is
+  # the runtime's command line, read by the spawner (nanocloud.service).
+  - name: linux_workload
+    link: linux_net
+  # The host's volume provider: `host_mount` (a Pod's volume directories,
+  # their projections and modes, the claim mounts) and the volume files `wl`
+  # lends a graph-backed workload and `vb_files` reads, as the `fs` bound by
+  # the name `volumes`. No device of this graph is a node volume.
+  - name: linux_volume
   # The node's workload `fs` layer: each workload's files beneath a root of
   # its own (`<root>/<uid hex>/files/`), kept across restarts and removed
   # when its owner is released, and the volumes `wl` lends a graph-backed
@@ -39,7 +52,7 @@ modules:
     list_children: "/volume-binds/"
     list_values: 1
     child_sep: "/"
-    # The node's segment (/sandbox-net, node_net's): what an own-network
+    # The node's segment (/sandbox-net, node_routes's): what an own-network
     # sandbox's identity joins, stated before any is created.
     related: "/sandbox-status/:state;/ipam-lease/:.;/ipam-pool^9:.!prefix;/sandbox-boot^9:id;/pod-specs/:volumes!count#,desired;/sandbox-boot-of/:.;/sandbox-net^9:seg"
     watch: "/sandbox-status/,/ipam-lease/,/sandbox-boot,/volume-binds/,/sandbox-boot-of/,/sandbox-net"
@@ -63,7 +76,7 @@ modules:
     list_values: 1
     child_sep: "/"
     # Its own address where the node's module workloads join its segment
-    # (/sandbox-net graph=1, bare metal): its lease, once node_net asked for
+    # (/sandbox-net graph=1, bare metal): its lease, once node_routes asked for
     # it. Its resolver context: the cluster's name service (/cluster-dns)
     # and its namespace's search path.
     related: "/sandbox-status/:state;/sandbox-boot^9:id;/sandbox-boot-of/:.;/pod-specs/:volumes!count#,desired,pod,hostnet;/ipam-lease/:.;/sandbox-net^9:seg,graph;/cluster-dns^9:."
@@ -185,6 +198,12 @@ wiring:
     to: linux_net.addr_ctl
   - from: linux_net.addr_evt
     to: wl.addr_evt_in
+  # `wl`'s sessions on the workload provider's lane: session records down,
+  # their output and ends up.
+  - from: wl.sess_out
+    to: linux_workload.net_in
+  - from: linux_workload.net_out
+    to: wl.sess_in
   - from: wl.fs_ctl
     to: owner_fs.ctl
   - from: sb_spec.record_out

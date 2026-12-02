@@ -182,7 +182,7 @@ plan nanocloud.podreport {
     when (r.state == "exited" || r.state == "failed" || r.state == "killed") && r.tf == "" && r.phase != "Running" && r.phase != "Paused" && r.state == "killed" ->
       pr.St { cid: r.seq, op: MERGE, key: "pod-cond/", k2: r.key,
                v1: "why=Error;code=", v6: 128 + int(r.scode), v7: ";tf=", v8: r.now };
-    // A refusal (a negative errno) ran nothing; its start is its end, so a
+    // A refusal (a negative answer) ran nothing; its start is its end, so a
     // terminated state always has both.
     when (r.state == "exited" || r.state == "failed" || r.state == "killed") && r.tf == "" && r.phase != "Running" && r.phase != "Paused" && r.state == "failed" && r.scode.startsWith("-") && r.tr == "" ->
       pr.St { cid: r.seq, op: MERGE, key: "pod-cond/", k2: r.key,
@@ -258,7 +258,7 @@ plan nanocloud.podreport {
                v17: ";ltf=", v18: r.ltfw, v19: ";t0=", v20: r.t0w,
                v21: ";trdy=", v22: r.trdyw, v23: ";digest=", v24: r.digest };
     // A graph-backed Pod's cached layer is missing (-2), short (-5), not its
-    // digest (-74) or not the one its pin names (-8, the kernel's ENOEXEC:
+    // digest (-74) or not the one its pin names (-8, the kernel's NOT_EXECUTABLE:
     // the staged bytes are not that module). -13 is NOT one of these any
     // more — it is the grants refusal below, which fetching cannot mend.
     when r.phase == "Restarting" && r.graph != "" && (r.code == "-2" || r.code == "-5" || r.code == "-74" || r.code == "-8") && (r.ltr != "" || r.rs != "") ->
@@ -275,7 +275,7 @@ plan nanocloud.podreport {
                v9: ";lwhy=", v10: r.lwhy, v11: ";ltr=", v12: r.ltrw,
                v13: ";ltf=", v14: r.ltfw, v15: ";t0=", v16: r.t0w,
                v17: ";trdy=", v18: r.trdyw, v19: ";digest=", v20: r.digest };
-    // The node refused the workload itself (-13, the kernel's EACCES): a
+    // The node refused the workload itself (-13, the kernel's DENIED): a
     // module in the image holds a grant that reaches the kernel, which a
     // tenant may never hold. Nothing about the image is broken and no fetch
     // can mend it — the image would have to be built with other grants — so
@@ -290,7 +290,7 @@ plan nanocloud.podreport {
                v17: ";trdy=", v18: r.trdyw, v19: ";digest=", v20: r.digest };
     // The runtime refused the CREATE because a port the Pod's Graph declares
     // (spec.endpoints) is held by another workload on the node's shared
-    // addresses (-98, EADDRINUSE): a replica with no address of its own
+    // addresses (-98, ADDRESS_IN_USE): a replica with no address of its own
     // shares the node's, where a port is one workload's. It is retried as
     // any refused CREATE is, and runs once the port is free.
     when r.phase == "Restarting" && r.code == "-98" && (r.ltr != "" || r.rs != "") ->
@@ -309,7 +309,7 @@ plan nanocloud.podreport {
                v13: ";ltr=", v14: r.ltrw, v15: ";ltf=", v16: r.ltfw,
                v17: ";t0=", v18: r.t0w, v19: ";trdy=", v20: r.trdyw,
                v21: ";digest=", v22: r.digest };
-    // The runtime refused the CREATE (a negative errno: -22 for a field past
+    // The runtime refused the CREATE (a negative answer: -22 for a field past
     // its record, the `%00` overflow).
     when r.phase == "Restarting" && r.code.startsWith("-") && (r.ltr != "" || r.rs != "") ->
       pr.St { cid: r.seq, op: PUT, key: "podstatus/", k2: r.key,

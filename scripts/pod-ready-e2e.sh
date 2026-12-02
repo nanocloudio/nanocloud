@@ -60,7 +60,7 @@ curl -s -m 2 "http://127.0.0.1:$APP_PORT/" >/dev/null 2>&1 && { echo "FAIL: some
 D="$(mktemp -d /tmp/nc-podready-XXXXXX)"
 chmod 755 "$D"
 STORE="$D/store"
-mkdir -p "$STORE" "$D/blobs" "$D/rootfs" "$D/owners"
+mkdir -p "$STORE" "$D/blobs" "$D/owners"
 nc_lattice_prepare "$STORE"
 . "$ROOT/scripts/support/workload-node.sh"
 RUNTIME_PID=""
@@ -145,14 +145,12 @@ m = json.dumps(manifest).encode()
 open(os.path.join(d, "manifest.json"), "wb").write(m)
 print("   nanocloud/srv:1 manifest sha256:" + hashlib.sha256(m).hexdigest()[:12] + "…")
 PY
-cp "$ROOT/packaging/debian/assemble-image.sh" "$D/assemble-image.sh"
-chmod 755 "$D/assemble-image.sh"
 wn_registry "$REG_PORT"
 
 echo "== 2. the operator's identity, a ready node-1 that advertises 127.0.0.1, the node's image config =="
 WN_NO_NODE=1 wn_seed_identity
 put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"addresses":[{"type":"InternalIP","address":"127.0.0.1"},{"type":"Hostname","address":"node-1"}],"conditions":[{"type":"Ready","status":"True"}]}}'
-put_text "/config/image" "script=$D/assemble-image.sh;rootfs=$D/rootfs;blobs=$D/blobs"
+put_text "/config/image" "rootfs=$D/rootfs"
 
 echo "== 3. render the node: the plane + the kubelet + its image plane + Endpoints, on one store scoped to node-1 =="
 nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"
@@ -200,6 +198,7 @@ iblocks, ipairs = parts(f"{root}/packaging/debian/fluxor-imagepull.yaml")
 img = "".join(iblocks)
 img = sub('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"', img)
 img = sub('dir: "/var/lib/nanocloud.io/image/blobs"', f'dir: "{blobs}"', img)
+img = sub('blobs: "/var/lib/nanocloud.io/image/blobs"', f'blobs: "{blobs}"', img)
 # Endpoints come with the control plane (its Service plane).
 mods, wiring = g.split("\nwiring:\n", 1)
 g = (mods.rstrip("\n") + "\n  # ── The kubelet, its image plane ──\n" + kube.rstrip("\n") + "\n"
@@ -211,8 +210,10 @@ PY
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" >/dev/null
 
 echo "== 4. run it as root =="
+POLICY="$(nc_root_runtime_flags "$D")" || fail "the node's policy did not apply"
+# shellcheck disable=SC2086 # the flags are words
 sudo -n env -C "$STORE" FLUXOR_SEAL_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" $POLICY >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 90 || fail "the store never answered"
 r=""

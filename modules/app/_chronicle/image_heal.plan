@@ -11,7 +11,7 @@
 //     the CREATE reads anyway.
 // A marker therefore never vouches for bytes on its own. A power cut on a
 // FAT32 cache can lose or cut a file the marker outlives; the CREATE then
-// fails -2 (missing), -5 (short), -74 (not its digest) or EACCES (the
+// fails -2 (missing), -5 (short), -74 (not its digest) or DENIED (the
 // kernel's pin), and names the layers (`pack=<manifest>;layers=<hex>,…;
 // at=<index>,…`, on the status event: sandbox.plan carries it):
 //

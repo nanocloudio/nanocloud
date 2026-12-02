@@ -73,8 +73,8 @@ them to a typed outcome:
 
 | Request | Actuator runs | Answers |
 |---|---|---|
-| `MOUNT` (50): dev, fs, mkfs | with `mkfs=1` and no filesystem signature: `mkfs -t <fs>`; otherwise `fsck -p`; then `mount -t <fs> -o nodev,nosuid` at `<mount root>/<claim>` | `priv`, `mkfs`, `fsck`, `code`, `dir` |
-| `UNMOUNT` (51): dir | `umount` of `<mount root>/<claim>`, when it is a mount point | `priv`, `was`, `code` |
+| `MOUNT` (50): dev, fs, mkfs | with `mkfs=1`: `host_mount` `MKFS` of `<fs>` (refused `EXISTS` over an existing filesystem signature, which is then checked instead); otherwise `FSCK`; then `MOUNT` (`nodev,nosuid`) at `<mount root>/<claim>` | `priv`, `mkfs`, `fsck`, `code`, `dir` |
+| `UNMOUNT` (51): dir | `host_mount` `UMOUNT` of `<mount root>/<claim>`, when it is a mount point | `priv`, `was`, `code` |
 
 | Raw result | Typed outcome |
 |---|---|
@@ -87,11 +87,13 @@ them to a typed outcome:
 | UNMOUNT, `was = 0` | `unmounted` (nothing was mounted) |
 | UNMOUNT, `priv = 0` or `code` ≠ 0 | `busy`: the filesystem is still mounted |
 
-**Privilege.** Mounting needs `CAP_SYS_ADMIN`. The actuator checks it before
-running anything and answers `priv = 0` when it lacks it. Without the
-capability, `mount(8)` itself exits 32, the same status as any other mount
-failure, so the exit status cannot report a missing privilege. Two gates stand
-in front of the actuator:
+**Privilege.** The device operations and the mount are the host's volume
+provider's (`linux_volume`), which holds the privilege to mount; the actuator
+holds none. The provider runs the fixed host tools itself, by path, on the
+device's own name beneath `/dev`, and refuses (`DENIED`) a device its policy
+does not allow — a network block device the node image does not declare a
+node volume — which the actuator answers as `priv = 0`. Two gates stand in
+front of the actuator:
 
 - A device reaches it only when the attachment record for the same claim
   published exactly that device. Nothing but the attach pipeline can point it
@@ -465,6 +467,6 @@ Provided by Fluxor `crypt_block` (fluxor 60d8256, 82f2a2c): attach-mode
 rotation (FXRT announces the next epoch's recipient; its FXSB share set on
 `shares`), and the FXST status record on the `status` output that
 `CB_STATUS` reads — state, rotation state, epoch, previous epoch, the
-epoch a share set is awaited for, and the last errno. A share set for an epoch
+epoch a share set is awaited for, and the last answer. A share set for an epoch
 the container no longer needs is refused without failing the mount; the
 awaited epoch names the one to offer.

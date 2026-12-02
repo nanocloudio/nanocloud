@@ -1,0 +1,162 @@
+# A Nanocloud device on an RP2350 board (pico2w): adoption, its certificate,
+# and the namespace's MQTT broker, as one include. Acorn
+# `docs/design/device-provisioning.md` ("The customer's graph", "What the
+# stack contains") is the design; nanocloud `docs/design/devices.md` the API.
+#
+#   ip ⇄ tls_api  ⇄ enroll            HTTPS to the cell API, no client cert
+#   ip ⇄ tls_mqtt ⇄ mqtt ⇄ exports     mTLS to the broker, the vault's key
+#   ip ⇄ sntp                         the clock both sessions check
+#   flash_rp → key_vault              the device key, durable
+#   tls_mqtt.identity_req → enroll → tls_mqtt.identity_cert
+#
+# Everything that makes one board itself is `${provision:<key>}`, from the
+# board's provisioning record (`fluxor provision --values <claim.json>`):
+#
+#   device.name         the certificate request's CN
+#   enroll.authority    the cell API, host:port
+#   enroll.server_name  the name its certificate carries (and the Host header)
+#   enroll.ca           its authority, PEM; also appended to the device's leaf
+#   enroll.token        the claim token, `<id>.<secret>`; "" once redeemed
+#   mqtt.authority      the namespace's broker, host:port
+#   mqtt.server_name    the name its certificate carries
+#   mqtt.ca             its authority, PEM
+#   mqtt.topic_prefix   `t/<16 hex>/devices/<name>/`: every topic is under it
+#   mqtt.client_id      the MQTT client id
+#
+# plus `wifi.ssid` / `wifi.psk`, which the `net` platform stack asks for.
+# `enroll.token` must be present in the record, empty after redemption: a
+# provisioned key the record lacks leaves its module unconstructed, and
+# `device_enroll` is the one module of the stack nothing can stand in for.
+#
+# The includer wires two pairs of exports:
+#
+#   received  what arrives on `<prefix><command_topic>`, framed
+#             `[topic_len:u8][topic][payload]` with the topic relative
+#   publish   what the application publishes, the same frame, the topic
+#             relative (`state`); published retained
+#   net_in    from the board's `ip.net_out`
+#   net_out   to the board's `ip.net_in`
+#
+# The key is made on the board (`RANDOM_FILL`, the RP2350 TRNG) and kept
+# in the flash data store, which an application UF2 never writes. It is
+# sealed with `none`: `hardware` would need the board's OTP programmed, an
+# irreversible step this stack never takes.
+stack: nanocloud_device
+version: 0.1.0
+description: A Nanocloud device on an RP2350 board — adoption by claim, its certificate, and the namespace's MQTT broker; every per-board value provisioned.
+
+params:
+  ntp0:
+    type: string
+    default: "0xA29FC801"    # 162.159.200.1   time.cloudflare.com
+    description: An NTP server, IPv4 as a u32 (0 for none).
+  ntp1:
+    type: string
+    default: "0xA29FC87B"    # 162.159.200.123 time.cloudflare.com
+    description: An NTP server, IPv4 as a u32 (0 for none).
+  ntp2:
+    type: string
+    default: "0xD8EF2300"    # 216.239.35.0    time.google.com
+    description: An NTP server, IPv4 as a u32 (0 for none).
+  ntp3:
+    type: string
+    default: "0xD8EF2304"    # 216.239.35.4    time.google.com
+    description: An NTP server, IPv4 as a u32 (0 for none).
+  ntp_quorum:
+    type: integer
+    default: 2
+    min: 1
+    max: 4
+    description: Servers that must agree before the clock is trusted (1 for a single local server).
+  command_topic:
+    type: string
+    default: cmd
+    description: The subscription, relative to the board's topic prefix.
+
+exports:
+  received: mqtt.app_out
+  publish: mqtt.app_in
+  net_in: [sntp.net_in, tls_api.cipher_in, tls_mqtt.cipher_in]
+  net_out: [sntp.net_out, tls_api.cipher_out, tls_mqtt.cipher_out]
+
+modules:
+  # The flash data store, as the vault's block source.
+  - name: flash_rp
+
+  - name: key_vault
+    image: 8192
+    seal: none
+
+  - name: sntp
+    server0: ${param:ntp0}
+    server1: ${param:ntp1}
+    server2: ${param:ntp2}
+    server3: ${param:ntp3}
+    quorum: ${param:ntp_quorum}
+    agree_ms: 1000
+    poll_s: 900
+
+  # Both sessions are `stream_client`: a TLS 1.3 client over a stream and
+  # nothing else (no server role, DTLS or continuity), which is what lets
+  # two of them fit a pico2w's state arena.
+  #
+  # The cell API: server-authenticated only. A second instance, because
+  # the name a peer must carry is per instance.
+  - name: tls_api
+    type: tls
+    variant: stream_client
+    mode: 0
+    peer_auth: ca_dns
+    verify_hostname: ${provision:enroll.server_name}
+    trust: ${provision:enroll.ca}
+    clock_policy: require
+    ecdh_bits_per_step: 1
+    rsa_rows_per_step: 16
+
+  # The broker: mutual, the board's key in the vault under `device`, its
+  # certificate from `enroll`.
+  - name: tls_mqtt
+    type: tls
+    variant: stream_client
+    mode: 0
+    peer_auth: ca_dns
+    verify_hostname: ${provision:mqtt.server_name}
+    trust: ${provision:mqtt.ca}
+    identity_label: device
+    identity_request: csr
+    identity_subject: ${provision:device.name}
+    clock_policy: require
+    ecdh_bits_per_step: 1
+    rsa_rows_per_step: 16
+
+  - name: enroll
+    type: device_enroll
+    authority: ${provision:enroll.authority}
+    host: ${provision:enroll.server_name}
+    ca: ${provision:enroll.ca}
+    token: ${provision:enroll.token}
+
+  - name: mqtt
+    type: mqtt_client
+    authority: ${provision:mqtt.authority}
+    client_id: ${provision:mqtt.client_id}
+    topic_prefix: ${provision:mqtt.topic_prefix}
+    subscribe_topic: ${param:command_topic}
+    publish_retain: 1
+    keepalive_s: 60
+
+wiring:
+  - from: flash_rp.store
+    to: key_vault.blocks
+  - from: tls_api.clear_out
+    to: enroll.net_in
+  - from: enroll.net_out
+    to: tls_api.clear_in
+  - from: tls_mqtt.identity_req
+    to: enroll.csr
+  - from: enroll.cert
+    to: tls_mqtt.identity_cert
+  - from: tls_mqtt.clear_out
+    to: mqtt.net_in
+  - from: mqtt.net_out
+    to: tls_mqtt.clear_in

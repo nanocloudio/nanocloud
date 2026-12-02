@@ -60,7 +60,7 @@ const PR_SVC: usize = 4096;
 const PR_VAL: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum PrLook {
+pub enum PrLook {
     Found(usize),
     Absent,
     /// Not answered yet: the transcription is asked again later.
@@ -68,7 +68,7 @@ enum PrLook {
 }
 
 /// What a transcription reads past the Pod.
-trait PrWorld {
+pub trait PrWorld {
     /// `/<coll>/<ns>/<name>` (`/<coll>/<name>` when `ns` is empty) into `out`.
     fn object(&mut self, coll: &[u8], ns: &[u8], name: &[u8], out: &mut [u8]) -> PrLook;
     /// The value at `key`, whole (a record that is not an object's: the
@@ -81,13 +81,13 @@ trait PrWorld {
 
 /// An environment being built: entries in definition order, a later one of
 /// a name overriding an earlier.
-struct PrEnv {
-    arena: [u8; PR_ENV_ARENA],
-    used: usize,
+pub struct PrEnv {
+    pub arena: [u8; PR_ENV_ARENA],
+    pub used: usize,
     /// `[offset, name length, value length]`.
-    ent: [[u16; 3]; PR_MAX_ENV],
-    n: usize,
-    over: bool,
+    pub ent: [[u16; 3]; PR_MAX_ENV],
+    pub n: usize,
+    pub over: bool,
 }
 
 impl PrEnv {
@@ -97,7 +97,7 @@ impl PrEnv {
         self.over = false;
     }
 
-    fn push(&mut self, name: &[u8], value: &[u8]) {
+    pub fn push(&mut self, name: &[u8], value: &[u8]) {
         let need = name.len() + value.len();
         if self.n >= PR_MAX_ENV || self.used + need > PR_ENV_ARENA {
             self.over = true;
@@ -121,20 +121,20 @@ impl PrEnv {
         self.n += 1;
     }
 
-    fn name(&self, i: usize) -> &[u8] {
+    pub fn name(&self, i: usize) -> &[u8] {
         let e = self.ent.get(i).copied().unwrap_or([0, 0, 0]);
         let a = e[0] as usize;
         self.arena.get(a..a + e[1] as usize).unwrap_or(&[])
     }
 
-    fn value(&self, i: usize) -> &[u8] {
+    pub fn value(&self, i: usize) -> &[u8] {
         let e = self.ent.get(i).copied().unwrap_or([0, 0, 0]);
         let a = e[0] as usize + e[1] as usize;
         self.arena.get(a..a + e[2] as usize).unwrap_or(&[])
     }
 
     /// The latest definition of `name`.
-    fn get(&self, name: &[u8]) -> Option<&[u8]> {
+    pub fn get(&self, name: &[u8]) -> Option<&[u8]> {
         (0..self.n)
             .rev()
             .find(|&i| self.name(i) == name)
@@ -142,47 +142,47 @@ impl PrEnv {
     }
 
     /// Whether entry `i` is overridden by a later one of its name.
-    fn shadowed(&self, i: usize) -> bool {
+    pub fn shadowed(&self, i: usize) -> bool {
         let n = self.name(i);
         (i + 1..self.n).any(|k| self.name(k) == n)
     }
 }
 
 /// Everything a transcription works in, kept off the stack.
-struct PrScratch {
-    env: PrEnv,
-    svc: PrEnv,
-    obj: [u8; PR_OBJ],
-    sbuf: [u8; PR_SVC],
-    val: [u8; PR_VAL],
-    val2: [u8; PR_VAL],
+pub struct PrScratch {
+    pub env: PrEnv,
+    pub svc: PrEnv,
+    pub obj: [u8; PR_OBJ],
+    pub sbuf: [u8; PR_SVC],
+    pub val: [u8; PR_VAL],
+    pub val2: [u8; PR_VAL],
     /// The container's probes record (`/pod-probes/<id>`), as [`pr_spec`]
     /// left it: 0 when it has none (or is being deleted).
-    probes: [u8; PR_PROBES],
-    probes_len: usize,
+    pub probes: [u8; PR_PROBES],
+    pub probes_len: usize,
     /// PersistentVolumeClaims the container's volumes need created (a
     /// StatefulSet's claim templates, [`pr_sts_claim`]): JSON documents, one
     /// a line.
-    claims: [u8; PR_CLAIMS],
-    claims_len: usize,
+    pub claims: [u8; PR_CLAIMS],
+    pub claims_len: usize,
     /// The Pod's fsGroup (`fsg_set` when it states one) and its
     /// fsGroupChangePolicy (`a` Always, `r` OnRootMismatch), for the volumes
     /// that take it.
-    fsg: u32,
-    fsg_set: bool,
-    fsg_policy: u8,
+    pub fsg: u32,
+    pub fsg_set: bool,
+    pub fsg_policy: u8,
     /// A graph-backed Pod of a pulled workload image whose env bindings
     /// its node has not recorded yet (the pack it resolved to, or that
     /// pack's image config): resolved again, as a Pod waiting on a
     /// ConfigMap is, so its record says `envok` once they are read.
-    again: bool,
+    pub again: bool,
     /// The node's allocatable and capacity (a downward-API volume's
     /// resourceFieldRef of a limit not set).
-    node_obj: [u8; 512],
-    node_obj_len: usize,
+    pub node_obj: [u8; 512],
+    pub node_obj_len: usize,
     /// [`PrRes::NeedLease`]: the node's Pod CIDR the address is asked from.
-    net_cidr: [u8; 32],
-    net_cidr_len: usize,
+    pub net_cidr: [u8; 32],
+    pub net_cidr_len: usize,
 }
 
 const PR_CLAIMS: usize = 4096;
@@ -351,13 +351,13 @@ struct PrOut<'a> {
 }
 
 impl PrOut<'_> {
-    fn lit(&mut self, s: &[u8]) {
+    pub fn lit(&mut self, s: &[u8]) {
         for &c in s {
             self.byte(c);
         }
     }
 
-    fn byte(&mut self, c: u8) {
+    pub fn byte(&mut self, c: u8) {
         match self.b.get_mut(self.n) {
             Some(slot) => {
                 *slot = c;
@@ -369,7 +369,7 @@ impl PrOut<'_> {
 
     /// `%`, `,` and `;` escaped (`!esc`): a scalar inside a `k=v;` record or
     /// a `,` list.
-    fn esc(&mut self, s: &[u8]) {
+    pub fn esc(&mut self, s: &[u8]) {
         for &c in s {
             match c {
                 b'%' => self.lit(b"%25"),
@@ -380,7 +380,7 @@ impl PrOut<'_> {
         }
     }
 
-    fn dec(&mut self, v: u64) {
+    pub fn dec(&mut self, v: u64) {
         let mut d = [0u8; 20];
         let n = pm_dec(v, &mut d);
         self.lit(d.get(..n).unwrap_or(&[]));
@@ -389,14 +389,14 @@ impl PrOut<'_> {
 
 /// The raw value of member `k` of the object `b` (a string with its quotes,
 /// an object with its braces).
-fn pr_m<'a>(b: &'a [u8], k: &[u8]) -> Option<&'a [u8]> {
+pub fn pr_m<'a>(b: &'a [u8], k: &[u8]) -> Option<&'a [u8]> {
     let i = j_obj_get(b, 0, k)?;
     let e = j_skip(b, i);
     b.get(i..e)
 }
 
 /// Element `n` of the array `b`, raw.
-fn pr_at(b: &[u8], n: usize) -> Option<&[u8]> {
+pub fn pr_at(b: &[u8], n: usize) -> Option<&[u8]> {
     let i = j_arr_get(b, 0, n)?;
     let e = j_skip(b, i);
     b.get(i..e)
@@ -404,7 +404,7 @@ fn pr_at(b: &[u8], n: usize) -> Option<&[u8]> {
 
 /// A raw member's scalar: a string's content (still escaped), a literal's
 /// bytes; EMPTY for an object or array.
-fn pr_s(raw: Option<&[u8]>) -> &[u8] {
+pub fn pr_s(raw: Option<&[u8]>) -> &[u8] {
     match raw {
         Some(r) if !matches!(r.first(), Some(b'{') | Some(b'[')) => j_scalar(r, 0),
         _ => &[],
@@ -418,7 +418,7 @@ fn pr_s(raw: Option<&[u8]>) -> &[u8] {
 /// command.
 const PR_ARGV_MAX: usize = 512;
 
-fn pr_ms<'a>(b: &'a [u8], k: &[u8]) -> &'a [u8] {
+pub fn pr_ms<'a>(b: &'a [u8], k: &[u8]) -> &'a [u8] {
     pr_s(pr_m(b, k))
 }
 
@@ -530,7 +530,7 @@ fn pr_true(b: &[u8], k: &[u8]) -> bool {
 
 /// A JSON string's escaped content decoded into `out`. `None` when it does
 /// not fit.
-fn pr_unescape(s: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn pr_unescape(s: &[u8], out: &mut [u8]) -> Option<usize> {
     let mut o = 0usize;
     let mut i = 0usize;
     let mut put = |o: &mut usize, c: u8| -> Option<()> {
@@ -587,7 +587,7 @@ fn pr_unescape(s: &[u8], out: &mut [u8]) -> Option<usize> {
 
 /// Standard base64 (a Secret's `data`) decoded into `out`; `None` when it is
 /// not base64 or does not fit.
-fn pr_b64(s: &[u8], out: &mut [u8]) -> Option<usize> {
+pub fn pr_b64(s: &[u8], out: &mut [u8]) -> Option<usize> {
     let val = |c: u8| -> Option<u32> {
         match c {
             b'A'..=b'Z' => Some(u32::from(c - b'A')),
@@ -789,7 +789,7 @@ struct PrErr {
 }
 
 impl PrErr {
-    fn set(&mut self, parts: &[&[u8]]) {
+    pub fn set(&mut self, parts: &[&[u8]]) {
         if self.n != 0 {
             return;
         }
@@ -824,7 +824,7 @@ impl PrErr {
         self.set(&one);
     }
 
-    fn get(&self) -> &[u8] {
+    pub fn get(&self) -> &[u8] {
         self.msg.get(..self.n).unwrap_or(&[])
     }
 }
@@ -1123,7 +1123,7 @@ fn pr_gid(g: &[u8]) -> u32 {
 }
 
 /// `/<gid>/<policy>` of an emptyDir or a claim the fsGroup owns.
-/// The largest memory-backed volume the runtime mounts (`host_mount`
+/// The largest memory-backed volume the volume provider mounts (`host_mount`
 /// PROJECT's bound).
 const PR_MEMORY_VOLUME_MAX: u64 = 1 << 30;
 
@@ -1756,7 +1756,7 @@ fn pr_volume<W: PrWorld>(
 
 /// What [`pr_spec`] made of a container.
 #[derive(Debug, PartialEq, Eq)]
-enum PrRes {
+pub enum PrRes {
     /// The node's record, this long.
     Built(usize),
     /// The Pod has no such container.
@@ -1774,18 +1774,18 @@ enum PrRes {
 /// `key`), its desired state `deleted` once `deleting`. `graph`: the Pod is
 /// graph-backed (`runtimeClassName: fluxor`), its one container a module
 /// subgraph — [`pr_graph`]'s record.
-struct PrAsk<'a> {
-    pod: &'a [u8],
-    key: &'a [u8],
-    init: bool,
-    idx: usize,
-    deleting: bool,
-    graph: bool,
+pub struct PrAsk<'a> {
+    pub pod: &'a [u8],
+    pub key: &'a [u8],
+    pub init: bool,
+    pub idx: usize,
+    pub deleting: bool,
+    pub graph: bool,
 }
 
 /// The node's record (`/pod-specs/<uid>[~<container>]`) for the container
 /// `ask` names.
-fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut [u8]) -> PrRes {
+pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut [u8]) -> PrRes {
     let (pod, key, init, idx, deleting) = (ask.pod, ask.key, ask.init, ask.idx, ask.deleting);
     let graph = ask.graph;
     if graph && (init || idx > 0) {
@@ -1872,9 +1872,9 @@ fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut [u8]
 
     // The Pod's own network: an address of its own from its node's Pod CIDR
     // (`net=own`), once the node says its segment is in place (/node-net/,
-    // node_net's `seg=1`) — the Pod's IP then, what its probes dial and the
+    // node_routes's `seg=1`) — the Pod's IP then, what its probes dial and the
     // downward API's podIP. A hostNetwork Pod shares its node's, as does one
-    // on a node that has no segment (none written: a node without node_net;
+    // on a node that has no segment (none written: a node without node_routes;
     // or not in effect: its runtime cannot attach workloads), and a Pod of
     // more than one container: each container is a workload of its own,
     // and the runtime gives no two workloads one network.
@@ -1889,7 +1889,7 @@ fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut [u8]
         && pr_m(spec, b"initContainers")
             .and_then(|l| pr_at(l, 0))
             .is_none();
-    // A graph-backed Pod's address is its node's to ask for (node_net, once
+    // A graph-backed Pod's address is its node's to ask for (node_routes, once
     // its sandbox joins the node's segment): its lease when it has one.
     if graph && !uid.is_empty() {
         let mut lk = [0u8; 160];
@@ -2856,7 +2856,9 @@ fn pr_image_env<W: PrWorld>(
 /// the downward API resolved — no Service links, which its graph does not
 /// bind), each `NAME=VALUE` a Tier-2 `env`/`var` entry of its CREATE, and
 /// its volumes (`volumes=`, the same list a container's is) lent as
-/// `mount`/`bind` entries once bound. A Graph that binds a param to a name
+/// `mount`/`bind` entries once bound. Its `ports` (`protocols=`/`ports=`,
+/// aligned) are endpoints its node grants the workload beside those its
+/// image or Graph declares. A Graph that binds a param to a name
 /// the container does not set (`spec.env`, the build's `workload-image.json`
 /// list: `name`, `required`) is a config error: the node refuses it with
 /// why rather than have its CREATE fail on it. So is a pulled image's
@@ -2870,8 +2872,10 @@ fn pr_image_env<W: PrWorld>(
 /// Why a Graph's `spec.endpoints` (`eps`, its raw member) cannot be stated,
 /// or None when it can (or is absent): a list of at most 8 entries
 /// `{protocol: TCP|UDP, port: 1..=65535, name?}`, each once — what the
-/// node's workload_effect grants as `net`/`endpoint` options.
-fn pr_graph_endpoints_refusal(eps: Option<&[u8]>) -> Option<&'static [u8]> {
+/// node's workload_effect grants as `net`/`endpoint` options. A container's
+/// `ports` are the same list with the port at `containerPort`
+/// (`port_key`).
+fn pr_graph_endpoints_refusal(eps: Option<&[u8]>, port_key: &[u8]) -> Option<&'static [u8]> {
     let eps = eps?;
     if eps.first() != Some(&b'[') {
         return Some(b"is not a list");
@@ -2893,7 +2897,7 @@ fn pr_graph_endpoints_refusal(eps: Option<&[u8]>) -> Option<&'static [u8]> {
         } else {
             return Some(b"names a protocol other than TCP or UDP");
         };
-        let port = pr_ms(e, b"port");
+        let port = pr_ms(e, port_key);
         if port.is_empty() || port.len() > 5 || !port.iter().all(u8::is_ascii_digit) {
             return Some(b"names a port outside 1..65535");
         }
@@ -2908,6 +2912,38 @@ fn pr_graph_endpoints_refusal(eps: Option<&[u8]>) -> Option<&'static [u8]> {
         n += 1;
     }
     None
+}
+
+/// A graph Pod's container `ports` (already found statable) as its node
+/// record's aligned `;protocols=tcp,udp;ports=8883,53` lists, the shape a
+/// workload image's config is recorded in (`/image-config/`); nothing when
+/// it states none.
+fn pr_graph_ports(ports: &[u8], o: &mut PrOut) {
+    if pr_at(ports, 0).is_none() {
+        return;
+    }
+    o.lit(b";protocols=");
+    let mut k = 0usize;
+    while let Some(e) = pr_at(ports, k) {
+        if k > 0 {
+            o.byte(b',');
+        }
+        k += 1;
+        o.lit(if pr_ms(e, b"protocol").eq_ignore_ascii_case(b"udp") {
+            b"udp"
+        } else {
+            b"tcp"
+        });
+    }
+    o.lit(b";ports=");
+    let mut k = 0usize;
+    while let Some(e) = pr_at(ports, k) {
+        if k > 0 {
+            o.byte(b',');
+        }
+        k += 1;
+        o.lit(pr_ms(e, b"containerPort"));
+    }
 }
 
 #[allow(
@@ -2950,9 +2986,10 @@ fn pr_graph<W: PrWorld>(
         // The ports it listens on, which every replica's CREATE grants:
         // one the node cannot state is a config error, said before the
         // CREATE refuses it.
-        if let Some(why) =
-            pr_graph_endpoints_refusal(pr_m(pr_m(g, b"spec").unwrap_or(b"{}"), b"endpoints"))
-        {
+        if let Some(why) = pr_graph_endpoints_refusal(
+            pr_m(pr_m(g, b"spec").unwrap_or(b"{}"), b"endpoints"),
+            b"port",
+        ) {
             err.set(&[b"the graph \"", image, b"\": spec.endpoints ", why]);
         }
         let binds = pr_m(pr_m(g, b"spec").unwrap_or(b"{}"), b"env").unwrap_or(b"[]");
@@ -2988,6 +3025,17 @@ fn pr_graph<W: PrWorld>(
     if pulled {
         o.lit(b";image=");
         o.esc(image);
+    }
+    // The ports the container states (`containerPort`, `protocol`): the
+    // node's workload_effect grants them to this Pod's workload beside what
+    // its image or Graph declares, so one image serves on a port each Pod
+    // names (a namespace's device broker). One the node cannot state is a
+    // config error, said before the CREATE refuses it.
+    let ports = pr_m(ctr, b"ports");
+    if let Some(why) = pr_graph_endpoints_refusal(ports, b"containerPort") {
+        err.set(&[b"the container's ports ", why]);
+    } else if !deleting {
+        pr_graph_ports(ports.unwrap_or(b"[]"), &mut o);
     }
     if !deleting {
         o.lit(b";restart=");
@@ -3039,7 +3087,7 @@ fn pr_graph<W: PrWorld>(
     if pr_ms(ann, b"nanocloud.io/paused") == b"true" {
         o.lit(b"true");
     }
-    // hostNetwork: the node's network, no address of its own (node_net and
+    // hostNetwork: the node's network, no address of its own (node_routes and
     // the metal sandbox read hostnet=true).
     o.lit(b";hostnet=");
     if pr_ms(spec, b"hostNetwork") == b"true" {

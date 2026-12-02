@@ -130,12 +130,18 @@ the credentials of every Pod waiting on it. A Pod that must be refused what
 it cannot pull itself states `imagePullPolicy: Always`: its pull is its own,
 with its own credentials, and a 401 is its `ErrImagePull`.
 
-A failed rootfs assembly is retried with the pull's backoff (10 s doubling
-to 300 s) and said on the Pod (`ErrImagePull`, then `ImagePullBackOff`); a
-cached layer found missing or not its digest is fetched again. Images are
+A rootfs is assembled by fluxor's `image_unpack` module: the cached layers'
+digests checked, then unpacked (gzip or plain tar, OCI whiteouts applied)
+into a tree the host's volume provider builds and publishes whole under its
+tree root (`/var/lib/nanocloud.io/image/trees`). No process runs to do it. A
+failed assembly is retried with the pull's backoff (10 s doubling to 300 s)
+and said on the Pod (`ErrImagePull`, then `ImagePullBackOff`); a cached layer
+found missing or not its digest is fetched again; a layer the node will not
+unpack (zstd, a path that climbs, owners past the sandbox's 65,536 ids, past a
+limit) is said on the Pod and not retried. Images are
 garbage-collected as a kubelet does: past `gc_high` images held (in the
 store record `/config/image`; default 20) the least recently used ones no
-Pod uses are removed — records, rootfs directory and the blobs no other
+Pod uses are removed — records, rootfs tree and the blobs no other
 image holds — down to `gc_low` (15), none unused for less than `gc_min` ms
 (120000), and with `gc_max` set any unused that long; never one in use or
 being pulled. Disk thresholds are not offered: the fs contract states no
@@ -321,7 +327,8 @@ and what is not yet:
 
 - **Image**: pulled (the node's platform out of a multi-arch index;
   `imagePullSecrets`, the ServiceAccount's, `imagePullPolicy`), its rootfs
-  the process's root (an isolated sandbox: the node runs as root). Pending
+  the process's root (an isolated sandbox in a user namespace of its own:
+  its uid 0 is not the host's). Pending
   until pulled; a failed pull or assembly is retried with a backoff and said
   on the Pod. Unused images are garbage-collected.
 - **command / args** against the image's Entrypoint / Cmd, by the Kubernetes
@@ -365,7 +372,12 @@ and what is not yet:
   volume (`fieldRef`, the labels and annotations maps, `resourceFieldRef`)
   and a `projected` one (ConfigMap, Secret and downward-API sources, on a
   memory filesystem); a `hostPath` (refused
-  under the namespace's Pod Security level `baseline` or `restricted`). With
+  under the namespace's Pod Security level `baseline` or `restricted`, and
+  on every node outside the places the node's workload provider mounts
+  from: the mount root, `/var/lib/nanocloud.io/mounts`, and the tree root
+  the image trees are built under, `/var/lib/nanocloud.io/image/trees` —
+  the runtime's `--mount-root` and `--tree-root` in nanocloud.service; any
+  other path fails the container's start). With
   the Pod's `fsGroup` an emptyDir, a claim it may write (under the node's
   mount root) and the projected files are group-owned by it
   (`fsGroupChangePolicy` Always or OnRootMismatch). A
@@ -493,7 +505,7 @@ it in its own kernel:
   each node DNATs its own address at that port.
 - **LoadBalancer**: with a pool (`NANOCLOUD_LB_POOL=<a.b.c.d>/<n>`), one
   address of it for each Service whose `loadBalancerClass` is unset,
-  DNATed by every node and answered on the link by one node (node_net: the
+  DNATed by every node and answered on the link by one node (node_routes: the
   node holding its claim, one with a local endpoint for `Local`, taken over
   from a node out of service). The cell is its own load balancer, as k3s's
   ServiceLB is: `status.loadBalancer.ingress` names the address

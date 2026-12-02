@@ -59,7 +59,7 @@ command -v kubectl >/dev/null || { echo "FAIL: kubectl not found"; exit 1; }
 
 D="$(mktemp -d /tmp/nc-apps-XXXXXX)"
 STORE="$D/store"
-mkdir -p "$STORE" "$D/blobs"
+mkdir -p "$STORE" "$D/blobs" "$D/mnt"
 nc_lattice_prepare "$STORE"
 RUNTIME_PID=""
 REG_PID=""
@@ -109,8 +109,11 @@ else
 fi
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 boot() {
+  # The volume provider's mount and tree roots are this run's own (the
+  # defaults, under /var/lib/fluxor, are root's). The tree root is the
+  # spawner's to make.
   env -C "$STORE" FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
-    --image "$D/node.img" >>"$D/run.log" 2>&1 &
+    --image "$D/node.img" --mount-root "$D/mnt" --tree-root "$D/trees" >>"$D/run.log" 2>&1 &
   RUNTIME_PID=$!
   nc_store_ready "$STORE" 60 || fail "the store never answered"
   local r=""

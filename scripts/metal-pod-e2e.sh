@@ -70,7 +70,7 @@ store_put "/pod-specs/pm-none" "graph=absent;desired=running;restart=never;grace
 
 echo "== 3. run =="
 FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 6 "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" >"$D/run.log" 2>&1 || true
+  --image "$D/node.img" $(nc_node_roots "$D") >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify =="
 ms="$(store_last /metal-sandboxes/pm-ok)"

@@ -10,7 +10,8 @@ effector it does not have:
 
   node    the attach, second-epoch, detach and claim chains (their source
           selects this node's attachments), the node effector (volume_host,
-          its Kagi client) and the mount actuator; the relay carries the
+          its Kagi client), the mount actuator and the host's volume
+          provider (linux_volume) they reach; the relay carries the
           Kagi policy effects its chains issue (kagi_storage_effect's ops)
           to the control plane, and serves the requests the control plane
           addresses to it through volume_host.
@@ -30,7 +31,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-NODE_ONLY = re.compile(r"(va_.*|vc_.*|mount_effect|volume_host|kagi_client|kagi_client_tls)")
+NODE_ONLY = re.compile(r"(va_.*|vc_.*|mount_effect|volume_host|linux_volume|kagi_client|kagi_client_tls)")
 # Each side keeps its own keys in a vault of its own (`vault.img` where it runs).
 BOTH = re.compile(r"(loam_effect|loam_tls|vw_.*|key_vault|vault_disk)")
 # What each side's effector answers: the ops the other side's relay carries.

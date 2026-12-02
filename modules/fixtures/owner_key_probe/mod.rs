@@ -10,7 +10,6 @@ use fluxor_abi as abi;
 
 use fluxor_rt::*;
 
-const EAGAIN: i32 = -11;
 /// The probe's key in the workload's vault.
 const LABEL: [u8; 5] = *b"probe";
 
@@ -67,7 +66,7 @@ unsafe fn say(sys: &SyscallTable, text: &[u8], v: Option<i64>) {
 }
 
 /// OPEN_OR_GENERATE of the probe's HMAC key, then a tag made with it: the
-/// tag's length, or the vault's errno.
+/// tag's length, or the vault's answer.
 unsafe fn ask(sys: &SyscallTable) -> i32 {
     let mut arg = [0u8; kv::open::MAX_ARG];
     let label = LABEL;
@@ -108,10 +107,6 @@ unsafe fn ask(sys: &SyscallTable) -> i32 {
 
 fluxor_rt::module_facts! { state: State }
 
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
-
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
 /// instance arena and syscall table.
@@ -151,7 +146,7 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
     let sys = &*s.syscalls;
     s.steps = s.steps.saturating_add(1);
     let rc = ask(sys);
-    if rc == EAGAIN {
+    if rc == answer::RETRY {
         if !s.said_wait {
             s.said_wait = true;
             say(sys, b"[okp] waiting", None);

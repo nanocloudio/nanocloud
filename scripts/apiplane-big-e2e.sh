@@ -148,11 +148,14 @@ src, dst, every, stall = sys.argv[1:]
 g = open(src).read().replace("    port: 7444", "    port: 7448")
 # A tomb that ends inside the test (the default is 5 min): the deleted
 # 1 MiB object's tomb must go at its deadline, though no source can read it
-# into a record (its end is indexed apart, /~tomb-at/).
+# into a record (its end is indexed apart, /~tomb-at/). Long enough to
+# outlast what runs between the delete and step 5's check on a loaded host
+# (the watch's 1 MiB DELETED, a 1 MiB refused POST): a 40 s tomb was
+# sometimes ended before it was read.
 old = '    # A delete leaves the object\'s last state for a watch\'s DELETED event.\n    tomb: "/~tomb"\n'
 if g.count(old) != 1:
     sys.exit(f"expected one tomb writer, found {g.count(old)}")
-g = g.replace(old, old + "    tomb_ms: 40000\n")
+g = g.replace(old, old + "    tomb_ms: 120000\n")
 if stall != "0":
     old = '    blob: "/blobs/sha256/"\n'
     if g.count(old) != 1:
@@ -160,7 +163,7 @@ if stall != "0":
     g = g.replace(old, old + "    answer_ms: 1000\n")
 if every != "0":
     # The store busy as a loaded host (or the board's device) makes it:
-    # one step in N answers every read EAGAIN, busy steps reach the store's
+    # one step in N answers every read RETRY, busy steps reach the store's
     # own lookups, and each write's log answer is held a few steps (TEST
     # ONLY; this rendered copy).
     old = "      history_revisions: 65536\n"
@@ -498,9 +501,15 @@ echo "== 5. the deleted 1 MiB object left its tomb, whole =="
 # dialect: its last state, with a deadline, for a watch's DELETED event. A
 # 1 MiB tomb (and the 1 MiB read it is built from) once overflowed the
 # serve's 16 KiB journal: the tomb was refused ERR_DIVERGED, never written.
+# The index entry is read first, in the same pass: it is written before the
+# tomb and dropped after it, so a tomb read whole after it means the entry
+# read was there. A read the store did not answer (an empty one, on a loaded
+# host) is asked again with the tomb's, never taken for an absent entry.
 TOMB_OK=""
+AT=""
 for _ in $(seq 60); do
-  if nc_store_get "$D" "/~tomb/configmaps/default/big2" | python3 -c '
+  AT="$(nc_store_get "$D" "/~tomb-at/configmaps/default/big2")"
+  if [ -n "$AT" ] && nc_store_get "$D" "/~tomb/configmaps/default/big2" | python3 -c '
 import json, sys
 t = json.loads(sys.stdin.buffer.read() or b"null")
 assert isinstance(t, dict) and str(t.get("deadline", "")), "no tomb"  # a moment (_shared/tomb.rs)
@@ -510,14 +519,13 @@ assert o["data"]["k00007"] == "changed", "not the last state"
 ' 2>/dev/null; then TOMB_OK=1; break; fi
   sleep 0.5
 done
+[ -n "$AT" ] || fail "the 1 MiB tomb has no expiry entry at /~tomb-at/configmaps/default/big2"
 [ -n "$TOMB_OK" ] || fail "the 1 MiB delete left no tomb (or not the object whole) at /~tomb/configmaps/default/big2"
 echo "   /~tomb/configmaps/default/big2: the object's last state, whole (22000 keys), with its deadline"
-AT="$(nc_store_get "$D" "/~tomb-at/configmaps/default/big2")"
-[ -n "$AT" ] || fail "the 1 MiB tomb has no expiry entry at /~tomb-at/configmaps/default/big2"
 echo "   /~tomb-at/configmaps/default/big2: its end, indexed apart: $AT"
 # A restart with the tomb pending: its deadline is a moment (wall time when
 # the clock is trusted, else this boot's monotonic time, re-based to its
-# ttl past the next boot) — either way it ends within tomb_ms (40 s here)
+# ttl past the next boot) — either way it ends within tomb_ms (120 s here)
 # of the restart, never waits out the previous run's uptime.
 kill "$RUNTIME_PID" 2>/dev/null || true
 wait "$RUNTIME_PID" 2>/dev/null || true
@@ -529,15 +537,15 @@ echo "   runtime restarted with the tomb pending"
 # The tomb ends at its deadline: the source scans the small index entry,
 # never the 1 MiB tomb, and drops both together.
 GONE=""
-for _ in $(seq 120); do
+for _ in $(seq 180); do
   if [ -z "$(nc_store_get "$D" "/~tomb/configmaps/default/big2")" ] \
      && [ -z "$(nc_store_get "$D" "/~tomb-at/configmaps/default/big2")" ]; then GONE=1; break; fi
   sleep 1
 done
 [ -n "$GONE" ] || fail "the 1 MiB tomb (or its index entry) outlived its deadline"
 TOOK=$((SECONDS - RESTARTED))
-[ "$TOOK" -le 55 ] || fail "the tomb ended ${TOOK}s after the restart, past its 40 s ttl"
-echo "   ${TOOK}s after the restart (ttl 40 s): the 1 MiB tomb and its index entry are gone"
+[ "$TOOK" -le 135 ] || fail "the tomb ended ${TOOK}s after the restart, past its 120 s ttl"
+echo "   ${TOOK}s after the restart (ttl 120 s): the 1 MiB tomb and its index entry are gone"
 
 echo "== 6. staged bodies are collected at their deadline =="
 STALE="$(nc_store_keys "$D" /blobs/ | grep -xF -e "/blobs/sha256/$(printf 'ab%.0s' $(seq 32))" -e "/blobs/at/$(printf 'ab%.0s' $(seq 32))" || true)"

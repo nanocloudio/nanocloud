@@ -3,8 +3,9 @@
 //           dropped; else its layers and rootfs path copied (phase=refs)
 //   refs    once no request names it (image_gcl.plan removes them) -> the
 //           manifest, then its config and any failure record (phase=files)
-//   files   the rootfs directory removed through the fs contract (`im_rm`,
-//           fs_effect; a workload image's pack has none) (phase=layers)
+//   files   the rootfs tree removed by fluxor's image_unpack (`im_rm`, the
+//           image_effect connector's `iu.remove`; a workload image's pack
+//           has none) (phase=layers)
 //   layers  once image_gcl.plan has dropped every /image-layer-ok/<m>-*
 //           -> the rootfs record, the LRU entry, the mark
 // Its own module for the parser's bounds (eight entries a module); see
@@ -24,7 +25,7 @@ plan nanocloud.image_gcd {
   enum DELETE = 4;
   enum MERGE = 6;
   enum COUNT = 12;
-  enum REMOVE = 1;
+  enum REMOVE = 2;
 
   message Rm {
     seq: int = 1;
@@ -114,27 +115,28 @@ plan nanocloud.image_gcd {
     default ->
       WD { cid: d.cid, op: NOOP, key: "", k2: "", v1: "", v2: "", v3: "", v4: "", c_next: d.c_next, ctx: d.ctx };
   }
-  // The rootfs directory, through the fs contract (fs_effect: only a direct
-  // child of its root). A workload image's pack has none.
-  message Fs {
+  // The rootfs tree, by its name (the image's key) through image_effect's
+  // `iu.remove`. A workload image's pack has none.
+  message Tree {
     cid: int = 1;
     op: int = 2;
-    path: string = 3;
+    name: string = 3;
     c_next: string = 39;
     ctx: Cd = 254;
   }
-  decision gd5(d: DoneD) -> Fs {
+  decision gd5(d: DoneD) -> Tree {
     when d.c_next == "files" && d.ctx.path != "" && !d.ctx.path.startsWith("pack:") ->
-      Fs { cid: d.cid, op: REMOVE, path: d.ctx.path, c_next: d.c_next, ctx: d.ctx };
+      Tree { cid: d.cid, op: REMOVE, name: d.ctx.m, c_next: d.c_next, ctx: d.ctx };
     default ->
-      Fs { cid: d.cid, op: NOOP, path: "", c_next: d.c_next, ctx: d.ctx };
+      Tree { cid: d.cid, op: NOOP, name: "", c_next: d.c_next, ctx: d.ctx };
   }
   decision gd6(d: DoneD) -> WD {
     when d.c_next == "refs" ->
       WD { cid: d.cid, op: MERGE, key: "/image-gc/", k2: d.ctx.m, v1: "phase=files", v2: "", v3: "", v4: "", c_next: "", ctx: d.ctx };
-    // Removed (or nothing to remove); a path outside the effect's root is
-    // not removed, and not waited on.
-    when d.c_next == "files" && (d.status == 200 || d.status == 204 || d.status == 403) ->
+    // Removed (READY: nothing left under the name), nothing to remove, a
+    // name the protocol does not take (nothing of it was ever built), or a
+    // node with no tree provider (nothing was built there).
+    when d.c_next == "files" && (d.status == 200 || d.status == 204 || d.status == 400 || d.status == 501) ->
       WD { cid: d.cid, op: MERGE, key: "/image-gc/", k2: d.ctx.m, v1: "phase=layers", v2: "", v3: "", v4: "", c_next: "", ctx: d.ctx };
     when d.c_next == "end" ->
       WD { cid: d.cid, op: DELETE, key: "/image-gc/", k2: d.ctx.m, v1: "", v2: "", v3: "", v4: "", c_next: "", ctx: d.ctx };
@@ -146,7 +148,7 @@ plan nanocloud.image_gcd {
   pipeline gc_d2(g: GotD) -> WD { call y = gd2(g); return y; }
   pipeline gc_d3(d: DoneD) -> WD { call y = gd3(d); return y; }
   pipeline gc_d4(d: DoneD) -> WD { call y = gd4(d); return y; }
-  pipeline gc_d5(d: DoneD) -> Fs { call y = gd5(d); return y; }
+  pipeline gc_d5(d: DoneD) -> Tree { call y = gd5(d); return y; }
   pipeline gc_d6(d: DoneD) -> WD { call y = gd6(d); return y; }
   entry gc_d1 = gc_d1;
   entry gc_d2 = gc_d2;
@@ -154,5 +156,5 @@ plan nanocloud.image_gcd {
   entry gc_d4 = gc_d4;
   entry gc_d5 = gc_d5;
   entry gc_d6 = gc_d6;
-  provenance revision "image-gc-remove" toolchain "chronicle-authoring";
+  provenance revision "image-gc-remove-tree" toolchain "chronicle-authoring";
 }

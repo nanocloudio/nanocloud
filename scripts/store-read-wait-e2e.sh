@@ -6,9 +6,9 @@
 # (kv_state_worker_store, lattice docs/architecture/limit_register.md
 # "Test-only fault injection") makes one store step in N busy: every read in
 # it — GET, HEAD, RANGE_GET, LIST, CHANGES, an initial-listing SUBSCRIBE, by
-# any module — answers EAGAIN with nothing moved, as the Pi 5's store answers
+# any module — answers RETRY with nothing moved, as the Pi 5's store answers
 # while its device is taken by a write.
-# storage.object says a read's EAGAIN is "ask again", never absent: a
+# storage.object says a read's RETRY is "ask again", never absent: a
 # consumer that reads it as absence answers NotFound for a key it has just
 # written, and one that re-asks inside a step spins.
 #
@@ -254,9 +254,9 @@ done
 case "$r" in 200\|*) echo "   GET /version -> 200" ;; *) fail "no API: $r" ;; esac
 
 
-grep -aq "FAULT INJECTION ON (test only): one store step in N busy, every read EAGAIN, N=$EVERY" "$D/run.log" \
+grep -aq "FAULT INJECTION ON (test only): one store step in N busy, every read RETRY, N=$EVERY" "$D/run.log" \
   || fail "the store did not turn the fault knob on"
-echo "   one store step in $EVERY is busy: every read in it answers EAGAIN"
+echo "   one store step in $EVERY is busy: every read in it answers RETRY"
 
 echo "== 3b. Graphs created through the API are read back at once, never 404 =="
 # Each create is answered from the store, and the GET straight after it
@@ -397,5 +397,5 @@ for _ in $(seq 20); do
   sleep 1
 done
 [ -n "$inj" ] && [ "$inj" -gt 0 ] || fail "no injected read waits counted on [kvw] store hb"
-echo "   reads answered EAGAIN by injection: $inj"
+echo "   reads answered RETRY by injection: $inj"
 echo "== E2E green: on the board's store shape with one store step in $EVERY busy, Graphs read back at once, Pods ran, and kubectl listed and watched =="

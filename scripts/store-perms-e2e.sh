@@ -17,7 +17,10 @@ D="$(mktemp -d /tmp/nc-perms-XXXXXX)"
 trap 'rm -rf "$D"' EXIT
 
 pre() { # run every ExecStartPre with the store path redirected to $1
-  grep '^ExecStartPre=' "$UNIT" | sed 's/^ExecStartPre=-\{0,1\}//' | while read -r cmd; do
+  # The owner (`-o fluxor -g fluxor`) is the unit's to set, running as root
+  # with the node's users; the boundary this checks is the mode, so the lines
+  # run here as this user without it.
+  grep '^ExecStartPre=' "$UNIT" | sed 's/^ExecStartPre=-\{0,1\}//; s/ -o [^ ]* -g [^ ]*//' | while read -r cmd; do
     case "$cmd" in *"$REAL"*) ;; *) continue ;; esac
     eval "${cmd//$REAL/$1}"
   done
@@ -25,7 +28,7 @@ pre() { # run every ExecStartPre with the store path redirected to $1
 mode() { stat -c '%a' "$1"; }
 
 echo "== 1. the unit names the store path it hardens =="
-grep -q "^ExecStartPre=.*install -d -m 0700 $REAL\$" "$UNIT" || fail "no 0700 install -d for $REAL"
+grep -Eq "^ExecStartPre=.*install -d -m 0700( -o [^ ]+ -g [^ ]+)? $REAL\$" "$UNIT" || fail "no 0700 install -d for $REAL"
 # The store is lattice's, in the directory the graph runs in (its lattice/),
 # and the vault keeps its sealed keys in `vault.img`, a path relative to it:
 # both inside the boundary.

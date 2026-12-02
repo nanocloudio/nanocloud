@@ -7,7 +7,7 @@
 // selector selects everything; an absent (or null) one nothing.
 
 /// A JSON string's content (quotes stripped); other values as written.
-fn sk_unq(v: &[u8]) -> &[u8] {
+pub fn sk_unq(v: &[u8]) -> &[u8] {
     let v = jp_trim(v);
     if v.len() >= 2 && v.first() == Some(&b'"') && v.last() == Some(&b'"') {
         v.get(1..v.len() - 1).unwrap_or(&[])
@@ -17,7 +17,7 @@ fn sk_unq(v: &[u8]) -> &[u8] {
 }
 
 /// Member `k` of object `o`, unquoted ("" when absent).
-fn sk_str<'a>(o: &'a [u8], k: &[u8]) -> &'a [u8] {
+pub fn sk_str<'a>(o: &'a [u8], k: &[u8]) -> &'a [u8] {
     jp_get(o, k).map(sk_unq).unwrap_or(&[])
 }
 
@@ -32,7 +32,7 @@ fn sk_dec(b: &[u8]) -> u64 {
     v
 }
 
-fn sk_int(b: &[u8]) -> i64 {
+pub fn sk_int(b: &[u8]) -> i64 {
     let b = sk_unq(b);
     match b.first() {
         Some(&b'-') => -(sk_dec(b.get(1..).unwrap_or(&[])) as i64),
@@ -41,19 +41,19 @@ fn sk_int(b: &[u8]) -> i64 {
 }
 
 /// A label value in `labels` (an object), unquoted; None when absent.
-fn sk_label<'a>(labels: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+pub fn sk_label<'a>(labels: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     jp_get(labels, key).map(sk_unq)
 }
 
 /// Whether `v` is among the strings of the array `values`.
-fn sk_in(values: &[u8], v: &[u8]) -> bool {
+pub fn sk_in(values: &[u8], v: &[u8]) -> bool {
     jp_elems(values).any(|e| sk_unq(e) == v)
 }
 
 /// A LabelSelector against a label set: matchLabels a subset, every
 /// matchExpressions requirement holding. An empty selector matches every
 /// object; an absent one (None) none — as upstream reads an affinity term's.
-fn sk_selects(sel: Option<&[u8]>, labels: &[u8]) -> bool {
+pub fn sk_selects(sel: Option<&[u8]>, labels: &[u8]) -> bool {
     let Some(sel) = sel else {
         return false;
     };

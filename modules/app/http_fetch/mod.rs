@@ -6,11 +6,6 @@
 //! as a sha256-verified file. It decides nothing and knows no API.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::convert::TryInto;
 use core::ffi::c_void;
@@ -26,13 +21,37 @@ use fluxor_abi as abi;
 
 use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
-include!("../_shared/json.rs");
-include!("../_shared/store.rs");
-include!("../_shared/pathmod.rs");
-include!("../_shared/jsonq.rs");
-include!("../_shared/fetch_answer.rs");
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod pathmod {
+    use super::*;
+    include!("../_shared/pathmod.rs");
+}
+pub use pathmod::*;
+pub mod jsonq {
+    use super::*;
+    include!("../_shared/jsonq.rs");
+}
+pub use jsonq::*;
+pub mod fetch_answer {
+    use super::*;
+    include!("../_shared/fetch_answer.rs");
+}
+pub use fetch_answer::*;
 use fluxor_sdk::crypto::b64::*;
-include!("../_shared/regcred.rs");
+pub mod regcred {
+    use super::*;
+    include!("../_shared/regcred.rs");
+}
+pub use regcred::*;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
@@ -41,7 +60,6 @@ const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
-const MAX_VALUE: usize = 256;
 
 const FS_CLOSE: u32 = abi::registry::fs::CLOSE;
 const FS_FSYNC: u32 = abi::registry::fs::FSYNC;
@@ -53,15 +71,10 @@ const FS_MKDIR: u32 = abi::registry::fs::MKDIR;
 const PORT_INPUT: u8 = 0;
 const PORT_OUTPUT: u8 = 1;
 
-/// `channel_peek` on a mailbox channel, which has no byte stream to peek.
-const CHAN_EINVAL: i32 = -22;
-
 const SINK_REPLY: i64 = 1;
 const SINK_FILE: i64 = 2;
 /// The file `<dir>/<file>` dropped from the cache: no byte on the wire.
 const SINK_DROP: i64 = 3;
-/// The provider's answer for a name that is not there.
-const FS_ENOENT: i32 = -2;
 
 const DEFAULT_PORT: u16 = 443;
 const MAX_AUTHORITY: usize = 96;
@@ -106,16 +119,9 @@ const MAX_ATTEMPTS: u8 = 6;
 /// (an image pull's ImagePullBackOff) — instead of this connector holding
 /// every request behind it on an origin that is not there.
 const MAX_CONNECT_ATTEMPTS: u8 = 2;
-/// The fs provider never waits on its device inside a call. `EAGAIN`: not
-/// now, nothing moved, ask again. `EINPROGRESS`: taken, not yet decided;
-/// the byte-identical request is asked again and a later answer decides.
-/// Neither is a failure: the file's steps (`FileStep`) resume where they
-/// stopped, asked again this long after.
-const FS_EAGAIN: i32 = -11;
-const FS_EINPROGRESS: i32 = -36;
 const OPEN_RETRY_MS: u64 = 20;
 /// Body bytes the file provider has not taken yet (a WRITE answered short or
-/// `EAGAIN`): at most one network frame's, plus the header buffer's early
+/// `RETRY`): at most one network frame's, plus the header buffer's early
 /// bytes. The network is not read again until they are written.
 const SPILL_SIZE: usize = 8192 + HDR_BUF_SIZE;
 
@@ -128,7 +134,7 @@ const FO_CREATE: u8 = 3;
 
 /// An answer that is not a decision yet: asked again on a later step.
 fn fs_pending(r: i32) -> bool {
-    r == FS_EAGAIN || r == FS_EINPROGRESS
+    r == answer::RETRY || r == answer::IN_PROGRESS
 }
 
 /// Which request is on the wire: the record's, or a token from the realm the
@@ -187,7 +193,7 @@ struct State {
     phase: Phase,
     inflight: u8,
     /// The held record's "already there" probe was not answered yet
-    /// (`EAGAIN`): it is admitted again, from the record held, next step.
+    /// (`RETRY`): it is admitted again, from the record held, next step.
     probe_owed: u8,
     attempts: u8,
     conn_id: u16,
@@ -496,7 +502,7 @@ unsafe fn close_file(s: &mut State) {
 }
 
 /// Write `data` through the file's FD while bytes move: what moved, which
-/// may be short (the provider answered `EAGAIN`: nothing more now); `None`
+/// may be short (the provider answered `RETRY`: nothing more now); `None`
 /// on a refusal. Bounded: every turn moves at least one byte.
 unsafe fn write_some(s: &State, data: *const u8, len: usize) -> Option<usize> {
     let sys = &*s.syscalls;
@@ -583,7 +589,14 @@ unsafe fn discard_step(s: &mut State) {
     // A drop asked for is done when the name is gone — removed now, or not
     // there at all; any other refusal is the provider's to report (500).
     if s.sink == SINK_DROP as u8 {
-        answer(s, if rc == 0 || rc == FS_ENOENT { 200 } else { 500 });
+        answer(
+            s,
+            if rc == 0 || rc == answer::NOT_FOUND {
+                200
+            } else {
+                500
+            },
+        );
         return;
     }
     answer(s, s.final_status);
@@ -1130,7 +1143,7 @@ enum Cand {
     Anon,
     /// No such candidate: every one was offered.
     Spent,
-    /// A store read was not answered yet (`EAGAIN`): asked again shortly.
+    /// A store read was not answered yet (`RETRY`): asked again shortly.
     Pending,
     /// The store refused a read for good, or a listing failed: the
     /// candidates cannot be known, and the request is answered 500.
@@ -1619,7 +1632,7 @@ unsafe fn admit(s: &mut State) {
         return;
     }
     let pk = (sys.channel_peek)(s.request_in, s.held.as_mut_ptr(), REQ_BUF);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(s.request_in, s.held.as_mut_ptr(), REQ_BUF)
     } else if pk <= 0 {
         return;
@@ -1756,10 +1769,6 @@ fluxor_rt::module_facts! {
     state: State,
     records: [in 0 NET_IN_ACCEPTS_RECORD = NET_BUF_SIZE, out 0 NET_OUT_MAX_RECORD = 3 + 2 + 1024],
 }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned

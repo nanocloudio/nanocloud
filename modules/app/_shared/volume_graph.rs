@@ -16,7 +16,7 @@
 //
 // Linux only: `loam_volume` and `crypt_block` borrow lent buffers and
 // `key_vault` holds a conditional grant, so none may run inside a gated
-// metal workload, which refuses the CREATE (`EACCES`).
+// metal workload, which refuses the CREATE (`DENIED`).
 //
 // The graph is composed by Fluxor's composer (`fluxor_contracts::graph::plan`:
 // fans, mailbox groups, rings, stepping order) and encoded by its one codec
@@ -30,7 +30,7 @@ use fluxor_contracts::graph::plan::{self, PlanModule, PlanPort, RingPlatform};
 use fluxor_contracts::graph::{
     self as cgraph, EdgeClass, EdgeRecord, Endpoint, FaultPolicy, GraphSpec, ModuleRecord,
 };
-use fluxor_contracts::params_tlv;
+pub use fluxor_contracts::params_tlv;
 
 /// Module positions in the graph.
 pub const M_TLS: u16 = 0;
@@ -108,21 +108,21 @@ pub struct VolumeGraph<'a> {
 }
 
 /// A cursor over a fixed buffer that reports overflow instead of panicking.
-struct Out<'b> {
-    buf: &'b mut [u8],
-    n: usize,
-    ok: bool,
+pub struct Out<'b> {
+    pub buf: &'b mut [u8],
+    pub n: usize,
+    pub ok: bool,
 }
 
 impl<'b> Out<'b> {
-    fn new(buf: &'b mut [u8]) -> Self {
+    pub fn new(buf: &'b mut [u8]) -> Self {
         Out {
             buf,
             n: 0,
             ok: true,
         }
     }
-    fn put(&mut self, b: &[u8]) {
+    pub fn put(&mut self, b: &[u8]) {
         if !self.ok || self.n + b.len() > self.buf.len() {
             self.ok = false;
             return;
@@ -130,7 +130,7 @@ impl<'b> Out<'b> {
         self.buf[self.n..self.n + b.len()].copy_from_slice(b);
         self.n += b.len();
     }
-    fn u8(&mut self, v: u8) {
+    pub fn u8(&mut self, v: u8) {
         self.put(&[v]);
     }
 }
@@ -141,7 +141,7 @@ const MAX_BASIC: usize = 8;
 /// A basic entry's value: borrowed bytes, or a little-endian scalar of up to
 /// four bytes.
 #[derive(Clone, Copy)]
-enum Value<'v> {
+pub enum Value<'v> {
     Bytes(&'v [u8]),
     Scalar([u8; 4], usize),
 }
@@ -166,14 +166,14 @@ struct Params<'b, 'c, 'v> {
 }
 
 impl<'b, 'c, 'v> Params<'b, 'c, 'v> {
-    fn begin(o: &'c mut Out<'b>) -> Self {
+    pub fn begin(o: &'c mut Out<'b>) -> Self {
         Params {
             o,
             basic: [(0, Value::Bytes(&[])); MAX_BASIC],
             n: 0,
         }
     }
-    fn push(&mut self, tag: u8, v: Value<'v>) {
+    pub fn push(&mut self, tag: u8, v: Value<'v>) {
         if self.n == MAX_BASIC {
             self.o.ok = false;
             return;
@@ -181,22 +181,22 @@ impl<'b, 'c, 'v> Params<'b, 'c, 'v> {
         self.basic[self.n] = (tag, v);
         self.n += 1;
     }
-    fn entry(&mut self, tag: u8, v: &'v [u8]) {
+    pub fn entry(&mut self, tag: u8, v: &'v [u8]) {
         self.push(tag, Value::Bytes(v));
     }
-    fn u8(&mut self, tag: u8, v: u8) {
+    pub fn u8(&mut self, tag: u8, v: u8) {
         self.push(tag, Value::Scalar([v, 0, 0, 0], 1));
     }
-    fn u16(&mut self, tag: u8, v: u16) {
+    pub fn u16(&mut self, tag: u8, v: u16) {
         let b = v.to_le_bytes();
         self.push(tag, Value::Scalar([b[0], b[1], 0, 0], 2));
     }
-    fn u32(&mut self, tag: u8, v: u32) {
+    pub fn u32(&mut self, tag: u8, v: u32) {
         self.push(tag, Value::Scalar(v.to_le_bytes(), 4));
     }
     /// Lay the header, the basic entries and the end marker. An entry the
     /// buffer has no room for, or one over 255 bytes, fails the write.
-    fn end(&mut self) {
+    pub fn end(&mut self) {
         if !self.o.ok {
             return;
         }
@@ -216,7 +216,7 @@ impl<'b, 'c, 'v> Params<'b, 'c, 'v> {
         }
         self.o.n = at + m.len;
     }
-    fn ext(&mut self, tag: u8, v: &[u8]) {
+    pub fn ext(&mut self, tag: u8, v: &[u8]) {
         if v.is_empty() {
             return;
         }
@@ -232,7 +232,7 @@ impl<'b, 'c, 'v> Params<'b, 'c, 'v> {
 }
 
 /// Decimal digits of `v`.
-fn decimal(v: u64, out: &mut [u8; 20]) -> usize {
+pub fn decimal(v: u64, out: &mut [u8; 20]) -> usize {
     let mut tmp = [0u8; 20];
     let mut i = tmp.len();
     let mut u = v;
@@ -344,7 +344,7 @@ const EDGES: usize = 11;
 /// composer reads them (aarch64, the volume host's target). None carries
 /// mailbox records: every content type here is streamed and no port is
 /// declared framed, so every edge is a ring.
-const fn port(direction: u8, index: u8, buffer_size: u32, max_record: u32) -> PlanPort {
+pub const fn port(direction: u8, index: u8, buffer_size: u32, max_record: u32) -> PlanPort {
     PlanPort {
         direction,
         index,

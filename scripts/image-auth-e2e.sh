@@ -141,8 +141,12 @@ t0=$SECONDS
 ip_wait 15 eval '[ "$(digest "private~app+2")" = "$M" ]' || fail "the Pod with credentials waited out the backoff: '$(ip_get "/image-fetch-q/m-private~app+2")'"
 echo "   resolved $((SECONDS - t0)) s after a Pod with credentials asked (the backoff stood at 20 s)"
 # u-lone resolves through the same request: no longer waiting on a refused
-# pull (it waits on nothing the registry decides).
-ip_wait 20 eval '[ -z "$(ip_get /pod-wait/u-lone)" ]' || fail "u-lone still waits: '$(ip_get /pod-wait/u-lone)'"
+# pull (it waits on nothing the registry decides). This graph has no
+# image_unpack (a pull is what it tests), so the image's assembly is refused
+# and said to the Pods waiting on it: what u-lone waits on then is that, not
+# the registry's 401.
+ip_wait 20 eval 'case "$(ip_get /pod-wait/u-lone)" in *"(status 401)"*) false ;; *) true ;; esac' \
+  || fail "u-lone still waits on the registry: '$(ip_get /pod-wait/u-lone)'"
 echo "   the Pod without credentials shares the pulled image (IfNotPresent: an image present is not authorized again)"
 ip_stop
 

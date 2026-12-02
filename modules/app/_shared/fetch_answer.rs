@@ -4,13 +4,13 @@
 // harness drives the same code the module runs (tests/harness/tests/
 // fetch_answer.rs). Needs `jq` (_shared/jsonq.rs) in scope.
 
-const TY_BYTES: u8 = 0;
-const TY_I64: u8 = 1;
-const CARRY_LO: u8 = 30;
-const CARRY_HI: u8 = 39;
+pub const TY_BYTES: u8 = 0;
+pub const TY_I64: u8 = 1;
+pub const CARRY_LO: u8 = 30;
+pub const CARRY_HI: u8 = 39;
 /// The record's carried context (chronicle `CARRY_FIELD`): one nested
 /// message, echoed unchanged beside the legacy 30..=39 range.
-const CARRY_FIELD: u8 = 254;
+pub const CARRY_FIELD: u8 = 254;
 /// The JSON queries a request asks (fields 14..21), answered at 40..47.
 const MAX_QUERIES: u8 = 8;
 
@@ -25,14 +25,14 @@ const IMAGE_LAYERS_MAX: usize = 65;
 /// `,`-joined — 65 * 65 - 1 = 4224 bytes — with room for an answer a few
 /// layers past the bound, so the plane refuses it by its count.
 const ANSWER: usize = 4352;
-const _: () = assert!(ANSWER >= IMAGE_LAYERS_MAX * 65 - 1);
+pub const _: () = assert!(ANSWER >= IMAGE_LAYERS_MAX * 65 - 1);
 /// The status of an answer this connector cannot carry whole: an answer
 /// past `ANSWER`, or a record past the reply buffer. Never cut, never sent
 /// EMPTY as if the member were absent — a chain reading an empty answer as
 /// "not asked" would retry it forever.
 const ANSWER_TOO_LARGE: u16 = 413;
 
-fn frame_field(frame: &[u8], number: u8) -> Option<(u8, &[u8])> {
+pub fn frame_field(frame: &[u8], number: u8) -> Option<(u8, &[u8])> {
     let count = *frame.first()? as usize;
     let mut p = 1usize;
     for _ in 0..count {
@@ -53,7 +53,7 @@ fn frame_field(frame: &[u8], number: u8) -> Option<(u8, &[u8])> {
     None
 }
 
-fn frame_i64(frame: &[u8], number: u8) -> Option<i64> {
+pub fn frame_i64(frame: &[u8], number: u8) -> Option<i64> {
     match frame_field(frame, number) {
         Some((TY_I64, b)) if b.len() == 8 => {
             let mut v = [0u8; 8];
@@ -64,14 +64,14 @@ fn frame_i64(frame: &[u8], number: u8) -> Option<i64> {
     }
 }
 
-fn frame_bytes(frame: &[u8], number: u8) -> &[u8] {
+pub fn frame_bytes(frame: &[u8], number: u8) -> &[u8] {
     match frame_field(frame, number) {
         Some((TY_BYTES, b)) => b,
         _ => &[],
     }
 }
 
-fn put_field(out: &mut [u8], at: usize, number: u8, ty: u8, payload: &[u8]) -> Option<usize> {
+pub fn put_field(out: &mut [u8], at: usize, number: u8, ty: u8, payload: &[u8]) -> Option<usize> {
     if payload.len() > u16::MAX as usize || at + 4 + payload.len() > out.len() {
         return None;
     }
@@ -83,14 +83,14 @@ fn put_field(out: &mut [u8], at: usize, number: u8, ty: u8, payload: &[u8]) -> O
 }
 
 /// What the reply to a request says of its body, beside the answers.
-struct FetchOutcome<'a> {
-    status: u16,
-    received: i64,
-    ctype: &'a [u8],
+pub struct FetchOutcome<'a> {
+    pub status: u16,
+    pub received: i64,
+    pub ctype: &'a [u8],
     /// The body's sha256 as 64 hex, for a 200 answered in the reply.
-    sha: &'a [u8],
+    pub sha: &'a [u8],
     /// The body answered in the reply (sink 1): its JSON members asked.
-    replied: bool,
+    pub replied: bool,
 }
 
 /// The reply record for the request `req` into `out`: correlation, status,
@@ -101,7 +101,12 @@ struct FetchOutcome<'a> {
 /// that does not empty, the digest withheld) or the record is past `out`
 /// (no answers at all). None only when even that record does not fit — the
 /// request's own carry is past `out`.
-fn fetch_reply(out: &mut [u8], req: &[u8], o: &FetchOutcome, body: &[u8]) -> Option<(usize, u16)> {
+pub fn fetch_reply(
+    out: &mut [u8],
+    req: &[u8],
+    o: &FetchOutcome,
+    body: &[u8],
+) -> Option<(usize, u16)> {
     let asked = o.status == 200 && o.replied;
     let mut status = o.status;
     if asked {

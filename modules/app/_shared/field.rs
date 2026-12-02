@@ -11,7 +11,7 @@
 // states the E2Es do not all reach. One file, one meaning; divergence stays
 // visible at its call site.
 
-fn field<'a>(value: &'a [u8], tag: &[u8]) -> Option<&'a [u8]> {
+pub fn field<'a>(value: &'a [u8], tag: &[u8]) -> Option<&'a [u8]> {
     let mut start = 0;
     while start <= value.len() {
         let end = value[start..]

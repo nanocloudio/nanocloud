@@ -1,0 +1,66 @@
+name = "cmd_switch"
+version = "0.1.0"
+description = "A switch driven by MQTT commands: \"on\"/\"off\" sets an output (the pico2w LED) and reports the state"
+type = "Transformer"
+entry = "mod.rs"
+edition = "2021"
+hardware_targets = ["rp2350", "bcm2712", "linux"]
+
+# The example application of Acorn `docs/design/device-provisioning.md`
+# ("The customer's graph"), behind the `nanocloud_device` stack's exports:
+#
+#   dev.received ─▶ cmd     state ─▶ dev.publish     led ─▶ cyw43.led
+#
+# `cmd` takes what mqtt_client delivers from the board's subscription,
+# `[topic_len:u8][topic][payload]`; the topic is not read (the subscription
+# is the filter). A payload of `on` or `off` (case and surrounding
+# whitespace ignored) sets the switch; anything else is logged and ignored.
+# Every command, a repeated one too, is answered on `state` with a publish
+# frame `[topic_len:u8][topic][payload]` whose topic is `topic` (relative:
+# mqtt_client puts the board's provisioned prefix in front) and whose
+# payload is `on` or `off`. The broker keeps no state for it unless the
+# publish is retained, which mqtt_client's frame cannot yet ask for.
+#
+# `led` (optional) carries the FMP `on`/`off` messages the cyw43 driver's
+# `led` port takes (the Pico 2 W's LED is on the radio's GPIO 0). Unwired —
+# a Linux virtual board — the switch is its log line alone:
+#
+#   [switch] on
+#
+# Parameters:
+# | Tag | Name  | Type | Default | Description |
+# |-----|-------|------|---------|-------------|
+# | 1   | topic | str  | state   | The relative topic the state is published on |
+
+# in[0]: commands (mqtt_client.app_out, at most 192 bytes a frame).
+[[ports]]
+name = "cmd"
+direction = "input"
+content_type = "OctetStream"
+required = true
+buffer_size = 512
+accepts_record = 192
+
+# out[0]: the state, as a publish frame (mqtt_client.app_in).
+[[ports]]
+name = "state"
+direction = "output"
+content_type = "OctetStream"
+buffer_size = 256
+max_record = 68
+
+# out[1]: the LED, FMP `on`/`off` (cyw43.led).
+[[ports]]
+name = "led"
+index = 1
+direction = "output"
+content_type = "FmpMessage"
+buffer_size = 64
+max_record = 6
+
+[[resources]]
+requires_contract = "channel"
+access = "read"
+
+[observability]
+exempt = "example application — one log line and one publish per command"

@@ -41,7 +41,7 @@ curl -s -m 2 "http://127.0.0.1:$APP_PORT/" >/dev/null 2>&1 && { echo "FAIL: some
 D="$(mktemp -d /tmp/nc-podclock-XXXXXX)"
 chmod 755 "$D"
 STORE="$D/store"
-mkdir -p "$STORE" "$D/blobs" "$D/rootfs" "$D/owners"
+mkdir -p "$STORE" "$D/blobs" "$D/owners"
 nc_lattice_prepare "$STORE"
 . "$ROOT/scripts/support/workload-node.sh"
 RUNTIME_PID=""
@@ -126,14 +126,12 @@ m = json.dumps(manifest).encode()
 open(os.path.join(d, "manifest.json"), "wb").write(m)
 print("   nanocloud/srv:1 manifest sha256:" + hashlib.sha256(m).hexdigest()[:12] + "…")
 PY
-cp "$ROOT/packaging/debian/assemble-image.sh" "$D/assemble-image.sh"
-chmod 755 "$D/assemble-image.sh"
 wn_registry "$REG_PORT"
 
 echo "== 2. the operator's identity, a ready node-1 that advertises 127.0.0.1, the node's image config =="
 WN_NO_NODE=1 wn_seed_identity
 put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"addresses":[{"type":"InternalIP","address":"127.0.0.1"},{"type":"Hostname","address":"node-1"}],"conditions":[{"type":"Ready","status":"True"}]}}'
-put_text "/config/image" "script=$D/assemble-image.sh;rootfs=$D/rootfs;blobs=$D/blobs"
+put_text "/config/image" "rootfs=$D/rootfs"
 
 echo "== 3. render the node: the plane + the kubelet + its image plane + Endpoints, on one store scoped to node-1 =="
 nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"
@@ -167,6 +165,7 @@ iblocks, ipairs = parts(f"{root}/packaging/debian/fluxor-imagepull.yaml")
 img = "".join(iblocks)
 img = sub('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"', img)
 img = sub('dir: "/var/lib/nanocloud.io/image/blobs"', f'dir: "{blobs}"', img)
+img = sub('blobs: "/var/lib/nanocloud.io/image/blobs"', f'blobs: "{blobs}"', img)
 # The node keeps its own lease, as the render gives a node that runs Pods
 # (fluxor-worker.yaml `nl_self`/`nl_renew`). Without it the plane takes the
 # node out of service 30 s after it last saw the Node change.
@@ -237,9 +236,11 @@ put_text "/pods/default/clk" '{"apiVersion":"v1","kind":"Pod","metadata":{"name"
 
 echo "== 6. boot it, its clock unset =="
 T_BOOT="$(date +%s)"
+POLICY="$(nc_root_runtime_flags "$D")" || fail "the node's policy did not apply"
+# shellcheck disable=SC2086 # the flags are words
 sudo -n env -C "$STORE" LD_PRELOAD="$D/clk.so" NC_CLOCK_FILE="$D/clock" FLUXOR_SEAL_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
   FLUXOR_LOG=info "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" >"$D/run.log" 2>&1 &
+  --image "$D/node.img" $POLICY >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 nc_store_ready "$STORE" 90 || fail "the store never answered"
 pod() { nc_store_get "$STORE" /pods/default/clk; }

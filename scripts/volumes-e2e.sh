@@ -138,6 +138,10 @@ s = s.replace("    port: 7446\n", f"    port: {kagi}\n")
 s = s.replace('    device_key_label: "nanocloud/device"\n',
               f'    device_key_label: "nanocloud/device"\n    nbd_port_base: {nbd}\n    nbd_index_base: {idx}\n'
               '    clock_unchecked: 1\n')
+# The devices volume_host publishes on, from this run's index, declared node
+# volumes to the volume provider.
+s = s.replace('    node_volumes: "/dev/nbd0,/dev/nbd1,/dev/nbd2,/dev/nbd3"\n',
+              '    node_volumes: "' + ",".join(f"/dev/nbd{int(idx) + i}" for i in range(4)) + '"\n')
 mods, wiring = s.split("\nwiring:\n")
 # The driver's door into the store: MERGE rows, as an operator or the
 # scheduler would write them.
@@ -174,7 +178,8 @@ run_node() {
     PATH="/usr/sbin:/sbin:$PATH" HOME="$HOME" \
     "$(command -v fluxor)" run "$D/volumes.node.yaml" \
     --runtime-flag=--mount-root="$D/mnt" \
-    --runtime-flag=--proc-allow=blkid,mkfs,fsck,nbd-client,blockdev \
+    --runtime-flag=--tree-root="$D/trees" \
+    --runtime-flag=--service-user="$(id -u):$(id -g)" \
     >> "$D/node.log" 2>&1 < /dev/null &
   NODE_PID=$!
 }

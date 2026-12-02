@@ -40,25 +40,25 @@
 // The Endpoints' subsets group its first family's addresses by the ports
 // they resolved to, as upstream's repacking does, at most EPD_EP_MAX of
 // them (past it, upstream's `over-capacity: truncated` annotation).
-const EPD_US: u8 = 0x1f;
-const EPD_RS: u8 = 0x1e;
-const EPD_LABEL_SVC: &[u8] = b"kubernetes.io/service-name";
-const EPD_LABEL_SLICE: &[u8] = b"endpointslice.kubernetes.io/managed-by";
-const EPD_MANAGER_SLICE: &[u8] = b"endpointslice-controller.k8s.io";
-const EPD_LABEL_EP: &[u8] = b"endpoints.kubernetes.io/managed-by";
-const EPD_MANAGER_EP: &[u8] = b"endpoint-controller";
+pub const EPD_US: u8 = 0x1f;
+pub const EPD_RS: u8 = 0x1e;
+pub const EPD_LABEL_SVC: &[u8] = b"kubernetes.io/service-name";
+pub const EPD_LABEL_SLICE: &[u8] = b"endpointslice.kubernetes.io/managed-by";
+pub const EPD_MANAGER_SLICE: &[u8] = b"endpointslice-controller.k8s.io";
+pub const EPD_LABEL_EP: &[u8] = b"endpoints.kubernetes.io/managed-by";
+pub const EPD_MANAGER_EP: &[u8] = b"endpoint-controller";
 const EPD_LABEL_HEADLESS: &[u8] = b"service.kubernetes.io/headless";
 /// Service ports one render resolves (upstream allows more; a Service past
 /// this renders its first `EPD_PORTS`).
 const EPD_PORTS: usize = 16;
 /// Endpoints in one EndpointSlice (upstream's maxEndpointsPerSlice default).
-const EPD_SHARD: usize = 100;
+pub const EPD_SHARD: usize = 100;
 /// Addresses in one v1 Endpoints (upstream's maxCapacity); past it the
 /// document says it was truncated.
-const EPD_EP_MAX: usize = 1000;
+pub const EPD_EP_MAX: usize = 1000;
 /// Distinct (family, port set) groups of one Service a render cuts slices
 /// for; a Service with more is refused (logged), never silently cut.
-const EPD_GROUPS: usize = 16;
+pub const EPD_GROUPS: usize = 16;
 const EPD_ANN_OVER: &[u8] = b"endpoints.kubernetes.io/over-capacity";
 
 /// A bounded writer: every append past the end marks it overflowed, and the
@@ -70,7 +70,7 @@ struct EpdW<'a> {
 }
 
 impl EpdW<'_> {
-    fn s(&mut self, b: &[u8]) {
+    pub fn s(&mut self, b: &[u8]) {
         if self.over || self.n + b.len() > self.out.len() {
             self.over = true;
             return;
@@ -79,7 +79,7 @@ impl EpdW<'_> {
         self.n += b.len();
     }
     /// A JSON string of plain bytes (a name, an address), escaped.
-    fn q(&mut self, b: &[u8]) {
+    pub fn q(&mut self, b: &[u8]) {
         self.s(b"\"");
         for &c in b {
             match c {
@@ -91,7 +91,7 @@ impl EpdW<'_> {
         }
         self.s(b"\"");
     }
-    fn num(&mut self, v: u32) {
+    pub fn num(&mut self, v: u32) {
         let mut d = [0u8; 10];
         let mut i = d.len();
         let mut v = v;
@@ -105,7 +105,7 @@ impl EpdW<'_> {
         }
         self.s(&d[i..]);
     }
-    fn bool(&mut self, v: bool) {
+    pub fn bool(&mut self, v: bool) {
         if v {
             self.s(b"true");
         } else {
@@ -148,16 +148,16 @@ fn epd_str<'a>(b: &'a [u8], path: &[&[u8]]) -> Option<&'a [u8]> {
 fn epd_raw1<'a>(b: &'a [u8], k1: &[u8]) -> Option<&'a [u8]> {
     epd_raw(b, &[k1])
 }
-fn epd_raw2<'a>(b: &'a [u8], k1: &[u8], k2: &[u8]) -> Option<&'a [u8]> {
+pub fn epd_raw2<'a>(b: &'a [u8], k1: &[u8], k2: &[u8]) -> Option<&'a [u8]> {
     epd_raw(b, &[k1, k2])
 }
 fn epd_str1<'a>(b: &'a [u8], k1: &[u8]) -> Option<&'a [u8]> {
     epd_str(b, &[k1])
 }
-fn epd_str2<'a>(b: &'a [u8], k1: &[u8], k2: &[u8]) -> Option<&'a [u8]> {
+pub fn epd_str2<'a>(b: &'a [u8], k1: &[u8], k2: &[u8]) -> Option<&'a [u8]> {
     epd_str(b, &[k1, k2])
 }
-fn epd_str3<'a>(b: &'a [u8], k1: &[u8], k2: &[u8], k3: &[u8]) -> Option<&'a [u8]> {
+pub fn epd_str3<'a>(b: &'a [u8], k1: &[u8], k2: &[u8], k3: &[u8]) -> Option<&'a [u8]> {
     epd_str(b, &[k1, k2, k3])
 }
 
@@ -211,7 +211,7 @@ fn epd_members(obj: &[u8], mut f: impl FnMut(&[u8], &[u8])) {
 }
 
 /// One `;`-separated `name=value` of a flat row.
-fn epd_flat<'a>(row: &'a [u8], name: &[u8]) -> &'a [u8] {
+pub fn epd_flat<'a>(row: &'a [u8], name: &[u8]) -> &'a [u8] {
     for seg in row.split(|&c| c == b';') {
         if seg.len() > name.len() && seg.starts_with(name) && seg[name.len()] == b'=' {
             return &seg[name.len() + 1..];
@@ -222,7 +222,7 @@ fn epd_flat<'a>(row: &'a [u8], name: &[u8]) -> &'a [u8] {
 
 /// A Pod's named container ports, `<name>/<protocol>/<number>,…` (every
 /// container's), for a targetPort that names one. Answers the length.
-fn epd_pod_ports(pod: &[u8], out: &mut [u8]) -> usize {
+pub fn epd_pod_ports(pod: &[u8], out: &mut [u8]) -> usize {
     let mut w = EpdW {
         out,
         n: 0,
@@ -269,7 +269,7 @@ fn epd_pod_ports(pod: &[u8], out: &mut [u8]) -> usize {
 
 /// Whether any of the Service's ports names its targetPort (so the Pods must
 /// be read for their named ports).
-fn epd_named_target(svc: &[u8]) -> bool {
+pub fn epd_named_target(svc: &[u8]) -> bool {
     let Some(ps) = j_sub2(svc, b"spec", b"ports") else {
         return false;
     };
@@ -287,7 +287,7 @@ fn epd_named_target(svc: &[u8]) -> bool {
 
 /// The next row of the rows buffer at `at`: `(pod, flat row, named ports,
 /// other address, next)`.
-fn epd_row(rows: &[u8], at: usize) -> Option<(&[u8], &[u8], &[u8], &[u8], usize)> {
+pub fn epd_row(rows: &[u8], at: usize) -> Option<(&[u8], &[u8], &[u8], &[u8], usize)> {
     if at >= rows.len() {
         return None;
     }
@@ -301,12 +301,8 @@ fn epd_row(rows: &[u8], at: usize) -> Option<(&[u8], &[u8], &[u8], &[u8], usize)
     Some((pod, row, ports, alt, end + 1))
 }
 
-#[allow(
-    clippy::manual_contains,
-    reason = "contains() on a byte slice links memchr, which a PIC module cannot resolve"
-)]
 fn epd_is_v6(ip: &[u8]) -> bool {
-    ip.iter().any(|&c| c == b':')
+    fluxor_rt::has_byte(ip, b':')
 }
 
 /// The endpoint's address of the family `v6`: the row's own, else the
@@ -324,7 +320,7 @@ fn epd_addr<'a>(row: &'a [u8], alt: &'a [u8], v6: bool) -> &'a [u8] {
 
 /// The families the Service serves: `(first is IPv6, it serves both)` —
 /// spec.ipFamilies, else its clusterIP's family, else IPv4.
-fn epd_families(svc: &[u8]) -> (bool, bool) {
+pub fn epd_families(svc: &[u8]) -> (bool, bool) {
     if let Some(fams) = j_sub2(svc, b"spec", b"ipFamilies") {
         if let Some(first) = j_idx(fams, 0) {
             let v6 = jp_unq(first) == b"IPv6";
@@ -347,7 +343,7 @@ fn jp_unq(v: &[u8]) -> &[u8] {
 
 /// The Pod's `status.podIPs` member of the family the row's `ip` is NOT,
 /// into `out`: its length (0 for none).
-fn epd_pod_other_ip(pod: &[u8], row_ip: &[u8], out: &mut [u8]) -> usize {
+pub fn epd_pod_other_ip(pod: &[u8], row_ip: &[u8], out: &mut [u8]) -> usize {
     let Some(ips) = j_sub2(pod, b"status", b"podIPs") else {
         return 0;
     };
@@ -368,10 +364,10 @@ fn epd_pod_other_ip(pod: &[u8], row_ip: &[u8], out: &mut [u8]) -> usize {
 
 /// One resolved port: (name, protocol, number).
 #[derive(Clone, Copy)]
-struct EpdPort<'a> {
-    name: &'a [u8],
-    proto: &'a [u8],
-    num: u32,
+pub struct EpdPort<'a> {
+    pub name: &'a [u8],
+    pub proto: &'a [u8],
+    pub num: u32,
 }
 
 /// The Service's ports resolved for one endpoint (its Pod's named ports):
@@ -508,22 +504,22 @@ fn epd_headless(svc: &[u8]) -> bool {
     epd_str2(svc, b"spec", b"clusterIP") == Some(b"None")
 }
 
-fn epd_pnr(svc: &[u8]) -> bool {
+pub fn epd_pnr(svc: &[u8]) -> bool {
     epd_raw2(svc, b"spec", b"publishNotReadyAddresses") == Some(b"true")
 }
 
 /// One slice group: an address family and the ports its endpoints resolve
 /// to, its digest and how many endpoints it has.
 #[derive(Clone, Copy)]
-struct EpdGroup<'a> {
-    v6: bool,
-    ports: [EpdPort<'a>; EPD_PORTS],
-    n: usize,
-    hash: u32,
-    count: usize,
+pub struct EpdGroup<'a> {
+    pub v6: bool,
+    pub ports: [EpdPort<'a>; EPD_PORTS],
+    pub n: usize,
+    pub hash: u32,
+    pub count: usize,
 }
 
-fn epd_group_none<'a>() -> EpdGroup<'a> {
+pub fn epd_group_none<'a>() -> EpdGroup<'a> {
     EpdGroup {
         v6: false,
         ports: [EpdPort {
@@ -569,7 +565,7 @@ fn epd_hash(v6: bool, ports: &[EpdPort]) -> u32 {
 /// Count one row into the groups it belongs to — one per family the Service
 /// serves that the endpoint has an address of. False when a new group would
 /// not fit `EPD_GROUPS`.
-fn epd_group_add<'a>(
+pub fn epd_group_add<'a>(
     groups: &mut [EpdGroup<'a>; EPD_GROUPS],
     ng: &mut usize,
     svc: &'a [u8],
@@ -623,7 +619,7 @@ fn epd_group_add<'a>(
 /// The group whose first slice is named after the Service: of the Service's
 /// first family when it has any (else of any), the port set that resolves
 /// EVERY Service port before one that does not, then the lowest digest.
-fn epd_primary(groups: &[EpdGroup], svc: &[u8]) -> Option<usize> {
+pub fn epd_primary(groups: &[EpdGroup], svc: &[u8]) -> Option<usize> {
     let (first6, _) = epd_families(svc);
     let all = j_sub2(svc, b"spec", b"ports")
         .map(|ps| {
@@ -664,7 +660,7 @@ fn epd_shards(g: &EpdGroup) -> usize {
 /// The name of slice `k` of a group: the Service's own for the primary
 /// group's first, else `<svc>-<digest>[-<k>]`. Its length, or None past
 /// `out`.
-fn epd_slice_name(
+pub fn epd_slice_name(
     svc_name: &[u8],
     primary: bool,
     hash: u32,
@@ -705,7 +701,7 @@ fn epd_slice_name(
 
 /// Whether `name` is a slice the groups make for the Service `svc_name`
 /// (so a stale one, of a group gone or a shard past its count, is not).
-fn epd_slice_current(
+pub fn epd_slice_current(
     name: &[u8],
     svc_name: &[u8],
     groups: &[EpdGroup],
@@ -728,7 +724,14 @@ fn epd_slice_current(
 }
 
 /// Whether a row belongs to the group `(v6, want)`.
-fn epd_in_group(svc: &[u8], row: &[u8], pp: &[u8], alt: &[u8], v6: bool, want: &[EpdPort]) -> bool {
+pub fn epd_in_group(
+    svc: &[u8],
+    row: &[u8],
+    pp: &[u8],
+    alt: &[u8],
+    v6: bool,
+    want: &[EpdPort],
+) -> bool {
     if epd_addr(row, alt, v6).is_empty() {
         return false;
     }
@@ -747,9 +750,9 @@ fn epd_in_group(svc: &[u8], row: &[u8], pp: &[u8], alt: &[u8], v6: bool, want: &
 /// length, or None when it does not fit `out`.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the render's inputs, each read by the caller"
+    reason = "one EndpointSlice's render: the Service's identity, the slice's own name and family, the ports it serves, and its rows"
 )]
-fn epd_slice(
+pub fn epd_slice(
     svc: &[u8],
     ns: &[u8],
     svc_name: &[u8],
@@ -878,7 +881,7 @@ fn epd_ep_slot(state: &[u8], pnr: bool) -> u8 {
 }
 
 /// Whether a row is one of the Endpoints' (its first family's) addresses.
-fn epd_ep_listed(row: &[u8], alt: &[u8], v6: bool, pnr: bool) -> bool {
+pub fn epd_ep_listed(row: &[u8], alt: &[u8], v6: bool, pnr: bool) -> bool {
     epd_ep_slot(epd_flat(row, b"state"), pnr) != 0 && !epd_addr(row, alt, v6).is_empty()
 }
 
@@ -910,9 +913,9 @@ fn epd_address(w: &mut EpdW, ns: &[u8], pod: &[u8], ip: &[u8], row: &[u8]) {
 /// it does not fit `out`.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the render's inputs, each read by the caller"
+    reason = "the Endpoints object's render: the Service's identity, its rows and whether they were cut short"
 )]
-fn epd_endpoints(
+pub fn epd_endpoints(
     svc: &[u8],
     ns: &[u8],
     name: &[u8],
@@ -1069,12 +1072,12 @@ fn epd_endpoints(
 }
 
 /// Whether a stored document is this controller's: its `label` says `manager`.
-fn epd_managed(doc: &[u8], label: &[u8], manager: &[u8]) -> bool {
+pub fn epd_managed(doc: &[u8], label: &[u8], manager: &[u8]) -> bool {
     epd_str3(doc, b"metadata", b"labels", label) == Some(manager)
 }
 
 /// A uuid (v4 layout) from 16 random bytes, 36 characters.
-fn epd_uuid(r: &[u8; 16], out: &mut [u8; 36]) {
+pub fn epd_uuid(r: &[u8; 16], out: &mut [u8; 36]) {
     let hex = |v: u8| if v < 10 { b'0' + v } else { b'a' + v - 10 };
     let mut b = *r;
     b[6] = (b[6] & 0x0f) | 0x40;

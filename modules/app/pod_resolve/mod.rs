@@ -1,11 +1,6 @@
 //! A scheduled Pod's containers as the node's asks. See `manifest.toml` for
 //! the wire and `_shared/podres.rs` for what a container becomes.
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -16,23 +11,48 @@ use fluxor_rt::*;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
-const OBJ_HEAD: u32 = abi::registry::storage_object::HEAD;
 const OBJ_RANGE_GET: u32 = abi::registry::storage_object::RANGE_GET;
 const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
-const MAX_VALUE: usize = 4096;
 
-include!("../_shared/store.rs");
-include!("../_shared/json.rs");
-include!("../_shared/pathmod.rs");
-include!("../_shared/poddns.rs");
-include!("../_shared/podres.rs");
-include!("../_shared/moment.rs");
-include!("../_shared/podlive.rs");
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod pathmod {
+    use super::*;
+    include!("../_shared/pathmod.rs");
+}
+pub use pathmod::*;
+pub mod poddns {
+    use super::*;
+    include!("../_shared/poddns.rs");
+}
+pub use poddns::*;
+pub mod podres {
+    use super::*;
+    include!("../_shared/podres.rs");
+}
+pub use podres::*;
+pub mod moment {
+    use super::*;
+    include!("../_shared/moment.rs");
+}
+pub use moment::*;
+pub mod podlive {
+    use super::*;
+    include!("../_shared/podlive.rs");
+}
+pub use podlive::*;
 
-const CHAN_EINVAL: i32 = -22;
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
 /// One input record (a store_source record of a Pod).
@@ -199,10 +219,6 @@ impl PrWorld for StoreWorld<'_> {
 }
 
 fluxor_rt::module_facts! { state: State }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
@@ -750,7 +766,7 @@ unsafe fn take(sys: &SyscallTable, chan: i32, out: &mut [u8; REC]) -> Option<usi
         return None;
     }
     let pk = (sys.channel_peek)(chan, out.as_mut_ptr(), REC);
-    let n = if pk == CHAN_EINVAL {
+    let n = if pk == answer::INVALID {
         (sys.channel_read)(chan, out.as_mut_ptr(), REC)
     } else if pk <= 0 {
         return None;

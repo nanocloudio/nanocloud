@@ -6,11 +6,6 @@
 //! queries forwarded upstream.
 
 #![no_std]
-#![allow(
-    dead_code,
-    reason = "mounts shared cores (modules/app/_shared, kagi-common, wire sources) whole and \
-              uses a subset of each"
-)]
 
 use core::ffi::c_void;
 
@@ -19,8 +14,16 @@ use fluxor_abi as abi;
 
 use fluxor_rt::datagram_endpoint::*;
 use fluxor_rt::*;
-include!("../_shared/json.rs");
-include!("../_shared/store.rs");
+pub mod json {
+    include!("../_shared/json.rs");
+}
+pub use json::*;
+pub mod store {
+    use super::*;
+    include!("../_shared/store.rs");
+}
+pub use store::write;
+pub use store::*;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
@@ -29,7 +32,6 @@ const OBJ_DELETE: u32 = abi::registry::storage_object::DELETE;
 const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
-const MAX_VALUE: usize = 2048;
 
 const MAX_PARAM: usize = 64;
 /// Where this resolver's address is kept for the Pods' resolv.conf.
@@ -49,7 +51,7 @@ const DNS_HDR: usize = 12;
 const NET_BUF: usize = NET_IN_ACCEPTS_RECORD;
 /// A Service object, read whole.
 const DOC_MAX: usize = 16 * 1024;
-/// Queries held while the store answers EAGAIN.
+/// Queries held while the store answers RETRY.
 const HELD: usize = 8;
 /// Queries forwarded upstream and not yet answered.
 const FWD: usize = 16;
@@ -588,10 +590,6 @@ const ROW_MAX: usize = 512;
 /// Not the endpoints chain's `/endpoint-lists/` fold: that is ONE value of
 /// every row joined, which a store_source list builds into one record and
 /// cuts past about a hundred rows — the backends past the cut never resolved.
-#[allow(
-    clippy::manual_contains,
-    reason = "`<[u8]>::contains` lowers to memchr, which the PIC link cannot resolve"
-)]
 unsafe fn backends(s: &mut State, svc: &[u8], ns: &[u8], want: Option<u32>) -> Lookup {
     let sys = &*s.syscalls;
     let mut prefix = [0u8; MAX_KEY];
@@ -612,7 +610,7 @@ unsafe fn backends(s: &mut State, svc: &[u8], ns: &[u8], want: Option<u32>) -> L
         let kl = one.len().min(MAX_KEY);
         kb[..kl].copy_from_slice(&one[..kl]);
         let pod = kb.get(pl..kl).unwrap_or(&[]);
-        if pod.is_empty() || pod.iter().any(|&c| c == b'/') {
+        if pod.is_empty() || fluxor_rt::has_byte(pod, b'/') {
             continue;
         }
         let Some(n) = get_value(&store, &kb[..kl], &mut row) else {
@@ -666,10 +664,8 @@ unsafe fn reply(s: &mut State, ip: u32, port: u16, len: usize) {
     let sent = s.server.send_to(
         sys,
         s.net_out,
-        ip,
-        port,
-        s.out.as_ptr(),
-        len,
+        DgPeer::V4 { ip, port },
+        &s.out[..len],
         s.net_buf.as_mut_ptr(),
         NET_BUF,
     );
@@ -715,10 +711,11 @@ unsafe fn forward(s: &mut State, ip: u32, port: u16, pkt: &[u8], qend: usize) {
     let sent = s.upstream_ep.send_to(
         sys,
         s.net_out,
-        s.upstream,
-        s.upstream_port,
-        s.out.as_ptr(),
-        len,
+        DgPeer::V4 {
+            ip: s.upstream,
+            port: s.upstream_port,
+        },
+        &s.out[..len],
         s.net_buf.as_mut_ptr(),
         NET_BUF,
     );
@@ -981,9 +978,8 @@ enum Ensured {
     Done,
     /// Not decided yet: asked again next step, byte-identical.
     Wait,
-    /// Create-only and the key exists with another value: its length (in
-    /// the caller's scratch, `cur`).
-    Taken(usize),
+    /// Create-only and the key exists with another value.
+    Taken,
     /// Refused for good.
     Failed,
 }
@@ -1005,7 +1001,7 @@ unsafe fn ensure(store: &Store, key: &[u8], val: &[u8], create: bool) -> Ensured
             return Ensured::Done;
         }
         if create {
-            return Ensured::Taken(n);
+            return Ensured::Taken;
         }
     }
     let a = if create {
@@ -1018,7 +1014,7 @@ unsafe fn ensure(store: &Store, key: &[u8], val: &[u8], create: bool) -> Ensured
         WriteAnswer::Decided(rc) if not_yet(rc) => Ensured::Wait,
         WriteAnswer::Decided(0) => Ensured::Done,
         // Lost to a writer between the read and the create: read again.
-        WriteAnswer::Decided(ERR_EEXIST) => Ensured::Wait,
+        WriteAnswer::Decided(answer::EXISTS) => Ensured::Wait,
         WriteAnswer::Decided(_) => Ensured::Failed,
     }
 }
@@ -1133,15 +1129,15 @@ unsafe fn publish(s: &mut State, sys: &SyscallTable) {
         }
     }
     let answer = if s.publish == PUB_CHECK {
-        Ensured::Taken(0)
+        Ensured::Taken
     } else {
         ensure(&store, k, v, create)
     };
     match answer {
         Ensured::Wait => {}
         Ensured::Done => s.publish += 1,
-        Ensured::Taken(_) if s.publish == PUB_NS => s.publish += 1,
-        Ensured::Taken(_) => {
+        Ensured::Taken if s.publish == PUB_NS => s.publish += 1,
+        Ensured::Taken => {
             // The ClusterIP is another Service's: Pods are given this
             // resolver's own address instead, and the gap is said.
             let m = b"[cluster_dns] ERROR service_ip is claimed by another Service - kube-dns is NOT published; Pods name the resolver's own address";
@@ -1165,10 +1161,6 @@ fluxor_rt::module_facts! {
     state: State,
     records: [in 0 NET_IN_ACCEPTS_RECORD = abi::contracts::net::datagram::TRANSPORT_RECORD_MAX, out 0 NET_OUT_MAX_RECORD = DNS_MAX + 64],
 }
-
-#[no_mangle]
-#[link_section = ".text.module_init"]
-pub extern "C" fn module_init(_syscalls: *const c_void) {}
 
 /// # Safety
 /// Kernel module-ABI entry point: `state`/`syscalls` are the loader-owned
@@ -1298,7 +1290,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 };
                 match ensure(&store, CLUSTER_DNS_KEY, v.get(..vl).unwrap_or(&[]), false) {
                     Ensured::Wait => {}
-                    Ensured::Done | Ensured::Taken(_) => s.address_owed = 0,
+                    Ensured::Done | Ensured::Taken => s.address_owed = 0,
                     Ensured::Failed => {
                         let m = b"[cluster_dns] ERROR the store refused /cluster-dns - this resolver's address is NOT published";
                         dev_log(sys, 1, m.as_ptr(), m.len());
@@ -1333,13 +1325,18 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             };
             did = true;
             match ev {
-                DgEvent::Bound { ep_id, local_port } => {
-                    if local_port == s.port && !s.server.is_ready() {
-                        s.server.on_bound(ep_id);
+                DgEvent::Bound {
+                    ep_id,
+                    local_port,
+                    requester_tag,
+                } => {
+                    // The server's bind names its port; the upstream's is
+                    // ephemeral. Each endpoint says whether the bind is its.
+                    if s.server.on_bound(ep_id, local_port, requester_tag) {
                         let m = b"[cluster_dns] serving";
                         dev_log(sys, 3, m.as_ptr(), m.len());
-                    } else if s.server.is_ready() && !s.server.owns(ep_id) {
-                        s.upstream_ep.on_bound(ep_id);
+                    } else {
+                        s.upstream_ep.on_bound(ep_id, local_port, requester_tag);
                     }
                 }
                 DgEvent::Rx {
@@ -1363,17 +1360,24 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                         relay(s, src_ip, src_port, &pkt[..len]);
                     }
                 }
-                DgEvent::Err { .. } => {
+                DgEvent::Err {
+                    ep_id,
+                    requester_tag,
+                    ..
+                } => {
                     // A bind refused (the port held, or not ours to take):
-                    // the endpoint waiting on it backs off and asks again —
-                    // said once, so a node whose :53 is taken is not silent.
-                    if !s.server.is_ready() && s.refused_said == 0 {
-                        s.refused_said = 1;
-                        let m = b"[cluster_dns] port refused (held, or not this process's to bind); asking again";
-                        dev_log(sys, 1, m.as_ptr(), m.len());
+                    // the endpoint whose bind it is backs off and asks again —
+                    // the server's said once, so a node whose :53 is taken is
+                    // not silent.
+                    if s.server.on_error(sys, ep_id, requester_tag) {
+                        if s.refused_said == 0 {
+                            s.refused_said = 1;
+                            let m = b"[cluster_dns] port refused (held, or not this process's to bind); asking again";
+                            dev_log(sys, 1, m.as_ptr(), m.len());
+                        }
+                    } else {
+                        s.upstream_ep.on_error(sys, ep_id, requester_tag);
                     }
-                    s.server.on_error(sys);
-                    s.upstream_ep.on_error(sys);
                 }
                 DgEvent::Closed { .. } => {}
             }
