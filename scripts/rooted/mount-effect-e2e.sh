@@ -10,13 +10,13 @@
 #   unmounted twice (nothing the second time); a source that is no block device refused; and, unprivileged,
 #   nothing runs (priv 0).
 #
-#   ./scripts/mount-effect-e2e.sh     (KEEP=1 keeps the work directory)
+#   ./scripts/rooted/mount-effect-e2e.sh     (KEEP=1 keeps the work directory)
 #
 # Needs passwordless sudo, losetup and mkfs.ext4; without them it skips, and
 # NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 
 skip() {

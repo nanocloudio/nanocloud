@@ -57,10 +57,10 @@
 #              `--force --grace-period=0` removes a Terminating one and
 #              kills it at once
 #
-# Needs passwordless sudo: the node runs as root, as the deb's service does.
+# Needs passwordless sudo: the node runs as root, as a `rooted` node's service does.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PORT=7471
 REG_PORT=5411
 

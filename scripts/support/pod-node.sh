@@ -1,8 +1,8 @@
 # A node in the shape a deb node runs — the control plane, its kubelet's
 # chains (fluxor-podlifecycle.yaml, whole) and its image plane
 # (fluxor-imagepull.yaml) on one store scoped to node-1 — for the E2Es that
-# run Pods of OCI images through the API (scripts/pod-spec-e2e.sh,
-# scripts/pod-volumes-e2e.sh). The controllers a Pod does not need (Job,
+# run Pods of OCI images through the API (scripts/rooted/pod-spec-e2e.sh,
+# scripts/rooted/pod-volumes-e2e.sh). The controllers a Pod does not need (Job,
 # CronJob, HPA, DaemonSet status, quota, disruption budgets, taints,
 # snapshots, devices, Pod IPAM, namespace teardown, the ownerRef cascade:
 # PN_DROP, name prefixes) are left out of the render, so the graph stays

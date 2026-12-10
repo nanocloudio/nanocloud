@@ -120,7 +120,7 @@ PY
 
 run_graph() { # run_graph <seconds> <logname>
   FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout "$1" "$FLUXOR_RUNTIME" \
-    --image "$D/node.img" $(nc_node_roots "$D") >"$D/$2" 2>&1 || true
+    --image "$D/node.img" $(nc_node_roots "$D") --allow-null-sandboxes >"$D/$2" 2>&1 || true
 }
 
 FULL=0

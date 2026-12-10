@@ -85,7 +85,8 @@ DEC_RC="$(nc_decision "$D/hpa.plan" rc)"
 DEC_AP="$(nc_decision "$D/hpa.plan" ap)"
 DEC_SP="$(nc_decision "$ROOT/scripts/support/hpa_synth.plan" sy_put)"
 DEC_SA="$(nc_decision "$ROOT/scripts/support/hpa_synth.plan" sy_adv)"
-AGG="$(bash "$ROOT/scripts/hpa-agg.sh" "$WIN" "$STEP")"
+[ -n "$DEC_SP" ] && [ -n "$DEC_SA" ] || { echo "FAIL: the synthetic metric's decisions did not compile (the chronicle applet's error is above)"; exit 1; }
+AGG="$(bash "$ROOT/scripts/hpa-agg.sh" "$WIN" "$STEP")" || { echo "FAIL: the stabilisation window did not assemble"; exit 1; }
 for v in "$DEC_RD" "$DEC_MT" "$DEC_RC" "$DEC_AP" "$DEC_SP" "$DEC_SA" "$AGG"; do
   [ -n "$v" ] || { echo "FAIL: a param did not compile"; exit 1; }
 done

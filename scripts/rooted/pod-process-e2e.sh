@@ -30,12 +30,12 @@
 #            memory.max) and ephemeral-storage becomes its owner's storage
 #            cap (the runtime's admission line)
 #
-# Needs passwordless sudo: the node runs as root, as the deb's service does
+# Needs passwordless sudo: the node runs as root, as a `rooted` node's service does
 # (pivot_root, setuid, cgroups). Without it the suite skips, and
 # NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PORT=7463
 REG_PORT=5397
 

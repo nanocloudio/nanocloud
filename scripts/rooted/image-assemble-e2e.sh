@@ -17,10 +17,10 @@
 #      layers are dropped and fetched again (image_heal.plan), and the Pod
 #      runs from the re-fetched, verified layer
 #
-# Needs passwordless sudo: the runtime runs as root, as the node does.
+# Needs passwordless sudo: the runtime runs as root, as a `rooted` node does.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 PORT=5396
 
@@ -80,7 +80,7 @@ echo "== 2. the tree root is open to others: the assembly fails, the Pod is told
 # Made here, not by the spawner (which leaves an operator's as it is), the
 # provider's but searchable by every user: no tree is built under it.
 sudo -n mkdir -m 0755 "$D/rootfs"
-sudo -n chown fluxor-provider:fluxor-provider "$D/rootfs"
+sudo -n chown nanocloud-provider:nanocloud-provider "$D/rootfs"
 ip_put "/config/image" "rootfs=$D/rootfs"
 ip_put "/pod-specs/u-asm" "image=app:v1;pull=IfNotPresent;pod=default/asm;iso=1;desired=running;restart=never"
 ip_boot

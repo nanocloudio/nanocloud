@@ -21,8 +21,8 @@
 # store), detached, and attached again with the file intact; Loam's bodies
 # hold none of it in the clear.
 #
-#   ./scripts/volumes-two-node-e2e.sh     (KEEP=1 keeps the work directory)
-#   NODE_HOST=<user>@<host> ./scripts/volumes-two-node-e2e.sh
+#   ./scripts/rooted/volumes-two-node-e2e.sh     (KEEP=1 keeps the work directory)
+#   NODE_HOST=<user>@<host> ./scripts/rooted/volumes-two-node-e2e.sh
 #
 # With NODE_HOST, node-a runs on that machine (over ssh, its work directory
 # at the same path there), and the plane, Loam and Kagi answer it on this
@@ -34,7 +34,7 @@
 # NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
 . "$ROOT/scripts/support/loam-admin.sh"

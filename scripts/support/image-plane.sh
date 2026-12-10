@@ -198,7 +198,7 @@ ip_layer() {
 # registry in the clear) with the kubelet's image resolution (the pi_*
 # chain, fluxor-podlifecycle.yaml) — and, with `sandbox`, the container
 # runtime and the pod chain that runs what is resolved (as
-# scripts/image-run-e2e.sh composes it).
+# scripts/rooted/image-run-e2e.sh composes it).
 ip_graph() {
   python3 - "$ROOT" "$@" <<'PY'
 import os, re, subprocess, sys

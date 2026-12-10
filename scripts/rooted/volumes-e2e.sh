@@ -20,17 +20,19 @@
 #   again      attached afresh — a new recipient, a new release — and the
 #              file reads back
 #
-#   ./scripts/volumes-e2e.sh     (KEEP=1 keeps the work directory)
+#   ./scripts/rooted/volumes-e2e.sh     (KEEP=1 keeps the work directory)
 #
 # Needs passwordless sudo (mount, NBD), nbd-client, mkfs.ext4, the nbd kernel
 # module and loam's `loam-admin` package pinned (`fluxor update`). Without them
 # it skips; NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GRAPH="$ROOT/packaging/debian/fluxor-volumes.yaml"
 . "$ROOT/scripts/fluxor-env.sh"
 . "$ROOT/scripts/support/loam-admin.sh"
+# A rooted node: its accounts must exist (nc_node_users says how).
+nc_node_users || { echo "FAIL: no node accounts"; exit 1; }
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 
 skip() {
@@ -179,7 +181,7 @@ run_node() {
     "$(command -v fluxor)" run "$D/volumes.node.yaml" \
     --runtime-flag=--mount-root="$D/mnt" \
     --runtime-flag=--tree-root="$D/trees" \
-    --runtime-flag=--service-user="$(id -u):$(id -g)" \
+    $(nc_rooted_identity_flags | sed 's/--/--runtime-flag=--/g') \
     >> "$D/node.log" 2>&1 < /dev/null &
   NODE_PID=$!
 }

@@ -50,6 +50,8 @@ pub const BACKOFF_FIRST_MS: u32 = 2_000;
 pub const BACKOFF_MAX_MS: u32 = 300_000;
 /// Between attempts once the API has said this board cannot be adopted.
 pub const REFUSED_RETRY_MS: u32 = 600_000;
+/// Between dials while the stream provider answers them `RETRY`.
+pub const DEFERRED_RETRY_MS: u32 = 1_000;
 
 /// The request the sequence is on.
 pub const STEP_REENROLL: u8 = 0;
@@ -68,6 +70,11 @@ pub enum Outcome {
     Refused(Why),
     /// A transient failure; retry after the backoff.
     Backoff(Why),
+    /// The stream provider answered the dial `RETRY`: it cannot open the
+    /// connection yet (no trusted clock, no certificate of its own). No
+    /// request went out, so the step and the backoff stay as they are;
+    /// dial again after `DEFERRED_RETRY_MS`.
+    Deferred,
 }
 
 /// Why an attempt did not produce a certificate, for the log.
@@ -93,6 +100,8 @@ pub enum Why {
     NoCertificate,
     /// The connection failed, closed early, or the answer did not parse.
     Transport,
+    /// The stream provider is not ready to dial.
+    NotReady,
 }
 
 /// The enrollment state: configuration, the CSR in hand and where the
@@ -348,6 +357,11 @@ impl Enroll {
         self.backoff(Why::Transport)
     }
 
+    /// The stream provider answered the dial `RETRY`.
+    pub fn deferred(&mut self) -> Outcome {
+        Outcome::Deferred
+    }
+
     fn refused(&mut self, why: Why) -> Outcome {
         self.step = STEP_REENROLL;
         self.backoff_ms = BACKOFF_FIRST_MS;
@@ -366,6 +380,7 @@ impl Enroll {
         match o {
             Outcome::Certified(_) | Outcome::Next => None,
             Outcome::Refused(_) => Some(REFUSED_RETRY_MS),
+            Outcome::Deferred => Some(DEFERRED_RETRY_MS),
             Outcome::Backoff(_) => {
                 let d = self.backoff_ms;
                 self.backoff_ms = d.saturating_mul(2).min(BACKOFF_MAX_MS);
@@ -374,13 +389,18 @@ impl Enroll {
         }
     }
 
-    /// Whether `o` should be logged: a refusal once until something
-    /// changes, every other outcome always.
+    /// Whether `o` should be logged: a refusal or a deferral once until
+    /// something changes, every other outcome always.
     pub fn should_say(&mut self, o: Outcome) -> bool {
         match o {
             Outcome::Refused(w) => {
                 let first = self.said != Some(w);
                 self.said = Some(w);
+                first
+            }
+            Outcome::Deferred => {
+                let first = self.said != Some(Why::NotReady);
+                self.said = Some(Why::NotReady);
                 first
             }
             _ => true,

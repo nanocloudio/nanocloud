@@ -175,7 +175,7 @@ start() { # start <replica>: its vault sealed under its own device key
   local seal="SEAL_$1"
   mkdir -p "$D/$1/vault"
   env -C "$D/$1" FLUXOR_SEAL_KEY="${!seal}" FLUXOR_LOG="${NC_LOG:-warn}" \
-    "$FLUXOR_RUNTIME" --image "$D/$1/node.img" $(nc_node_roots "$D/$1") >>"$D/$1/run.log" 2>&1 &
+    "$FLUXOR_RUNTIME" --image "$D/$1/node.img" $(nc_node_roots "$D/$1") --allow-null-sandboxes >>"$D/$1/run.log" 2>&1 &
   PID[$1]=$!
 }
 wait_for() { # wait_for <seconds> <what> <cmd...>

@@ -625,7 +625,7 @@ store_put "/pod-probes/pod-fail" "rp_cmd=/bin/false;rp_period=1;rp_timeout=2;rp_
 
 echo "== 3. run the pipeline (sandbox launch + probe cadence ~1s) =="
 FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 10 "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" $(nc_node_roots "$D") >"$D/run.log" 2>&1 || true
+  --image "$D/node.img" $(nc_node_roots "$D") --allow-null-sandboxes >"$D/run.log" 2>&1 || true
 
 echo "== 4. the probe chain produced a REAL readiness flip on web-ready =="
 PR="$(store_last /probe-status/pod-ready)"

@@ -61,6 +61,11 @@ targets = ["bcm2712", "rp2350"]
 # standalone. The shared no_std cores (`modules/app/_shared/`) are also tested
 # on the host: `tests/harness` (shadow-tracked) mounts them, and `fluxor ci`'s
 # `cargo-test (harness)` phase runs it.
+#
+# The E2Es that start a node as root (a `rooted` node: passwordless sudo and
+# the nanocloud-provider and nanocloud-secret accounts) live in
+# `scripts/rooted/`, which this glob does not reach: the gate needs neither.
+# `scripts/rooted/run.sh` runs them on demand (scripts/rooted/README.md).
 scripts = ["scripts/*-e2e.sh"]
 
 [ci.hygiene]

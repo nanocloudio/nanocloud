@@ -28,14 +28,13 @@
 # PASS = pod reaches Succeeded and /sandbox-logs/ carries the binary's output,
 # with the whiteout applied in the assembled rootfs.
 #
-# Needs passwordless sudo: the RUNTIME is started as root, exactly as the
-# production node service starts it, so its spawner can give the workload
-# provider its privileges, and the node users (`sudo make node-users` in
-# fluxor). Without it the suite skips, and NANOCLOUD_REQUIRE_E2E=1 makes
+# Needs passwordless sudo: the RUNTIME is started as root, as a `rooted`
+# node's service starts it, so its spawner can give the workload provider
+# its privileges, and the `rooted` node's accounts (nc_node_users says how). Without it the suite skips, and NANOCLOUD_REQUIRE_E2E=1 makes
 # that a failure.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 PORT=5392
 

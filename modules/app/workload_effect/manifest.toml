@@ -182,6 +182,31 @@ hardware_targets = ["linux"]
 # Param `blobs`: the node's blob cache (the directory a pulled image's layers
 # land in, named by sha256). Without it a pack CREATE fails -22. A path past 96
 # bytes refuses the module at construction, with a log line saying so.
+# Params `cluster_cidr` (default 10.244.0.0/16) and `service_cidr` (default
+# 10.96.0.0/16): the cluster's Pod and Service ranges, as node_routes is given
+# them; one that is not <a.b.c.d>/<n> refuses the module at construction.
+# Param `provider_uid` (u32, default 0): the workload provider's uid on a
+# `rooted` node (the packaging's provider account). A host process that
+# shares the node's namespaces (not isolated: no `iso`, no address of its
+# own) and runs as that uid fails -13, said in a log line naming isolation
+# as the remedy: the provider's identity is the node's. Only a numeric user
+# is compared; a user named in the image's passwd is the provider's to
+# resolve, and it refuses its own uid itself. 0 checks nothing. A `user`
+# node needs none: its workloads' ids lie in the node namespace's 0..65535
+# and the node is 65536.
+#
+# A host process's admission, at CREATE, from its Pod's node record
+# (/pod-specs/<id>: `netd`, `hostnet`, `ctr`) and the node's privilege mode
+# (`host_process::caps::ROOTED`, clear on a `user` node). Its network
+# declarations (`netd=`, the host-process source's net part, hex) are the
+# source's `SRC_NET` part, realized by the workload provider in the
+# workload's own network namespace before it starts. On a `user` node a
+# `capabilities.add` of NET_ADMIN, NET_RAW, SYS_ADMIN or MKNOD and a
+# hostNetwork Pod fail -95, each said naming the declaration that replaces it
+# (network.nanocloud.io/<container>). In either mode declarations fail -22
+# without an address of the workload's own (8) or when a declared prefix
+# overlaps `cluster_cidr` or `service_cidr`, and -95 where the provider does
+# not realize them (`host_process::caps::NET`).
 timer_class = "agnostic"
 # The Pod's workload (CREATE through DESTROY, SIGNAL, WAIT), and what the
 # workload provider realizes of a host process (`host_process` CAPS). Its

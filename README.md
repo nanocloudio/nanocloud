@@ -149,6 +149,42 @@ free space.
 `/usr/bin/nanocloud` is a busybox-style symlink to `fluxor`, so `nanocloud <cmd>`
 dispatches the `nanocloud_cli` applet.
 
+### Privilege profiles
+
+A node runs in one of two profiles, chosen in
+`/etc/nanocloud.io/cluster.env` as `NANOCLOUD_PRIVILEGE`:
+
+- **`user`** (the default on a fresh install): one system account,
+  `nanocloud`, with no login and no home, and the node never runs as root.
+  The runtime, the host providers and the secret holders all run as it;
+  workloads take their ids from its subuid and subgid range (one slice of
+  65536, through newuidmap and newgidmap) and are confined by user
+  namespaces. Its one capability is `CAP_NET_BIND_SERVICE`, for ingress on
+  low ports. Every directory the node uses is its own. **The runtime and the
+  secret holders share one uid**, separated only by the holders being
+  non-dumpable and running from an unreadable copy: this suits a
+  single-operator node, not a multi-tenant one. Workloads may not add
+  `NET_ADMIN`, `NET_RAW`, `MKNOD` or `SYS_ADMIN`, and block-device volumes
+  are refused.
+- **`rooted`**: the service starts as root, and the runtime splits root at
+  once across three accounts: `nanocloud` (the runtime), `nanocloud-provider`
+  (the net, volume and workload providers, holding the workload id range of
+  64 slices from 2000000) and `nanocloud-secret` (the secret holders). For
+  multi-tenant nodes, and for line-rate networking, the host's network and
+  block-device volumes.
+
+To change profile, edit `NANOCLOUD_PRIVILEGE` and run
+`sudo dpkg-reconfigure nanocloud`: it creates the profile's accounts, links
+its unit drop-in (`/usr/lib/nanocloud/privilege-<profile>.conf`, as
+`/etc/systemd/system/nanocloud.service.d/privilege.conf`), hands the state
+under `/var/lib/nanocloud.io` to the profile's accounts (the node stopped
+meanwhile) and restarts the node. The unit refuses to start as an identity
+the file does not name. A node installed before the profiles existed (with
+the `fluxor`, `fluxor-provider` and `fluxor-secret` accounts) upgrades to
+`rooted`, so its isolation is not weakened silently: its state and its id
+range move to the `nanocloud*` accounts, and the old accounts are removed on
+purge.
+
 ## A cluster
 
 A worker joins the control plane's store as a learner. On the worker, set
@@ -376,7 +412,8 @@ and what is not yet:
   on every node outside the places the node's workload provider mounts
   from: the mount root, `/var/lib/nanocloud.io/mounts`, and the tree root
   the image trees are built under, `/var/lib/nanocloud.io/image/trees` —
-  the runtime's `--mount-root` and `--tree-root` in nanocloud.service; any
+  the runtime's `--mount-root` and `--tree-root` in the privilege profile's
+  ExecStart (`packaging/debian/privilege-*.conf`); any
   other path fails the container's start). With
   the Pod's `fsGroup` an emptyDir, a claim it may write (under the node's
   mount root) and the projected files are group-owned by it
@@ -672,7 +709,12 @@ make test      # fluxor test    — run scripts/*-e2e.sh against the built modul
 make lint      # fluxor lint    — the source-tree hygiene suite
 make ci        # fluxor ci      — lint + strict build + the full E2E gate
 make publish   # fluxor publish
+scripts/rooted/run.sh   # the E2Es that need a node started as root (on demand)
 ```
+
+`make test` and `make ci` need no sudo and no system accounts. The E2Es that
+start a `rooted` node live in `scripts/rooted/`, outside the gate's glob, and
+run on a host set up for them (`scripts/rooted/README.md`).
 
 Each lifecycle target delegates to its `fluxor` verb, which reads this
 project's shape from `fluxor.toml`. There is no cargo crate: the modules are
@@ -695,6 +737,7 @@ modules/app/_shared/            include-only helpers (JSON, store ops, fields)
 modules/app/_chronicle/         controller rules compiled to Chronicle params
 packaging/debian/               the graphs and package sources the .deb ships
 scripts/*-e2e.sh                live graph E2Es — the behaviour gate
+scripts/rooted/*-e2e.sh         E2Es of a node started as root (on demand)
 ```
 
 ## Contributing

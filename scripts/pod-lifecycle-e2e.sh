@@ -95,7 +95,7 @@ store_put "/pod-specs/pod-slp" "cmd=/bin/sleep 30;desired=running"
 
 echo "== 3. run the pipeline (pod_lifecycle -> the sandbox runtime -> oci) =="
 FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 4 "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" $(nc_node_roots "$D") >"$D/run.log" 2>&1 || true
+  --image "$D/node.img" $(nc_node_roots "$D") --allow-null-sandboxes >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify the lifecycle + restart-policy decisions =="
 SB="$(store_last /sandbox-status/pod1)"
@@ -152,7 +152,7 @@ store_put "/sandbox-boot-of/pod-stale" "a-boot-before-this-one"
 # the same chain as pod-slp's, and a wait that covered only one left the
 # other to a race.
 FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 120 "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" $(nc_node_roots "$D") >"$D/run2.log" 2>&1 &
+  --image "$D/node.img" $(nc_node_roots "$D") --allow-null-sandboxes >"$D/run2.log" 2>&1 &
 RUN2=$!
 settled() { # every assertion step 6 makes, as a predicate
   local uid
@@ -259,7 +259,7 @@ nc_build_workload "$ROOT" "$D/live.yaml" "$D/live.img" "$D" >/dev/null \
   || fail "the graph with the driver's channel did not build"
 store_put "/pod-specs/pod-grace" "cmd=/bin/sleep 30;desired=running;grace=5"
 FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 120 "$FLUXOR_RUNTIME" \
-  --image "$D/live.img" $(nc_node_roots "$D") >"$D/run3.log" 2>&1 &
+  --image "$D/live.img" $(nc_node_roots "$D") --allow-null-sandboxes >"$D/run3.log" 2>&1 &
 RUN3=$!
 for _ in $(seq 150); do
   case "$(store_last /pod-lifecycle-status/pod-grace)" in phase=Running*) break ;; esac

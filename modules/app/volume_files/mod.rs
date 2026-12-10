@@ -37,6 +37,10 @@ pub mod poddns {
     include!("../_shared/poddns.rs");
 }
 pub use poddns::*;
+pub mod netdecl {
+    include!("../_shared/netdecl.rs");
+}
+pub use netdecl::*;
 pub mod podres {
     use super::*;
     include!("../_shared/podres.rs");
@@ -317,6 +321,12 @@ struct Vol<'a> {
     /// A memory-backed emptyDir's bound in bytes (`@m`); 0 the runtime's
     /// default.
     size: u64,
+    /// A rendered file's (`@f`): its source's key, whether its source is a
+    /// Secret, whether it is a template, and the name it is written under.
+    key: &'a [u8],
+    secret: bool,
+    template: bool,
+    file: &'a [u8],
 }
 
 fn seg(s: &[u8], n: usize) -> &[u8] {
@@ -400,6 +410,10 @@ fn parse_vol<'a>(spec: &'a [u8], id: &'a [u8]) -> Option<Vol<'a>> {
         group: None,
         on_mismatch: false,
         size: 0,
+        key: &[],
+        secret: false,
+        template: false,
+        file: &[],
     };
     match kind {
         // A memory-backed emptyDir: `@m/<vol>/<bytes>[/<gid>/<a|r>]`.
@@ -475,6 +489,48 @@ fn parse_vol<'a>(spec: &'a [u8], id: &'a [u8]) -> Option<Vol<'a>> {
                 ..bare
             })
         }
+        // A rendered file:
+        // `@f/<vol>/<ns>/<mode>/<gid>/<t>/<c|s>/<name>/<key>/<optional>/<file>`.
+        b'f' => {
+            let (ns, mode, g, t, src) = (
+                seg(spec, 2),
+                seg(spec, 3),
+                seg(spec, 4),
+                seg(spec, 5),
+                seg(spec, 6),
+            );
+            let (name, key, opt, file) = (seg(spec, 7), seg(spec, 8), seg(spec, 9), seg(spec, 10));
+            let key_ok = !key.is_empty()
+                && key
+                    .iter()
+                    .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'));
+            if !name_ok(ns)
+                || !name_ok(name)
+                || !key_ok
+                || !name_ok_file(file)
+                || mode.len() != 3
+                || !mode.iter().all(|c| (b'0'..=b'7').contains(c))
+                || !matches!(t, b"0" | b"1")
+                || !matches!(src, b"c" | b"s")
+                || !matches!(opt, b"0" | b"1")
+                || spec.split(|&c| c == b'/').nth(11).is_some()
+            {
+                return None;
+            }
+            let group = if g.is_empty() { None } else { Some(gid_of(g)?) };
+            Some(Vol {
+                ns,
+                name,
+                mode,
+                optional: opt == b"1",
+                group,
+                key,
+                secret: src == b"s",
+                template: t == b"1",
+                file,
+                ..bare
+            })
+        }
         b'c' | b's' => {
             let (ns, name, mode, opt) = (seg(spec, 2), seg(spec, 3), seg(spec, 4), seg(spec, 5));
             if !name_ok(ns)
@@ -511,6 +567,17 @@ fn parse_vol<'a>(spec: &'a [u8], id: &'a [u8]) -> Option<Vol<'a>> {
         }
         _ => None,
     }
+}
+
+/// A rendered file's name: one component of `[A-Za-z0-9._-]`, not
+/// beginning `..` (the projection's own names).
+fn name_ok_file(n: &[u8]) -> bool {
+    !n.is_empty()
+        && n.len() < 64
+        && !n.starts_with(b"..")
+        && n != b"."
+        && n.iter()
+            .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
 /// `<root>/<uid>/volumes/<vol>`, relative to the mount root, into `out`.
@@ -1081,6 +1148,15 @@ unsafe fn run(s: &mut State, sys: &SyscallTable) {
             hm_begin(s, hm::PROJECT, p);
         }
         b'g' => claim(s, sys, &v, spec.get(..sl).unwrap_or(&[]), ckey),
+        b'f' => rendered(
+            s,
+            sys,
+            &v,
+            spec.get(..sl).unwrap_or(&[]),
+            id.get(..il).unwrap_or(&[]),
+            (rel, abs),
+            ckey,
+        ),
         b'w' | b'p' => projected(s, sys, &v, spec.get(..sl).unwrap_or(&[]), rel, abs, ckey),
         _ => source(s, sys, &v, spec.get(..sl).unwrap_or(&[]), rel, abs, ckey),
     }
@@ -1152,6 +1228,215 @@ unsafe fn claim(s: &mut State, sys: &SyscallTable, v: &Vol, spec: &[u8], ckey: u
     if group_tree(s, v, rel.get(..rl).unwrap_or(&[])).is_none() {
         finish(s, sys, false);
     }
+}
+
+/// A rendered file (`@f`): one key of a ConfigMap or Secret, its `$(VAR)`s
+/// expanded when it is a template (podres's `pr_expand`: `$$` is `$`, a name
+/// not found is left as written) against the container's environment and
+/// its network declarations' interfaces — `$(NET_<IFNAME>_ADDRESS)`,
+/// `_PREFIX`, `_NETMASK`, the environment's own name first — both read from
+/// its Pod's node record (`/pod-specs/<id>`: `env`, `netd`). Written as one
+/// projection holding the file alone (a Secret's on a memory filesystem),
+/// and the file, not its directory, bound through `..data` ([`J_LINK`]), as
+/// a Pod's resolv.conf is. A source, key or record that is missing (and the
+/// source not `optional`) prepares nothing: the container waits.
+unsafe fn rendered(
+    s: &mut State,
+    sys: &SyscallTable,
+    v: &Vol,
+    spec: &[u8],
+    id: &[u8],
+    (rel, abs): (&[u8], &[u8]),
+    ckey: u64,
+) {
+    let st = Store::plain(sys, &s.nag);
+    let mut key = [0u8; MAX_KEY];
+    let mut kl = 0usize;
+    let coll: &[u8] = if v.secret {
+        b"/secrets/"
+    } else {
+        b"/configmaps/"
+    };
+    for &c in coll.iter().chain(v.ns).chain(b"/").chain(v.name) {
+        if let Some(d) = key.get_mut(kl) {
+            *d = c;
+            kl += 1;
+        }
+    }
+    s.obj_len = match get_value(&st, key.get(..kl).unwrap_or(&[]), &mut s.obj) {
+        Some(n) => n,
+        None if st.waiting() => return,
+        None if st.refusal().is_some() => return finish(s, sys, false),
+        None if v.optional => 0,
+        None => return finish(s, sys, false),
+    };
+    let obj = s.obj.get(..s.obj_len).unwrap_or(&[]);
+    let n = match value_of(obj, v.secret, v.key, &mut s.file, &mut s.tmp) {
+        Some(n) => n,
+        None if v.optional => 0,
+        None => return finish(s, sys, false),
+    };
+    let mut len = n;
+    if v.template {
+        // The container's environment and declarations: its node record.
+        let mut rk = [0u8; MAX_KEY];
+        let mut rl = 0usize;
+        for &c in b"/pod-specs/".iter().chain(id) {
+            match rk.get_mut(rl) {
+                Some(d) => *d = c,
+                None => return finish(s, sys, false),
+            }
+            rl += 1;
+        }
+        let Some(recl) = get_value(&st, rk.get(..rl).unwrap_or(&[]), &mut s.tmp) else {
+            if st.waiting() {
+                return;
+            }
+            return finish(s, sys, false);
+        };
+        let mut part = [0u8; ND_PART_MAX];
+        let Some(al) = template_vars(s, recl, &mut part) else {
+            return finish(s, sys, false);
+        };
+        let arena = s.obj.get(..al).unwrap_or(&[]);
+        let look = |name: &[u8]| -> Option<&[u8]> {
+            arena.split(|&c| c == 0).find_map(|e| {
+                let eq = e.iter().position(|&c| c == b'=')?;
+                (e.get(..eq) == Some(name))
+                    .then(|| e.get(eq + 1..))
+                    .flatten()
+            })
+        };
+        match pr_expand(s.file.get(..n).unwrap_or(&[]), look, &mut s.tmp) {
+            Some(m) => {
+                len = m;
+                let (src, dst) = (&s.tmp, &mut s.file);
+                for (d, &c) in dst.iter_mut().zip(src.iter().take(m)) {
+                    *d = c;
+                }
+            }
+            None => return finish(s, sys, false),
+        }
+    }
+    s.digest = fnv(
+        fnv(0xcbf2_9ce4_8422_2325, spec),
+        s.file.get(..len).unwrap_or(&[]),
+    );
+    let mut fp = [0u8; PATH];
+    let Some(fl) = abs_of(s, rel, v.file, &mut fp) else {
+        return finish(s, sys, false);
+    };
+    if set_bind(s, fp.get(..fl).unwrap_or(&[])).is_none() || !link_target(s, abs, v.file) {
+        return finish(s, sys, false);
+    }
+    if cached(s, ckey, s.digest) {
+        s.job = J_LINK;
+        return;
+    }
+    let group = v.group.unwrap_or(hm::NO_GROUP);
+    let mut flags = 0u8;
+    if v.group.is_some() {
+        flags |= hm::P_READ_ONLY;
+    }
+    if v.secret {
+        if s.privs as u32 & hm::caps::SYS_ADMIN != 0 {
+            flags |= hm::P_MEMORY;
+        } else if !s.said_memory {
+            s.said_memory = true;
+            let m =
+                b"[volume_files] no CAP_SYS_ADMIN: Secret volumes are written to disk, not memory";
+            dev_log(sys, 1, m.as_ptr(), m.len());
+        }
+    }
+    let Some(p) = project_head(&mut s.hm, rel, group, flags, 1) else {
+        return finish(s, sys, false);
+    };
+    let mode = [
+        v.mode.first().copied().unwrap_or(b'0'),
+        v.mode.get(1).copied().unwrap_or(b'0'),
+        v.mode.get(2).copied().unwrap_or(b'0'),
+    ];
+    let Some(p) = project_entry(
+        &mut s.hm,
+        p,
+        v.file,
+        mode_of(&mode),
+        s.file.get(..len).unwrap_or(&[]),
+    ) else {
+        return finish(s, sys, false);
+    };
+    s.link_after = true;
+    hm_begin(s, hm::PROJECT, p);
+}
+
+/// A rendered file's variables, from its Pod's node record (`s.tmp[..recl]`)
+/// into `s.obj` as `NAME=VALUE` entries, each NUL-ended: the container's
+/// environment (`env`, `,`-separated, each `%XX`-escaped), then each
+/// interface its declarations (`netd`, decoded into `part`) give an
+/// address, as `NET_<IFNAME>_ADDRESS`, `_PREFIX` and `_NETMASK`. The bytes
+/// used; None when an entry does not decode (an OVERFLOW, `%00`) or does not
+/// fit.
+fn template_vars(s: &mut State, recl: usize, part: &mut [u8; ND_PART_MAX]) -> Option<usize> {
+    let rec = s.tmp.get(..recl)?;
+    let mut n = 0usize;
+    let env = flat_field(rec, b"env");
+    if !env.is_empty() {
+        for e in env.split(|&c| c == b',') {
+            let d = argv_decode(e, s.obj.get_mut(n..)?)?;
+            let got = s.obj.get(n..n + d)?;
+            if !got.iter().all(|&c| c != 0) || got.iter().all(|&c| c != b'=') {
+                return None;
+            }
+            n += d;
+            *s.obj.get_mut(n)? = 0;
+            n += 1;
+        }
+    }
+    let hex = flat_field(rec, b"netd");
+    let pl = if hex.is_empty() {
+        0
+    } else {
+        nd_unhex(hex, part)?
+    };
+    let part = part.get(..pl)?;
+    let mut i = 0usize;
+    while let Some(itf) = nd_iface(part, i) {
+        i += 1;
+        if itf.prefix == 0 {
+            continue;
+        }
+        for suffix in [0u8, 1, 2] {
+            let mut name = [0u8; 4 + ND_NAME_MAX + 8];
+            let mut nl = 0usize;
+            let tail: &[u8] = match suffix {
+                0 => b"_ADDRESS",
+                1 => b"_PREFIX",
+                _ => b"_NETMASK",
+            };
+            for &c in b"NET_".iter().chain(itf.name).chain(tail) {
+                let u = if c == b'-' || c == b'.' {
+                    b'_'
+                } else {
+                    c.to_ascii_uppercase()
+                };
+                *name.get_mut(nl)? = u;
+                nl += 1;
+            }
+            let mut val = [0u8; 16];
+            let vl = nd_var(part, name.get(..nl)?, &mut val)?;
+            for &c in name
+                .get(..nl)?
+                .iter()
+                .chain(b"=")
+                .chain(val.get(..vl)?)
+                .chain(b"\0")
+            {
+                *s.obj.get_mut(n)? = c;
+                n += 1;
+            }
+        }
+    }
+    Some(n)
 }
 
 /// A ConfigMap or Secret (`@c`, `@s`): every file it projects, written by
@@ -1406,6 +1691,10 @@ unsafe fn projected(
             group: v.group,
             on_mismatch: false,
             size: 0,
+            key: &[],
+            secret: false,
+            template: false,
+            file: &[],
         };
         let mut i = 0usize;
         loop {

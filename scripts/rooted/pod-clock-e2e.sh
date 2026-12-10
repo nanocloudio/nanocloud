@@ -19,7 +19,7 @@
 # image plane); the Pod is seeded into the store before the boot.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PORT=7468
 REG_PORT=5400
 APP_PORT=18094

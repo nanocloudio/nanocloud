@@ -96,7 +96,7 @@ wal_put "/sandboxes/test1" "cmd=/bin/echo hello-sandbox;phase=start"
 
 echo "== 4. run the runner; it drives oci CREATE -> START -> WAIT =="
 FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" $(nc_node_roots "$D") >"$D/run.log" 2>&1 || true
+  --image "$D/node.img" $(nc_node_roots "$D") --allow-null-sandboxes >"$D/run.log" 2>&1 || true
 
 echo "== 5. verify terminal status written back to the store =="
 ST="$(wal_last /sandbox-status/test1)"
@@ -128,7 +128,7 @@ D="$D3" wal_put "/sandbox-exec/execbox/2"   "/bin/false"
 D="$D3" wal_put "/sandbox-exec/execbox/3"   "/bin/echo exec-output-here"
 nc_build_workload "$ROOT" "$GRAPH" "$D3/node.img" "$D3" >/dev/null
 FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
-  --image "$D3/node.img" $(nc_node_roots "$D3") >"$D/run-exec.log" 2>&1 || true
+  --image "$D3/node.img" $(nc_node_roots "$D3") --allow-null-sandboxes >"$D/run-exec.log" 2>&1 || true
 
 R1="$(D="$D3" wal_last /sandbox-exec-result/execbox/1)"
 R2="$(D="$D3" wal_last /sandbox-exec-result/execbox/2)"
@@ -158,7 +158,7 @@ printf 'ping\n' > "$D4/pingfile"
 D="$D4" wal_put "/tty/ttybox/s2/in"     "$(cat "$D4/pingfile")"
 nc_build_workload "$ROOT" "$GRAPH" "$D4/node.img" "$D4" >/dev/null
 FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
-  --image "$D4/node.img" $(nc_node_roots "$D4") >"$D/run-tty.log" 2>&1 || true
+  --image "$D4/node.img" $(nc_node_roots "$D4") --allow-null-sandboxes >"$D/run-tty.log" 2>&1 || true
 
 T1OUT="$(D="$D4" wal_last /tty/ttybox/s1/out)"
 T1ST="$(D="$D4" wal_last /tty/ttybox/s1/status)"
@@ -174,27 +174,38 @@ D="$D6" wal_put "/pod-specs/volbox" "cmd=/bin/true;volumes=data:/data:ro"
 D="$D6" wal_put "/sandboxes/volbox"  "cmd=/bin/true;phase=start"
 nc_build_workload "$ROOT" "$GRAPH" "$D6/node.img" "$D6" >/dev/null
 FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
-  --image "$D6/node.img" $(nc_node_roots "$D6") >"$D/run-vol.log" 2>&1 || true
+  --image "$D6/node.img" $(nc_node_roots "$D6") --allow-null-sandboxes >"$D/run-vol.log" 2>&1 || true
 [ -z "$(D="$D6" wal_last /sandbox-status/volbox)" ] || fail "a sandbox with an unbound volume was started: '$(D="$D6" wal_last /sandbox-status/volbox)'"
 echo "   unbound: not created"
-D="$D6" wal_put "/volumes/data" "path=$D6"
+# The volume lies beneath the mount root: the workload provider binds only
+# from beneath its source roots, and refuses (DENIED) anything else.
+mkdir -p "$D6/mnt/data"
+D="$D6" wal_put "/volumes/data" "path=$D6/mnt/data"
 FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
-  --image "$D6/node.img" $(nc_node_roots "$D6") >>"$D/run-vol.log" 2>&1 || true
-[ "$(D="$D6" wal_last /volume-binds/volbox/0)" = "$D6:/data:ro" ] || fail "bind row: '$(D="$D6" wal_last /volume-binds/volbox/0)'"
+  --image "$D6/node.img" $(nc_node_roots "$D6") --allow-null-sandboxes >>"$D/run-vol.log" 2>&1 || true
+[ "$(D="$D6" wal_last /volume-binds/volbox/0)" = "$D6/mnt/data:/data:ro" ] || fail "bind row: '$(D="$D6" wal_last /volume-binds/volbox/0)'"
 # The bind reached the workload: with no isolated rootfs to land in, the
 # backend refuses it (INVALID) rather than run the sandbox without its volume.
 [ "$(D="$D6" wal_last /sandbox-status/volbox)" = "state=failed;code=-22" ] \
   || fail "bound volume did not reach the workload: '$(D="$D6" wal_last /sandbox-status/volbox)'"
-echo "   bound: $D6 -> /data (ro) passed as a workload bind; refused without a rootfs, as it must be"
+echo "   bound: $D6/mnt/data -> /data (ro) passed as a workload bind; refused without a rootfs, as it must be"
 
-# ── Privileged path: the ISOLATED sandbox through the same module→contract
-# chain. Namespace creation needs CAP_SYS_ADMIN in the runtime's user
-# namespace — asked of this process (CapEff), not of `id -u`: root in a user
-# namespace (`unshare -Ur`) holds it there, a uid 1000 mapped into one does
-# not, and the backend refuses `isolate` without it (fail-closed).
+# ── The ISOLATED sandbox through the same module→contract chain. Namespace
+# creation needs CAP_SYS_ADMIN over the namespaces the workload provider
+# runs in. A `user` node gets it without host privilege
+# (fluxor/docs/hosts/linux/runtime.md, "The node namespace"): the runtime
+# maps a node namespace from the user's /etc/subuid and /etc/subgid ranges
+# (65536 ids at least) through newuidmap/newgidmap, and owns it. Otherwise
+# this process must hold it already (CapEff): root in a user namespace
+# (`unshare -Ur`) does there. With neither, the backend refuses `isolate`
+# (fail-closed).
 CAPEFF="$(awk '/^CapEff:/ {print $2}' /proc/self/status)"
-if ! (( 0x${CAPEFF:-0} & (1 << 21) )); then
-  echo "== isolated (6-7) and net=own (8) paths: SKIPPED — this process lacks CAP_SYS_ADMIN (uid $(id -u), CapEff ${CAPEFF:-?}); the backend refuses isolate and an own netns without it =="
+nc_sub_range() { awk -F: -v u="$(id -un)" -v i="$(id -u)" '($1 == u || $1 == i) && $3 >= 65536 { ok = 1 } END { exit !ok }' "$1" 2>/dev/null; }
+if nc_sub_range /etc/subuid && nc_sub_range /etc/subgid \
+    && command -v newuidmap >/dev/null && command -v newgidmap >/dev/null; then
+  :
+elif ! (( 0x${CAPEFF:-0} & (1 << 21) )); then
+  echo "== isolated (6-7) and net=own (8) paths: SKIPPED — no node namespace (no /etc/subuid and /etc/subgid range of 65536 for $(id -un), or no newuidmap/newgidmap) and this process lacks CAP_SYS_ADMIN (CapEff ${CAPEFF:-?}); the backend refuses isolate and an own netns =="
   exit 0
 fi
 
@@ -255,7 +266,7 @@ D="$D5" wal_put "/sandboxes/netbox2"   "cmd=$IPBIN addr;phase=start;net=own"   #
 # a user namespace cannot write it at all (it answered DENIED, -13).
 nc_build_workload "$ROOT" "$GRAPH" "$D5/node.img" "$D5" >/dev/null
 FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
-  --image "$D5/node.img" $(nc_node_roots "$D5") --run-dir "$D5/run" >"$D/run-net.log" 2>&1 || true
+  --image "$D5/node.img" $(nc_node_roots "$D5") --allow-null-sandboxes --run-dir "$D5/run" >"$D/run-net.log" 2>&1 || true
 
 NST="$(D="$D5" wal_last /sandbox-status/netbox1)"
 [[ "$NST" =~ ^state=exited\;code=0\;started=([0-9]+|m[0-9]+@([0-9a-f]{32}|-))$ ]] \

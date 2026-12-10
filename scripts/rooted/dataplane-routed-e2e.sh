@@ -40,7 +40,7 @@
 # suite skips, and NANOCLOUD_REQUIRE_E2E=1 makes that a failure.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEB="$ROOT/packaging/debian"
 . "$ROOT/scripts/fluxor-env.sh"
 # A rooted node: its users must exist (nc_node_users says how).
@@ -229,8 +229,10 @@ on "$DA" seed
 
 # start <dir> <ns> <tag>: the node's runtime, as root in its namespace.
 start() {
+  # shellcheck disable=SC2046 # the identity flags are words
   in_ns "$2" env FLUXOR_LOG="${NC_LOG:-warn}" \
-    "$FLUXOR_RUNTIME" --image "$1/node.img" --instance "$3" --run-dir "$D/run" >>"$1/run.log" 2>&1 &
+    "$FLUXOR_RUNTIME" --image "$1/node.img" --instance "$3" --run-dir "$D/run" \
+    $(nc_rooted_identity_flags) >>"$1/run.log" 2>&1 &
 }
 stop() { # stop <dir>
   sudo -n pkill -f "$1/[n]ode.img" 2>/dev/null || true

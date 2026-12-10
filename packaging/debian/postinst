@@ -2,66 +2,91 @@
 
 set -e
 
-create_node_users() {
-    # The identities a node runs under. The service starts the runtime as
-    # root; once its spawner is up the runtime drops every privilege and
-    # becomes `fluxor`. Host providers run as `fluxor-provider` (its subuid
-    # and subgid range is the workload provider's id range: a slice of 65536
-    # per isolated workload), and secret holders as `fluxor-secret`. None of
-    # them logs in.
-    #
-    # The id range is 64 slices of 65536, one per sandbox slot workload_effect
-    # seats (MAX_SB 64): 64 x 65536 = 4194304 ids from 2000000, the last
-    # 2000000 + 4194304 - 1 = 6194303. The provider reads /etc/subuid's count
-    # in whole slices (count / 65536 x 65536) and gives slot i the ids from
-    # 2000000 + i x 65536.
-    for u in fluxor fluxor-provider fluxor-secret; do
-        id -u "$u" >/dev/null 2>&1 && continue
-        useradd --system --user-group --no-create-home --home-dir /var/lib/fluxor \
-            --shell /usr/sbin/nologin "$u" \
-            || { echo "nanocloud: cannot create the user $u; the node will not start" >&2; return 1; }
-    done
+LAYOUT=/usr/lib/nanocloud/nanocloud-layout.sh
+ENV=/etc/nanocloud.io/cluster.env
+DROPIN_DIR=/etc/systemd/system/nanocloud.service.d
+DROPIN="$DROPIN_DIR/privilege.conf"
+
+resolve_privilege() {
+    # The node's privilege profile: NANOCLOUD_PRIVILEGE in cluster.env, the
+    # operator's to change (then `dpkg-reconfigure nanocloud`). Unset, it is
+    # `user` on a fresh install. A node installed before the profiles existed
+    # (it has the `fluxor`, `fluxor-provider` and `fluxor-secret` accounts and
+    # a cluster.env, or this is an upgrade) ran root split three ways: it
+    # becomes `rooted`, so its isolation is not weakened silently, and its
+    # accounts are migrated (LEGACY).
+    PRIVILEGE="$("$LAYOUT" mode)" || return 1
+    LEGACY=""
+    if id -u fluxor >/dev/null 2>&1 || id -u fluxor-provider >/dev/null 2>&1 \
+       || id -u fluxor-secret >/dev/null 2>&1; then
+        if [ -n "${1:-}" ] || [ -f "$ENV" ]; then
+            LEGACY=1
+            [ -n "$PRIVILEGE" ] || PRIVILEGE=rooted
+        fi
+    fi
+    [ -n "$PRIVILEGE" ] || PRIVILEGE=user
+    # The profile applied now: the drop-in postinst last linked.
+    APPLIED=""
+    if [ -L "$DROPIN" ]; then
+        APPLIED="$(basename "$(readlink "$DROPIN")" .conf)"
+        APPLIED="${APPLIED#privilege-}"
+    fi
+}
+
+migrate_legacy() {
+    # The workload id range moves from `fluxor-provider` to the profile's
+    # account (nanocloud-layout.sh `accounts` gives it the range next); the
+    # old accounts stay until purge, so nothing they own is orphaned before
+    # it is re-owned.
+    [ -n "$LEGACY" ] || return 0
+    id -u fluxor-provider >/dev/null 2>&1 || return 0
     for kind in uid gid; do
-        F="/etc/sub$kind"
-        grep -qx 'fluxor-provider:2000000:4194304' "$F" 2>/dev/null && continue
-        # Another range (a narrower one from an earlier install): replaced.
-        grep '^fluxor-provider:' "$F" 2>/dev/null | while IFS=: read -r _ start count; do
+        grep '^fluxor-provider:' "/etc/sub$kind" 2>/dev/null | while IFS=: read -r _ start count; do
             usermod "--del-sub${kind}s" "$start-$((start + count - 1))" fluxor-provider
         done
-        usermod "--add-sub${kind}s" 2000000-6194303 fluxor-provider
     done
 }
 
 own_node_state() {
-    # What the runtime itself reads and writes belongs to `fluxor`: the store
-    # (lattice/, the vault's vault.img), each Pod's own files (owners/), the
-    # image cache's blobs and the instance state. A node upgraded from a root
-    # runtime has them root-owned; they are handed over once here (the service
-    # makes them when absent). Image trees are the volume provider's, built
-    # under the tree root (image/trees, `fluxor-provider`'s, 0700); the
-    # workload provider mounts a workload's root from there and its volumes
-    # from the mount root, holding no file capability: both are traversable
-    # by its identity alone. The mount root stays root's. The script-assembled
-    # rootfs/ of an earlier release is not a source root any more: removed.
-
-    V=/var/lib/nanocloud.io
-    install -d -m 0700 -o fluxor -g fluxor "$V/control-plane/store" "$V/control-plane/store/lattice" "$V/owners"
-    chown -R fluxor:fluxor "$V/control-plane/store" "$V/owners"
-    install -d -m 0750 -o fluxor -g fluxor-provider "$V/image"
-    install -d -m 0750 -o fluxor -g fluxor "$V/image/blobs"
-    chown -R fluxor:fluxor "$V/image/blobs"
-    install -d -m 0700 -o fluxor-provider -g fluxor-provider "$V/image/trees"
-    rm -rf "$V/image/rootfs"
-    install -d -m 0750 -o root -g fluxor-provider "$V/mounts"
-    # The runtime's instance state: the runtime's, shared with the net
-    # provider, which keeps its host state there.
-    install -d -m 0770 -o fluxor -g fluxor-provider "$V/instance"
-    chown -R fluxor:fluxor-provider "$V/instance"
+    # The state tree's layout and owners, as the profile has them
+    # (nanocloud-layout.sh; the unit's start step writes the same). On a
+    # profile change, or a node migrated from the `fluxor*` accounts, what
+    # the previous identities own is handed to this profile's first, the
+    # node stopped.
+    if [ "$APPLIED" != "$PRIVILEGE" ]; then
+        "$LAYOUT" reown "$PRIVILEGE"
+    fi
+    "$LAYOUT" install "$PRIVILEGE"
     # The node's volume identity (/etc/nanocloud/volumes, the operator's):
     # volume_host reads it through the runtime's own files.
     if [ -d /etc/nanocloud/volumes ]; then
-        chgrp -R fluxor /etc/nanocloud/volumes && chmod -R g+rX,o-rwx /etc/nanocloud/volumes
+        chgrp -R nanocloud /etc/nanocloud/volumes && chmod -R g+rX,o-rwx /etc/nanocloud/volumes
     fi
+}
+
+record_privilege() {
+    # cluster.env names the profile the node runs: written once, the
+    # operator's to change.
+    [ -n "$("$LAYOUT" mode)" ] && return 0
+    mkdir -p /etc/nanocloud.io
+    umask 022
+    cat >>"$ENV" <<EOF
+# The node's privilege profile. Change it here, then run
+# dpkg-reconfigure nanocloud.
+# user:   one account, nanocloud; the node never runs as root. The runtime,
+#         the providers and the secret holders share its uid, so this suits
+#         a single-operator node, not a multi-tenant one.
+# rooted: started as root; split into nanocloud, nanocloud-provider and
+#         nanocloud-secret (multi-tenant nodes).
+NANOCLOUD_PRIVILEGE=$PRIVILEGE
+EOF
+}
+
+apply_privilege() {
+    # The profile's drop-in (identity, capabilities, ExecStart): linked, so
+    # an upgrade's drop-in takes effect with it.
+    mkdir -p "$DROPIN_DIR"
+    ln -sfn "/usr/lib/nanocloud/privilege-$PRIVILEGE.conf" "$DROPIN"
 }
 
 setup_fluxor() {
@@ -102,22 +127,22 @@ gen_node_cert() {
     # The control-plane graph terminates TLS; provision a self-signed P-256 node
     # cert (DER, as the tls module wants) if the operator hasn't supplied one.
     # Best-effort + loud; a missing cert leaves the apiserver unable to bind TLS.
-    # The runtime (`fluxor`) reads them: root's, its group's to read.
+    # The runtime (`nanocloud`) reads them: root's, its group's to read.
     CERTDIR=/etc/nanocloud.io/certs
     if [ -f "$CERTDIR/server.der" ] && [ -f "$CERTDIR/server.key.der" ]; then
-        chgrp -R fluxor "$CERTDIR" && chmod 0750 "$CERTDIR" && chmod g+r,o-rwx "$CERTDIR"/*
+        chgrp -R nanocloud "$CERTDIR" && chmod 0750 "$CERTDIR" && chmod g+r,o-rwx "$CERTDIR"/*
         return 0
     fi
     command -v openssl >/dev/null 2>&1 || {
         echo "nanocloud: openssl not found; cannot generate a node TLS cert" >&2; return 0; }
-    mkdir -p "$CERTDIR"; chgrp fluxor "$CERTDIR"; chmod 0750 "$CERTDIR"
+    mkdir -p "$CERTDIR"; chgrp nanocloud "$CERTDIR"; chmod 0750 "$CERTDIR"
     HOST="$(hostname -f 2>/dev/null || hostname)"
     if openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
          -keyout "$CERTDIR/server.key.pem" -out "$CERTDIR/server.pem" -days 3650 \
          -subj "/CN=${HOST}" >/dev/null 2>&1 \
        && openssl x509 -in "$CERTDIR/server.pem" -outform DER -out "$CERTDIR/server.der" 2>/dev/null \
        && openssl ec   -in "$CERTDIR/server.key.pem" -outform DER -out "$CERTDIR/server.key.der" 2>/dev/null; then
-        chgrp fluxor "$CERTDIR"/server.* && chmod 0640 "$CERTDIR"/server.* 2>/dev/null || true
+        chgrp nanocloud "$CERTDIR"/server.* && chmod 0640 "$CERTDIR"/server.* 2>/dev/null || true
     else
         echo "nanocloud: node TLS cert generation failed; the apiserver will not bind TLS" >&2
     fi
@@ -132,13 +157,12 @@ gen_peer_pki() {
     # peers/<id>.pem and its own values in cluster.env. Written once; never
     # replaced here.
     PKI=/etc/nanocloud.io/pki
-    ENV=/etc/nanocloud.io/cluster.env
     command -v openssl >/dev/null 2>&1 || {
         echo "nanocloud: openssl not found; cannot generate the peer keys" >&2; return 0; }
-    # The runtime (`fluxor`) reads the node's peer key and every certificate:
+    # The runtime (`nanocloud`) reads the node's peer key and every certificate:
     # root's, its group's to read. The operator's key stays root's alone.
     mkdir -p "$PKI/peers" "$PKI/operators" "$PKI/observers"
-    chgrp fluxor "$PKI" "$PKI/peers" "$PKI/operators" "$PKI/observers"
+    chgrp nanocloud "$PKI" "$PKI/peers" "$PKI/operators" "$PKI/observers"
     chmod 0750 "$PKI" "$PKI/peers" "$PKI/operators" "$PKI/observers"
     HOST="$(hostname -s 2>/dev/null || hostname)"
     for n in peer operator; do
@@ -158,7 +182,7 @@ gen_peer_pki() {
     [ -f "$PKI/operators/local.pem" ] || cp "$PKI/operator.pem" "$PKI/operators/local.pem"
     for f in "$PKI"/peer.pem "$PKI"/peer.der "$PKI"/peer.key.der "$PKI"/operator.pem \
              "$PKI"/peers/* "$PKI"/operators/* "$PKI"/observers/*; do
-        [ -f "$f" ] && chgrp fluxor "$f" && chmod 0640 "$f"
+        [ -f "$f" ] && chgrp nanocloud "$f" && chmod 0640 "$f"
     done
     if [ ! -f "$ENV" ]; then
         cp "$PKI/peer.pem" "$PKI/peers/0.pem"
@@ -247,10 +271,19 @@ case "$1" in
         chown root:adm "${LOG_FILE}" || true
         chmod 0640 "${LOG_FILE}" || true
 
-        create_node_users
-        own_node_state || true
+        resolve_privilege "${2:-}"
+        if [ "$APPLIED" != "$PRIVILEGE" ] && command -v systemctl >/dev/null 2>&1; then
+            # Identities change under the node: it is stopped while its
+            # state is handed over, and started below.
+            systemctl stop nanocloud.service 2>/dev/null || true
+        fi
+        migrate_legacy
+        "$LAYOUT" accounts "$PRIVILEGE"
+        own_node_state
         gen_node_cert || true
         gen_peer_pki || true
+        record_privilege
+        apply_privilege
         gen_seal_key || true
         setup_fluxor || true
         install_cli_applet || true

@@ -46,6 +46,11 @@ pub mod json {
     include!("../_shared/json.rs");
 }
 pub use json::*;
+// A Pod's network declarations, as its node record carries them.
+pub mod netdecl {
+    include!("../_shared/netdecl.rs");
+}
+pub use netdecl::*;
 
 const WL_CREATE: u32 = abi::registry::workload::CREATE;
 const WL_START: u32 = abi::registry::workload::START;
@@ -601,11 +606,28 @@ struct State {
     evt: [u8; ADDR_EVT_MAX],
     /// This module's refused store reads, said rate-limited (`ReadNag`).
     nag: ReadNag,
+    /// The cluster's Pod and Service ranges (`cluster_cidr`,
+    /// `service_cidr`): what no workload's network declarations may route.
+    ranges: [([u8; 4], u8); 2],
+    /// The two params as given, read at construction.
+    cl_txt: [u8; MAX_CIDR],
+    cl_len: u8,
+    sv_txt: [u8; MAX_CIDR],
+    sv_len: u8,
+    /// The workload provider's uid on a `rooted` node (`provider_uid`): what
+    /// no workload sharing the node's namespaces may run as. 0: not
+    /// configured, no check.
+    provider_uid: u32,
 }
+
+/// The longest `cluster_cidr` / `service_cidr` param.
+const MAX_CIDR: usize = 32;
 
 mod params_def {
 
+    use super::p_u32;
     use super::State;
+    use super::MAX_CIDR;
     use super::MAX_DIR;
 
     fluxor_rt::define_params! {
@@ -620,6 +642,24 @@ mod params_def {
                 s.blobs_len = len as u8;
                 if len > 0 { core::ptr::copy_nonoverlapping(d, s.blobs.as_mut_ptr(), len); }
             };
+
+        2, cluster_cidr, str, 0
+            => |s, d, len| {
+                // Past the bound it is no CIDR: refused at construction.
+                let n = len.min(MAX_CIDR);
+                s.cl_len = if len > MAX_CIDR { u8::MAX } else { n as u8 };
+                if n > 0 { core::ptr::copy_nonoverlapping(d, s.cl_txt.as_mut_ptr(), n); }
+            };
+
+        3, service_cidr, str, 0
+            => |s, d, len| {
+                let n = len.min(MAX_CIDR);
+                s.sv_len = if len > MAX_CIDR { u8::MAX } else { n as u8 };
+                if n > 0 { core::ptr::copy_nonoverlapping(d, s.sv_txt.as_mut_ptr(), n); }
+            };
+
+        4, provider_uid, u32, 0
+            => |s, d, len| { s.provider_uid = p_u32(d, len, 0, 0); };
     }
 }
 
@@ -904,7 +944,11 @@ fn find_tty(s: &State, tail: &[u8]) -> Option<usize> {
 /// host that installs no filter, an addition on one that cannot grant it. It is
 /// refused `EOPNOTSUPP` rather than run without it, as a read-only root
 /// without isolation is `INVALID`: a container is never run with less than
-/// its securityContext asks.
+/// its securityContext asks. Its network declarations (`net`, the
+/// host-process source's net part its Pod's node record carries:
+/// [`pod_facts`]) follow the cap_add part (`SRC_NET`), only with an address
+/// of its own (`INVALID` without) and only where the provider realizes
+/// them (`caps::NET`, else `EOPNOTSUPP`).
 /// Whether a host process runs in namespaces of its own: asked (field 6
 /// `1`), or given an address of its own (field 8), whose network namespace
 /// the host backend makes only beside the others.
@@ -912,7 +956,7 @@ fn isolated(req: &[u8]) -> bool {
     frame_bytes(req, 6) == b"1" || !frame_bytes(req, 8).is_empty()
 }
 
-fn spawn_src(buf: &mut [u8], req: &[u8], caps: u32) -> Result<usize, i64> {
+fn spawn_src(buf: &mut [u8], req: &[u8], caps: u32, net: &[u8]) -> Result<usize, i64> {
     let mut ub = [0u8; MAX_IDENT];
     let ul = decode_text(frame_bytes(req, 18), &mut ub).ok_or(-22i64)?;
     let (user, groups, flags) = split_ident(ub.get(..ul).ok_or(-22i64)?).ok_or(-22i64)?;
@@ -926,6 +970,10 @@ fn spawn_src(buf: &mut [u8], req: &[u8], caps: u32) -> Result<usize, i64> {
     // provider's to give it once it is created.
     let own_net = !frame_bytes(req, 8).is_empty();
     if own_net && parse_ipv4(frame_bytes(req, 8)).is_none() {
+        return Err(-22);
+    }
+    // Network declarations are realized in a network namespace of its own.
+    if !net.is_empty() && !own_net {
         return Err(-22);
     }
     // A drop takes from the runtime's defaults; an addition stands whatever
@@ -953,7 +1001,8 @@ fn spawn_src(buf: &mut [u8], req: &[u8], caps: u32) -> Result<usize, i64> {
             hp::caps::SYSCALL_FILTER
         } else {
             0
-        };
+        }
+        | if net.is_empty() { 0 } else { hp::caps::NET };
     if caps & need != need {
         return Err(-95);
     }
@@ -973,13 +1022,267 @@ fn spawn_src(buf: &mut [u8], req: &[u8], caps: u32) -> Result<usize, i64> {
     if own_net {
         b0 |= hp::SRC_OWN_NETWORK;
     }
-    let p = spawn_parts(buf, req, b0, user, groups, f.strict).ok_or(-22)?;
-    if cap_add == 0 {
-        return Ok(p);
+    if !net.is_empty() {
+        b0 |= hp::SRC_NET;
     }
-    // The cap_add part, after the groups part.
-    let p = copy_into(buf, p, &8u16.to_le_bytes()).ok_or(-22)?;
-    copy_into(buf, p, &cap_add.to_le_bytes()).ok_or(-22)
+    let mut p = spawn_parts(buf, req, b0, user, groups, f.strict).ok_or(-22)?;
+    if cap_add != 0 {
+        // The cap_add part, after the groups part.
+        p = copy_into(buf, p, &8u16.to_le_bytes()).ok_or(-22)?;
+        p = copy_into(buf, p, &cap_add.to_le_bytes()).ok_or(-22)?;
+    }
+    if !net.is_empty() {
+        // The net part, after the cap_add part.
+        p = put_part(buf, p, net).ok_or(-22)?;
+    }
+    Ok(p)
+}
+
+/// What a host process's Pod's node record (/pod-specs/<id>,
+/// pod_resolve's) says beyond its op: its network declarations (`netd=`,
+/// decoded into the caller's part buffer: their length), whether it shares
+/// the node's network (`hostnet=true`) and its container's name, for the
+/// refusals that name its annotations.
+struct PodFacts {
+    net_len: usize,
+    host_net: bool,
+    ctr: [u8; 64],
+    ctr_len: usize,
+}
+
+/// [`PodFacts`] of workload `id`, its declarations decoded into `net`.
+/// [`Got::Absent`] when there is no such record (a sandbox no Pod made);
+/// [`Got::Refused`] `-22` when its declarations are not hex of a part.
+#[inline(never)]
+unsafe fn pod_facts(
+    sys: &SyscallTable,
+    nag: &ReadNag,
+    id: &[u8],
+    net: &mut [u8; ND_PART_MAX],
+) -> Got<PodFacts> {
+    if id.is_empty() || id.len() > MAX_ID {
+        return Got::Absent;
+    }
+    let mut key = [0u8; POD_SPECS_PREFIX.len() + MAX_ID];
+    key[..POD_SPECS_PREFIX.len()].copy_from_slice(POD_SPECS_PREFIX);
+    key[POD_SPECS_PREFIX.len()..POD_SPECS_PREFIX.len() + id.len()].copy_from_slice(id);
+    let mut rec = [0u8; REQ_BUF];
+    let rl = match store_get(
+        sys,
+        nag,
+        &key[..POD_SPECS_PREFIX.len() + id.len()],
+        &mut rec,
+    ) {
+        Got::Found(rl) => rl,
+        Got::Absent => return Got::Absent,
+        Got::Pending => return Got::Pending,
+        Got::Refused(rc) => return Got::Refused(rc),
+    };
+    let rec = &rec[..rl];
+    let hex = flat_field(rec, b"netd");
+    let net_len = if hex.is_empty() {
+        0
+    } else {
+        match nd_unhex(hex, net) {
+            Some(n) if n > 0 => n,
+            _ => {
+                say_create_refused(sys, b"the Pod's network declarations", -22);
+                return Got::Refused(-22);
+            }
+        }
+    };
+    let name = flat_field(rec, b"ctr");
+    let mut ctr = [0u8; 64];
+    let ctr_len = name.len().min(ctr.len());
+    ctr[..ctr_len].copy_from_slice(&name[..ctr_len]);
+    Got::Found(PodFacts {
+        net_len,
+        host_net: flat_field(rec, b"hostnet") == b"true",
+        ctr,
+        ctr_len,
+    })
+}
+
+/// The capabilities a `user` node refuses to add, each with what replaces
+/// it: NET_ADMIN, NET_RAW, SYS_ADMIN and MKNOD.
+fn user_refused_cap(cap_add: u64) -> Option<&'static [u8]> {
+    if cap_add & (1 << 12) != 0 {
+        Some(b"NET_ADMIN")
+    } else if cap_add & (1 << 13) != 0 {
+        Some(b"NET_RAW")
+    } else if cap_add & (1 << 21) != 0 {
+        Some(b"SYS_ADMIN")
+    } else if cap_add & (1 << 27) != 0 {
+        Some(b"MKNOD")
+    } else {
+        None
+    }
+}
+
+/// Admission of a host process at CREATE, by the node's privilege mode
+/// (`host_process::caps::ROOTED` in `caps`: clear on a `user` node, which
+/// never held root) and its Pod's network declarations (`net`). On a
+/// `user` node a capability that administers the host's devices or network
+/// (NET_ADMIN, NET_RAW, SYS_ADMIN, MKNOD) and a hostNetwork Pod are
+/// refused, naming the declaration that replaces them. In either mode,
+/// declarations are refused without a network of the workload's own (an
+/// address, field 8), where the provider does not realize them
+/// (`caps::NET`), or when one routes into the cluster's Pod or Service
+/// range (`ranges`). A workload that shares the node's namespaces (not
+/// [`isolated`]) running as the workload provider's uid (`provider_uid`, 0
+/// when not configured) is refused `EACCES`: the provider's identity is the
+/// node's. `Err` with why, written into `msg` (its length), and the answer
+/// the CREATE fails with.
+fn admit(
+    req: &[u8],
+    caps: u32,
+    provider_uid: u32,
+    pod: &PodFacts,
+    net: &[u8],
+    ranges: &[([u8; 4], u8); 2],
+    msg: &mut [u8; 192],
+) -> Result<(), (usize, i64)> {
+    let ctr = pod.ctr.get(..pod.ctr_len).unwrap_or(&[]);
+    let mut say = |parts: &[&[u8]], rc: i64| -> Result<(), (usize, i64)> {
+        let mut n = 0usize;
+        for part in parts {
+            for &c in part.iter() {
+                if let Some(d) = msg.get_mut(n) {
+                    *d = c;
+                    n += 1;
+                }
+            }
+        }
+        Err((n, rc))
+    };
+    if provider_uid != 0 && !isolated(req) && runs_as_uid(req) == Some(provider_uid) {
+        let mut db = [0u8; 10];
+        let digits = decimal(provider_uid, &mut db);
+        return say(
+            &[
+                b"a shared-posture workload runs as uid ",
+                digits,
+                b", the workload provider's: the provider's identity is the node's - run it isolated (namespaces of its own) or as another uid",
+            ],
+            -13,
+        );
+    }
+    let user = caps & hp::caps::ROOTED == 0;
+    if user {
+        let mut ub = [0u8; MAX_IDENT];
+        let cap_add = decode_text(frame_bytes(req, 18), &mut ub)
+            .and_then(|ul| split_ident(ub.get(..ul)?))
+            .and_then(|(_, _, flags)| parse_flags(flags))
+            .map(|f| f.cap_add)
+            .unwrap_or(0);
+        if let Some(cap) = user_refused_cap(cap_add) {
+            return say(
+                &[
+                    b"a user-mode node: capabilities.add ",
+                    cap,
+                    b" - declare the device, route or egress in network.nanocloud.io/",
+                    ctr,
+                ],
+                -95,
+            );
+        }
+        if pod.host_net {
+            return say(
+                &[
+                    b"a user-mode node: hostNetwork - the Pod has a network of its own; declare what it needs in network.nanocloud.io/",
+                    ctr,
+                ],
+                -95,
+            );
+        }
+    }
+    if net.is_empty() {
+        return Ok(());
+    }
+    if frame_bytes(req, 8).is_empty() {
+        return say(
+            &[
+                b"network.nanocloud.io/",
+                ctr,
+                b": the workload has no network of its own on this node (no Pod network segment)",
+            ],
+            -22,
+        );
+    }
+    if caps & hp::caps::NET == 0 {
+        return say(
+            &[
+                b"network.nanocloud.io/",
+                ctr,
+                b": this node's workload provider does not realize network declarations",
+            ],
+            -95,
+        );
+    }
+    if let Err(why) = nd_check(net) {
+        return say(&[b"network.nanocloud.io/", ctr, b": ", why], -22);
+    }
+    let into_cluster = nd_any_prefix(net, |a, p| {
+        ranges
+            .iter()
+            .any(|&(r, rp)| rp > 0 && nd_overlap(a, p, r, rp))
+    });
+    if into_cluster {
+        return say(
+            &[
+                b"network.nanocloud.io/",
+                ctr,
+                b": a declared prefix overlaps the cluster's Pod or Service range",
+            ],
+            -22,
+        );
+    }
+    Ok(())
+}
+
+/// The numeric uid a host process runs as (field 18, [`compose_user`]'s
+/// user): 0 for root or no user. None when it names a user by name, which
+/// the provider resolves against the image's passwd, or is not that shape.
+fn runs_as_uid(req: &[u8]) -> Option<u32> {
+    let mut ub = [0u8; MAX_IDENT];
+    let ul = decode_text(frame_bytes(req, 18), &mut ub)?;
+    let (user, _, _) = split_ident(ub.get(..ul)?)?;
+    let mut cb = [0u8; MAX_IDENT];
+    let cn = compose_user(user, &mut cb)?;
+    let composed = cb.get(..cn)?;
+    let name = composed.split(|&c| c == b':').next().unwrap_or(&[]);
+    if matches!(name, b"" | b"root") {
+        return Some(0);
+    }
+    if name.is_empty() || name.len() > 10 || !name.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut v: u64 = 0;
+    for &c in name {
+        v = v * 10 + u64::from(c - b'0');
+    }
+    u32::try_from(v).ok()
+}
+
+/// `v` in decimal, into `out`: the digits written.
+fn decimal(v: u32, out: &mut [u8; 10]) -> &[u8] {
+    let mut n = 0usize;
+    let mut x = v;
+    loop {
+        if let Some(d) = out.get_mut(n) {
+            *d = b'0' + (x % 10) as u8;
+        }
+        n += 1;
+        x /= 10;
+        if x == 0 || n >= out.len() {
+            break;
+        }
+    }
+    let n = n.min(out.len());
+    if let Some(d) = out.get_mut(..n) {
+        d.reverse();
+    }
+    out.get(..n).unwrap_or(&[])
 }
 
 /// The decoded identity of field 18 can carry this much: a user and up to
@@ -1052,7 +1355,7 @@ fn spawn_parts(
 /// binds, which this module could not state; the runtime, which answered
 /// `rc`), so a CreateContainerError's answer has its cause beside it.
 unsafe fn say_create_refused(sys: &SyscallTable, what: &[u8], rc: i64) {
-    let mut m = [0u8; 96];
+    let mut m = [0u8; 256];
     let mut n = 0usize;
     let mut d = [0u8; 20];
     let mut v = rc.unsigned_abs();
@@ -3444,7 +3747,50 @@ unsafe fn op_create(s: &mut State, req: &[u8], cid: i64, id: &[u8]) {
             }
         }
     } else {
-        let sl = match spawn_src(&mut src, req, s.hp_caps) {
+        // Its Pod's facts beyond the op, and its admission.
+        let mut net = [0u8; ND_PART_MAX];
+        let facts = match pod_facts(sys, &s.nag, id, &mut net) {
+            Got::Found(f) => f,
+            Got::Absent => PodFacts {
+                net_len: 0,
+                host_net: false,
+                ctr: [0u8; 64],
+                ctr_len: 0,
+            },
+            Got::Pending => {
+                hold_op(s, req);
+                return;
+            }
+            Got::Refused(rc) => {
+                emit(
+                    s,
+                    cid,
+                    EV_STATUS,
+                    id,
+                    b"failed",
+                    i64::from(rc),
+                    &[],
+                    Some(req),
+                );
+                return;
+            }
+        };
+        let net = net.get(..facts.net_len).unwrap_or(&[]);
+        let mut msg = [0u8; 192];
+        if let Err((n, rc)) = admit(
+            req,
+            s.hp_caps,
+            s.provider_uid,
+            &facts,
+            net,
+            &s.ranges,
+            &mut msg,
+        ) {
+            say_create_refused(sys, msg.get(..n).unwrap_or(&[]), rc);
+            emit(s, cid, EV_STATUS, id, b"failed", rc, &[], Some(req));
+            return;
+        }
+        let sl = match spawn_src(&mut src, req, s.hp_caps, net) {
             Ok(n) => n,
             Err(code) => {
                 say_create_refused(sys, b"the process spec", code);
@@ -4394,11 +4740,33 @@ pub unsafe extern "C" fn module_new(
         s.creating.seal_n = 0;
         s.creating.key_ready = false;
         s.owner_master = -1;
+        s.cl_len = 0;
+        s.sv_len = 0;
+        s.provider_uid = 0;
         params_def::set_defaults(s);
         params_def::parse_tlv(s, params, params_len);
         if s.blobs_over > 0 {
             log_blobs_over(&*s.syscalls, s.blobs_over);
             return -22;
+        }
+        // The cluster's ranges, node_routes' defaults unless stated.
+        let cl = match s.cl_txt.get(..usize::from(s.cl_len)) {
+            Some([]) => nd_parse_cidr(b"10.244.0.0/16"),
+            Some(t) => nd_parse_cidr(t),
+            None => None,
+        };
+        let sv = match s.sv_txt.get(..usize::from(s.sv_len)) {
+            Some([]) => nd_parse_cidr(b"10.96.0.0/16"),
+            Some(t) => nd_parse_cidr(t),
+            None => None,
+        };
+        match (cl, sv) {
+            (Some(c), Some(v)) => s.ranges = [c, v],
+            _ => {
+                let m = b"[workload_effect] refused: `cluster_cidr`/`service_cidr` is not <a.b.c.d>/<n>";
+                dev_log(&*s.syscalls, 1, m.as_ptr(), m.len());
+                return -22;
+            }
         }
         0
     }

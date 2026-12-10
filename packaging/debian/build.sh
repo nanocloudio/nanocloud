@@ -82,8 +82,8 @@ done
 # `fluxor exec nanocloud` (the nanocloud_cli applet fmod).
 ln -sf fluxor "${STAGING_ROOT}/usr/bin/nanocloud"
 # The net provider by a fixed name, for what calls it outside `fluxor run`:
-# the unit's post-stop reclaim (`ExecStopPost=+/usr/bin/fluxor-provider-net
-# reclaim`) names no target triple.
+# the unit's post-stop reclaim (the privilege profile's
+# `ExecStopPost=/usr/bin/fluxor-provider-net reclaim`) names no target triple.
 ln -sf "../lib/nanocloud/fluxor/target/${FLUXOR_TARGET}/release/fluxor-provider-net" \
     "${STAGING_ROOT}/usr/bin/fluxor-provider-net"
 
@@ -131,6 +131,12 @@ install -Dm755 "${SCRIPT_DIR}/nanocloud-cluster.sh" "${STAGING_ROOT}/usr/sbin/na
 # The node graph (dataplane workload substrate).
 install -Dm644 "${SCRIPT_DIR}/fluxor-node.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/node.yaml"
 install -Dm644 "${SCRIPT_DIR}/nanocloud.service" "${STAGING_ROOT}/lib/systemd/system/nanocloud.service"
+# The privilege profiles: each a drop-in for the unit (its identity,
+# capabilities and ExecStart), postinst linking the one cluster.env names;
+# and the state layout both postinst and the unit's start step write.
+install -Dm644 "${SCRIPT_DIR}/privilege-user.conf" "${STAGING_ROOT}/usr/lib/nanocloud/privilege-user.conf"
+install -Dm644 "${SCRIPT_DIR}/privilege-rooted.conf" "${STAGING_ROOT}/usr/lib/nanocloud/privilege-rooted.conf"
+install -Dm755 "${SCRIPT_DIR}/nanocloud-layout.sh" "${STAGING_ROOT}/usr/lib/nanocloud/nanocloud-layout.sh"
 install -Dm644 "${SCRIPT_DIR}/nanocloud.default" "${STAGING_ROOT}/etc/default/nanocloud"
 
 # The `nanocloud` CLI applet package source (postinst runs `fluxor install`) + the
@@ -166,6 +172,8 @@ install -Dm644 "${SCRIPT_DIR}/conffiles" "${DEBIAN_DIR}/conffiles"
 install -Dm644 "${SCRIPT_DIR}/nanocloud.logrotate" "${STAGING_ROOT}/etc/logrotate.d/nanocloud"
 install -Dm644 "${SCRIPT_DIR}/60-nanocloud-nbd.rules" "${STAGING_ROOT}/lib/udev/rules.d/60-nanocloud-nbd.rules"
 
+# uidmap: newuidmap and newgidmap, through which a `user` node maps its
+# workloads' ids from its subuid and subgid range.
 INSTALLED_SIZE=$(du -sk "${STAGING_ROOT}" | cut -f1)
 cat >"${DEBIAN_DIR}/control" <<EOF
 Package: nanocloud
@@ -174,7 +182,7 @@ Section: admin
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: Nanocloud Authors <support@nanocloud.io>
-Depends: systemd (>= 254), ca-certificates, passwd
+Depends: systemd (>= 254), ca-certificates, passwd, uidmap
 Recommends: libasound2t64 | libasound2, nbd-client
 Installed-Size: ${INSTALLED_SIZE}
 Description: Nanocloud — a fluxor-native Kubernetes control plane

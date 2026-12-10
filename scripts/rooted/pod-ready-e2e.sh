@@ -33,12 +33,12 @@
 #   done      a Pod that exits 0 (restartPolicy Never): Completed, 0/1
 #   quiet     a settled Pod's status is not written again
 #
-# Needs passwordless sudo: the node runs as root, as the deb's service does.
+# Needs passwordless sudo: the node runs as root, as a `rooted` node's service does.
 # Without it the suite skips, and NANOCLOUD_REQUIRE_E2E=1 makes that a
 # failure.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PORT=7467
 REG_PORT=5399
 APP_PORT=18093

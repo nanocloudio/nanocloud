@@ -37,6 +37,10 @@ pub mod poddns {
     include!("../_shared/poddns.rs");
 }
 pub use poddns::*;
+pub mod netdecl {
+    include!("../_shared/netdecl.rs");
+}
+pub use netdecl::*;
 pub mod podres {
     use super::*;
     include!("../_shared/podres.rs");

@@ -23,10 +23,10 @@
 # ephemeral, as an emptyDir is upstream: what must outlive a Pod belongs in a
 # claim, which is what this proves.
 #
-# Needs passwordless sudo: the node runs as root, as the deb's service does.
+# Needs passwordless sudo: the node runs as root, as a `rooted` node's service does.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PORT=7473
 REG_PORT=5413
 

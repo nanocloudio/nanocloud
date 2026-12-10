@@ -28,31 +28,43 @@ NC_HOST_TRIPLE="${NC_HOST_TRIPLE:-aarch64-unknown-linux-gnu}"
 NC_RETIRED_RUNTIME_ENV='FLUXOR_(STORE_DIR|STATE_DIR|MOUNT_ROOT|RUN_DIR|INSTANCE|PLAN|TUNABLE_DIR|NET_POLICY_DRYRUN|FACTS_DIR|HOST_CGROUP_ROOT|PARAM_STORE|DRAIN_MS|PROC_[A-Z_]+|EXEC|EXEC_LOG_STDERR|CA_BUNDLE)='
 
 # What a `capabilities.add` may grant: every capability nanocloud's Pod API
-# names (podres.rs `pr_cap_number`), as nanocloud.service's ceiling.
+# names (podres.rs `pr_cap_number`), as the `rooted` privilege profile's
+# ceiling (packaging/debian/privilege-rooted.conf; scripts/rooted/service-unit-e2e.sh holds
+# the two equal).
 NC_CAP_CEILING="CHOWN,DAC_OVERRIDE,DAC_READ_SEARCH,FOWNER,FSETID,KILL,SETGID,SETUID,SETPCAP,LINUX_IMMUTABLE,NET_BIND_SERVICE,NET_BROADCAST,NET_ADMIN,NET_RAW,IPC_LOCK,IPC_OWNER,SYS_MODULE,SYS_RAWIO,SYS_CHROOT,SYS_PTRACE,SYS_PACCT,SYS_ADMIN,SYS_BOOT,SYS_NICE,SYS_RESOURCE,SYS_TIME,SYS_TTY_CONFIG,MKNOD,LEASE,AUDIT_WRITE,AUDIT_CONTROL,SETFCAP,MAC_OVERRIDE,MAC_ADMIN,SYSLOG,WAKE_ALARM,BLOCK_SUSPEND,AUDIT_READ,PERFMON,BPF,CHECKPOINT_RESTORE"
 
+# nc_rooted_identity_flags
+#   The identities a runtime an e2e starts as root splits root across, as a
+#   `rooted` node's (packaging/debian/privilege-rooted.conf): the providers
+#   run as `nanocloud-provider` and the secret holders as `nanocloud-secret`;
+#   the runtime itself drops to this user's identity, so the run's files
+#   stay this user's.
+nc_rooted_identity_flags() {
+  printf -- '--service-user=%s:%s --provider-user=nanocloud-provider --secret-provider-user=nanocloud-secret\n' \
+    "$(id -u)" "$(id -g)"
+}
+
 # nc_root_runtime_flags <source-root>...
-#   The fluxor-linux flags of a runtime an e2e starts as root. The runtime
-#   drops to a service identity once its spawner is up: this user's, so the
-#   run's files stay this user's. The workload provider (`fluxor-provider`,
-#   holding no file capability) mounts workload roots and volumes only from
-#   beneath its source roots, which it must be able to traverse: each root
-#   named is given to the provider's group. Image trees are built under
-#   `<first source root>/rootfs` (the runtime's `--tree-root`, made by the
-#   spawner, never pre-made), which the e2e's `/config/image` `rootfs=`
-#   names. No null sandbox is allowed, as on a node (nanocloud.service), and
-#   the same capability ceiling. Needs the node users (`sudo make
-#   node-users` in fluxor).
+#   The fluxor-linux flags of a runtime an e2e starts as root: a `rooted`
+#   node's identities (nc_rooted_identity_flags). The workload provider
+#   (`nanocloud-provider`, holding no file capability) mounts workload roots
+#   and volumes only from beneath its source roots, which it must be able to
+#   traverse: each root named is given to the provider's group. Image trees
+#   are built under `<first source root>/rootfs` (the runtime's
+#   `--tree-root`, made by the spawner, never pre-made), which the e2e's
+#   `/config/image` `rootfs=` names. No null sandbox is allowed, as on a node,
+#   and the same capability ceiling. Needs the node's accounts
+#   (nc_node_users says how).
 nc_root_runtime_flags() {
   local d
   nc_node_users || return 1
   for d in "$@"; do
-    sudo -n chgrp fluxor-provider "$d" && sudo -n chmod g+rx "$d" \
-      || { echo "FAIL: cannot give $d to fluxor-provider's group (no node users?)" >&2; return 1; }
+    sudo -n chgrp nanocloud-provider "$d" && sudo -n chmod g+rx "$d" \
+      || { echo "FAIL: cannot give $d to nanocloud-provider's group (no node accounts?)" >&2; return 1; }
     printf -- '--workload-source-root=%s ' "$d"
   done
-  printf -- '--tree-root=%s/rootfs --workload-cap-ceiling=%s --service-user=%s:%s\n' \
-    "$1" "$NC_CAP_CEILING" "$(id -u)" "$(id -g)"
+  printf -- '--tree-root=%s/rootfs --workload-cap-ceiling=%s %s\n' \
+    "$1" "$NC_CAP_CEILING" "$(nc_rooted_identity_flags)"
 }
 
 # nc_node_roots <dir>
@@ -67,21 +79,19 @@ nc_node_roots() {
 }
 
 # nc_node_users
-#   Whether this host has the users a runtime started as root drops to: the
-#   runtime's own (`fluxor`) and its host providers' (`fluxor-provider`,
-#   `fluxor-secret`). A node started as root is a `rooted` node
-#   (fluxor/.context/rfc_rootless_workloads.md): it splits root across three
-#   distinct identities and refuses to share them, so an e2e that starts a
-#   runtime as root needs them, as a node's packaging creates them. Until the
-#   RFC's `user` privilege mode lands, there is no rootless way to run it.
-#   Says how to make them when they are missing.
+#   Whether this host has the accounts a runtime started as root splits root
+#   across: a `rooted` node's providers' (`nanocloud-provider`) and secret
+#   holders' (`nanocloud-secret`) (fluxor/.context/rfc_rootless_workloads.md).
+#   A runtime started as root refuses to share them with its own identity,
+#   so an e2e that starts one as root needs them, as the package's `rooted`
+#   profile creates them. Says how to make them when they are missing.
 nc_node_users() {
   local u missing=""
-  for u in fluxor fluxor-provider fluxor-secret; do
+  for u in nanocloud-provider nanocloud-secret; do
     id -u "$u" >/dev/null 2>&1 || missing="$missing $u"
   done
   [ -z "$missing" ] && return 0
-  echo "this host has no node users ($missing ): run \`sudo make node-users\` in fluxor" >&2
+  echo "this host has no node accounts ($missing ): run \`sudo packaging/debian/nanocloud-layout.sh accounts rooted\` in nanocloud" >&2
   return 1
 }
 

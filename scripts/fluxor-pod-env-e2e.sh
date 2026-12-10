@@ -219,10 +219,32 @@ case "$(nc_store_get "$STORE" "/~node/node-1/metal-sandboxes/$UID_")" in
 esac
 
 echo "== 6b. the Secret's volume is the AtomicWriter layout; the Secret updated, the graph reads the new value =="
+# A node run without root mounts the Pod's volumes in its own user and mount
+# namespace, the one its volume provider runs in: the host sees only the
+# empty mount point. The volume is read from there (the namespace is this
+# user's, so entering it needs no privilege); a node sharing the host's
+# namespaces is read directly.
+VOL_PID=""
+for p in $(pgrep -f fluxor-provider-volume); do
+  a="$p"
+  while [ -n "$a" ] && [ "$a" -gt 1 ]; do
+    [ "$a" = "$RUNTIME_PID" ] && { VOL_PID="$p"; break 2; }
+    a="$(awk '/^PPid:/ {print $2}' "/proc/$a/status" 2>/dev/null)"
+  done
+done
+[ -n "$VOL_PID" ] || fail "no volume provider under the runtime ($RUNTIME_PID)"
+in_node() {
+  if [ "$(readlink "/proc/$VOL_PID/ns/user")" = "$(readlink /proc/self/ns/user)" ] \
+     && [ "$(readlink "/proc/$VOL_PID/ns/mnt")" = "$(readlink /proc/self/ns/mnt)" ]; then
+    "$@"
+  else
+    nsenter -t "$VOL_PID" -U -m --preserve-credentials -- "$@"
+  fi
+}
 VD="$D/mnt/pods/$UID_/volumes/enrol"
-[ -L "$VD/..data" ] && [ -L "$VD/key" ] && [ "$(readlink "$VD/key")" = "..data/key" ] \
-  || fail "the Secret's volume is not the AtomicWriter layout: $(ls -la "$VD" 2>&1)"
-stamp="$(readlink "$VD/..data")"
+in_node test -L "$VD/..data" && in_node test -L "$VD/key" && [ "$(in_node readlink "$VD/key")" = "..data/key" ] \
+  || fail "the Secret's volume is not the AtomicWriter layout: $(in_node ls -la "$VD" 2>&1)"
+stamp="$(in_node readlink "$VD/..data")"
 echo "   key -> ..data/key, ..data -> $stamp  (read through the links: $(line secret))"
 r="$(api PUT /api/v1/namespaces/default/secrets/enrol '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"enrol","namespace":"default"},"data":{"key":"'"$(printf 'enrol-key-2\n' | base64)"'","extra":"'"$(printf 'x' | base64)"'"}}')"
 case "$r" in 200\|*) echo "   PUT secrets/enrol -> 200 (key changed, extra added)" ;; *) fail "PUT secret: ${r:0:200}" ;; esac
@@ -232,11 +254,11 @@ for _ in $(seq 60); do
 done
 [ "$(line updated=)" = "[envp] updated=enrol-key-2" ] || { dump; fail "the graph did not read the updated Secret: '$(line updated=)'"; }
 echo "   $(line updated=)  (the same path, ..data swapped)"
-[ "$(readlink "$VD/..data")" != "$stamp" ] || fail "..data was not swapped: $(ls -la "$VD")"
-[ "$(cat "$VD/extra" 2>/dev/null)" = "x" ] || fail "the added key is not in the volume: $(ls -la "$VD")"
+[ "$(in_node readlink "$VD/..data")" != "$stamp" ] || fail "..data was not swapped: $(in_node ls -la "$VD")"
+[ "$(in_node cat "$VD/extra" 2>/dev/null)" = "x" ] || fail "the added key is not in the volume: $(in_node ls -la "$VD")"
 CD="$D/mnt/pods/$UID_/volumes/ident"
-[ "$(cat "$CD/sub/cell" 2>/dev/null)" = "cell-7" ] \
-  || fail "a ConfigMap item's nested path does not read: $(find "$CD" -printf '%y %p\n' 2>&1)"
+[ "$(in_node cat "$CD/sub/cell" 2>/dev/null)" = "cell-7" ] \
+  || fail "a ConfigMap item's nested path does not read: $(in_node find "$CD" -printf '%y %p\n' 2>&1)"
 echo "   the added key and a ConfigMap item's nested path sub/cell read through ..data"
 
 echo "== 7. deleted and created again: its state lived on the claim =="

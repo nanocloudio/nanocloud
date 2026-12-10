@@ -26,21 +26,33 @@
 # waits for its input channel to drain.
 NC_COMPILE_TRIES="${NC_COMPILE_TRIES:-6}"
 _nc_graph_field() { # _nc_graph_field <plan-path> <entry> <field>
-  local hex out try=1
+  local hex out err rc try=1
   hex="$(python3 -c "import sys;print(open(sys.argv[1],'rb').read().hex())" "$1")"
+  err="$(mktemp)"
   while :; do
-    out="$(fluxor exec chronicle -- graph "$hex" "$2" linux 2>/dev/null)" || true
+    rc=0
+    out="$(fluxor exec chronicle -- graph "$hex" "$2" linux 2>"$err")" || rc=$?
+    # The applet itself failing (a stale bundle, an ABI it was not built
+    # against) answers nothing, like a plan with no such field: say why, or
+    # every caller sees an empty param and no reason.
+    if [ "$rc" -ne 0 ] && [ -z "$out" ]; then
+      echo "   chronicle applet failed (exit $rc) for $(basename "$1") $2: $(grep -m1 -i 'error' "$err" | sed 's/\x1b\[[0-9;]*m//g')" >&2
+      rm -f "$err"
+      return 0
+    fi
     if [[ "$out" =~ $3:\ \{hex:\ \"([0-9a-f]+)\"\} ]]; then
       printf '%s' "${BASH_REMATCH[1]}"
+      rm -f "$err"
       return 0
     fi
     # A refusal (`error: ...`, no graph at all) and a whole graph that simply
     # carries no such field are answers; only a graph begun and not finished
     # is a cut.
     if [[ "$out" != "target: "* ]] || [[ "$out" == *$'\nwiring:\n'*"to: cli_out.bytes_in" ]]; then
+      rm -f "$err"
       return 0
     fi
-    [ "$try" -ge "$NC_COMPILE_TRIES" ] && return 0
+    [ "$try" -ge "$NC_COMPILE_TRIES" ] && { rm -f "$err"; return 0; }
     echo "   note: chronicle answered ${#out} byte(s) for $(basename "$1") $2 with no $3 param — asking again ($try/$NC_COMPILE_TRIES; a cut applet stdout)" >&2
     try=$((try + 1))
   done

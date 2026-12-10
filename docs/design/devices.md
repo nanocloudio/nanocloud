@@ -320,10 +320,11 @@ same port with the same certificate.
   and the broker are built (above). `device_enroll` (re-enroll by key, else
   redeem the token; the answer on `identity_cert`), `cmd_switch` and the
   `nanocloud_device` stacks are written and host-tested, and Acorn's
-  `scripts/mvp-e2e.sh` runs the whole flow with a Linux board. The pico2w
-  image fits with both `tls` instances the `stream_client` variant and `ip`
-  `small_table`: 231,056 B of state against 245,760 B. Not yet run on a
-  board (A5). Per-board values come
+  `scripts/mvp-e2e.sh` runs the whole flow with a Linux board. Acorn's
+  `scripts/mvp-pico.sh` runs it on a real pico2w (A5). The image fits the
+  RP2350's default 240 KiB state arena with both `tls` instances the
+  `stream_client` variant and `ip` `small_table`, under the default fault
+  policy. Per-board values come
   from Fluxor's provisioning record by key name, not the RP parameter store,
   which keys overrides by module index.
 - **The token sealed.** `/device-claim-of/<ns>/<name>` keeps the token in the

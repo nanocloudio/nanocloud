@@ -136,7 +136,9 @@ echo "   ok: scheduler reconciled and bound both pods with adaptive tick enabled
 echo "== 4. fleet invariant: every nanocloud app module is adaptive-safe =="
 bad=0
 for mf in "$ROOT"/modules/app/*/manifest.toml; do
-  tc="$(grep -oE 'timer_class *= *"[a-z_]+"' "$mf" | grep -oE '"[a-z_]+"' | tr -d '"')"
+  # `|| true`: a manifest with no timer_class makes grep fail, which under
+  # pipefail would end the script silently instead of reporting it below.
+  tc="$(grep -oE 'timer_class *= *"[a-z_]+"' "$mf" | grep -oE '"[a-z_]+"' | tr -d '"' || true)"
   case "$tc" in
     agnostic|wall_clock|replicated_clock) ;;
     "") echo "   UNATTESTED (blocks mechanism-b): ${mf#$ROOT/}"; bad=1 ;;

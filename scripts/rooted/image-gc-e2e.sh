@@ -14,10 +14,10 @@
 #      the image being pulled is never touched
 #   4. a Pod asking for app:v1 again pulls it again and runs
 #
-# Needs passwordless sudo: the runtime runs as root, as the node does.
+# Needs passwordless sudo: the runtime runs as root, as a `rooted` node does.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 PORT=5400
 

@@ -2,6 +2,15 @@
 
 set -e
 
+case "$1" in
+    remove|purge)
+        # The privilege profile's drop-in, linked by postinst to a file of
+        # this package's.
+        rm -f /etc/systemd/system/nanocloud.service.d/privilege.conf
+        rmdir /etc/systemd/system/nanocloud.service.d 2>/dev/null || true
+    ;;
+esac
+
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload || true
 fi
@@ -12,6 +21,18 @@ case "$1" in
         # Generated at postinst (package emit) / runtime (store, state).
         rm -rf /usr/lib/nanocloud/fluxor/target/fluxor \
                /var/lib/nanocloud.io/fluxor
+        # The node's accounts, of either profile, and those of an install
+        # from before the profiles (`fluxor`, `fluxor-provider`,
+        # `fluxor-secret`), with their subuid and subgid ranges.
+        for u in nanocloud-secret nanocloud-provider nanocloud fluxor-secret fluxor-provider fluxor; do
+            if id -u "$u" >/dev/null 2>&1; then
+                userdel "$u" >/dev/null 2>&1 \
+                    || echo "nanocloud: cannot remove the user $u" >&2
+            fi
+            if getent group "$u" >/dev/null 2>&1; then
+                groupdel "$u" >/dev/null 2>&1 || true
+            fi
+        done
     ;;
 esac
 

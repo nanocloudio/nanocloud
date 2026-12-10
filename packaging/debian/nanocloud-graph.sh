@@ -165,8 +165,10 @@
 # The PKI directory holds this node's peer key (peer.der, peer.key.der),
 # each replica's certificate as peers/<id>.pem, and the admin keys as
 # operators/*.pem and observers/*.pem. A replica's pin and an admin's are
-# the SHA-256 of the key's raw point; trust.pem, written here, is every one
-# of those certificates — the anchors the peer links accept.
+# the SHA-256 of the key's raw point; trust.pem, written here beside the
+# rendered graph (the PKI directory is root's, and the node may render its
+# graph as its own account), is every one of those certificates — the
+# anchors the peer links accept.
 #
 # Under `authority` it holds no key. A worker's holds what joining it
 # gave (scripts/rig-join.sh writes both beside the operator's kubeconfig):
@@ -178,6 +180,8 @@ set -eu
 
 TEMPLATE="$1"
 OUT="$2"
+mkdir -p "$(dirname "$OUT")"
+TRUST="$(cd "$(dirname "$OUT")" && pwd -P)/trust.pem"
 ENV_FILE="${NANOCLOUD_CLUSTER_ENV:-/etc/nanocloud.io/cluster.env}"
 # `NANOCLOUD_*=value` lines; a value already in the environment wins.
 if [ -r "$ENV_FILE" ]; then
@@ -229,6 +233,19 @@ PODS="${NANOCLOUD_PODS:-0}"
 CLUSTER_CIDR="${NANOCLOUD_CLUSTER_CIDR:-10.244.0.0/16}"
 case "$CLUSTER_CIDR" in
     *[!0-9./]*|"") fail "NANOCLOUD_CLUSTER_CIDR is '$CLUSTER_CIDR', not <a.b.c.d>/<n>" ;;
+esac
+# The node's privilege profile: on a `rooted` node the workload provider
+# runs as `nanocloud-provider`, whose uid no shared-posture workload may
+# take (workload_effect `provider_uid`). A `user` node's workloads take
+# ids the node never holds, so it names none.
+PROVIDER_UID=0
+case "${NANOCLOUD_PRIVILEGE:-user}" in
+    user) ;;
+    rooted)
+        PROVIDER_UID="$(id -u nanocloud-provider 2>/dev/null)" \
+            || fail "NANOCLOUD_PRIVILEGE is rooted, but there is no nanocloud-provider account (dpkg-reconfigure nanocloud makes it)"
+        ;;
+    *) fail "NANOCLOUD_PRIVILEGE is '${NANOCLOUD_PRIVILEGE}', not user or rooted" ;;
 esac
 NETPOLICY="${NANOCLOUD_NETPOLICY:-1}"
 case "$NETPOLICY" in 0|1) ;; *) fail "NANOCLOUD_NETPOLICY is '$NETPOLICY', not 0 or 1" ;; esac
@@ -331,9 +348,10 @@ KUBELET_WIRING=""
 if [ "$PODS" = 1 ] && grep -q "__KUBELET_MODULES__" "$TEMPLATE"; then
     F="$(fragment "${NANOCLOUD_KUBELET_FRAGMENT:-}" kubelet.yaml fluxor-podlifecycle.yaml)" \
         || fail "no kubelet graph beside $TEMPLATE"
-    # Its blob cache is the pull's.
+    # Its blob cache is the pull's; the cluster's Pod range, which no Pod's
+    # network declaration may overlap; the provider's uid.
     KUBELET_MODULES="$(modules_of "$F" \
-        | sed "s#^    blobs: \"/var/lib/nanocloud.io/image/blobs\"\$#    blobs: \"$IMAGE_BLOBS\"#")"
+        | sed "s#^    blobs: \"/var/lib/nanocloud.io/image/blobs\"\$#    blobs: \"$IMAGE_BLOBS\"\\n    cluster_cidr: \"$CLUSTER_CIDR\"\\n    provider_uid: $PROVIDER_UID#")"
     KUBELET_WIRING="$(wiring_of "$F")"
     # The image pull: the fragment as installed, given this node's registry.
     F="$(fragment "${NANOCLOUD_IMAGE_FRAGMENT:-}" image.yaml fluxor-imagepull.yaml)" \
@@ -515,8 +533,8 @@ if [ "$PEER_TRUST" = authority ]; then
       voters: $VOTERS"
 else
     peer_tls() {
-        printf '    peer_auth: pinned\n    trust: "%s/trust.pem"\n    cert_file: "%s/peer.der"\n    key_file: "%s/peer.key.der"' \
-            "$PKI" "$PKI" "$PKI"
+        printf '    peer_auth: pinned\n    trust: "%s"\n    cert_file: "%s/peer.der"\n    key_file: "%s/peer.key.der"' \
+            "$TRUST" "$PKI" "$PKI"
     }
     PEER_SERVER_TRUST="$(peer_tls)"
     PEER_CLIENT_TRUST="$(peer_tls)"
@@ -728,11 +746,10 @@ ADMIN_LINES="${ADMIN_LINES#
 if [ "$PEER_TRUST" = pins ]; then
     umask 022
     cat "$PKI"/peers/*.pem $(ls "$PKI"/operators/*.pem "$PKI"/observers/*.pem 2>/dev/null) \
-        > "$PKI/trust.pem.new"
-    mv "$PKI/trust.pem.new" "$PKI/trust.pem"
+        > "$TRUST.new"
+    mv "$TRUST.new" "$TRUST"
 fi
 
-mkdir -p "$(dirname "$OUT")"
 # The fragment first: its own placeholders are rendered with the rest.
 fluxor render-template "$TEMPLATE" \
     --var "REPLICA_MODULES=$REPLICA_MODULES" \

@@ -5,6 +5,8 @@ type = "Transformer"
 entry = "mod.rs"
 edition = "2021"
 hardware_targets = ["rp2350", "bcm2712", "linux"]
+# It answers each command as it arrives and keeps no timer.
+timer_class = "agnostic"
 
 # The example application of Acorn `docs/design/device-provisioning.md`
 # ("The customer's graph"), behind the `nanocloud_device` stack's exports:

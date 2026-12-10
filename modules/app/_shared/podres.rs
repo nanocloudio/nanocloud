@@ -1,9 +1,10 @@
 // A Pod's container as its node runs it: the kubelet's half of the
 // Kubernetes semantics a flat node record cannot say by itself, transcribed
-// once on the control plane (`pod_resolve`), `include!`d after `json.rs` and
+// once on the control plane (`pod_resolve`), `include!`d after `json.rs`,
 // `pathmod.rs` (whose `ArgvOut`, `pm_quantity`, `pm_json_argv`, `pm_dec` and
-// `pm_overflow` it uses). Pure: what it reads past the Pod comes through a
-// [`PrWorld`] — the store, for the module; fixtures, for the harness.
+// `pm_overflow` it uses) and `netdecl.rs`. Pure: what it reads past the Pod
+// comes through a [`PrWorld`] — the store, for the module; fixtures, for the
+// harness.
 //
 // What it decides, by upstream's rules (kubelet `makeEnvironmentVariables`,
 // `ExpandContainerCommandAndArgs`, the API server's defaults):
@@ -43,7 +44,14 @@
 //             `@m/<vol>/<bytes>[/<fsGroup>/<a|r>]`, 0 bytes the runtime's
 //             default bound), a ConfigMap
 //             `@c/<vol>/<ns>/<name>/<mode>/<optional>/<fsGroup>[/<key>=<path>|…]`,
-//             a Secret `@s/…` the same way — each `:<mountPath>[:ro]`
+//             a Secret `@s/…` the same way — each `:<mountPath>[:ro]`; then
+//             the container's rendered files (`files.nanocloud.io/<container>`,
+//             pr_files), each `@f/…:<path>:ro`, which volume_files renders
+//   network   the container's declarations (`network.nanocloud.io/<container>`:
+//             its TUN/TAP interfaces, routes and egress) as `netd=<hex>`, the
+//             host-process source's net part (_shared/netdecl.rs), checked
+//             here by the workload provider's rules (pr_net); `hostnet=true`
+//             for a hostNetwork Pod
 //   restart   the Pod's policy (`always` unless stated); an init container's
 //             is `onfailure` unless the Pod's is `never`
 //
@@ -621,7 +629,7 @@ pub fn pr_b64(s: &[u8], out: &mut [u8]) -> Option<usize> {
 /// `$$` is a literal `$`, `$(NAME)` the value `look` finds — or itself, as
 /// written, when it finds none — and `$` before anything else is itself.
 /// `None` when the result does not fit `out`.
-fn pr_expand<'v, L: Fn(&[u8]) -> Option<&'v [u8]>>(
+pub fn pr_expand<'v, L: Fn(&[u8]) -> Option<&'v [u8]>>(
     src: &[u8],
     look: L,
     out: &mut [u8],
@@ -1754,6 +1762,452 @@ fn pr_volume<W: PrWorld>(
     Some(())
 }
 
+/// The first member of the object `obj` whose name `known` does not
+/// accept; None when every one is known (or `obj` is no object).
+fn pr_unknown_key(obj: &[u8], known: fn(&[u8]) -> bool) -> Option<&[u8]> {
+    let mut i = j_ws(obj, 0);
+    if obj.get(i) != Some(&b'{') {
+        return None;
+    }
+    i = j_ws(obj, i + 1);
+    while obj.get(i) == Some(&b'"') {
+        let ks = i + 1;
+        let mut ke = ks;
+        while let Some(&c) = obj.get(ke) {
+            if c == b'"' {
+                break;
+            }
+            ke += if c == b'\\' { 2 } else { 1 };
+        }
+        let k = obj.get(ks..ke).unwrap_or(&[]);
+        if !known(k) {
+            return Some(k);
+        }
+        i = j_ws(obj, ke + 1);
+        if obj.get(i) != Some(&b':') {
+            return None;
+        }
+        i = j_ws(obj, j_skip(obj, j_ws(obj, i + 1)));
+        if obj.get(i) == Some(&b',') {
+            i = j_ws(obj, i + 1);
+        }
+    }
+    None
+}
+
+/// The annotation `<prefix><container>` of the Pod (its `metadata.annotations`
+/// `ann`), its string decoded into `val`: its length, 0 when the Pod has
+/// none. None (said) when it does not fit.
+fn pr_annotation(
+    ann: &[u8],
+    prefix: &[u8],
+    cname: &[u8],
+    val: &mut [u8],
+    err: &mut PrErr,
+) -> Option<usize> {
+    let mut key = [0u8; 128];
+    let mut kl = 0usize;
+    for &c in prefix.iter().chain(cname) {
+        *key.get_mut(kl)? = c;
+        kl += 1;
+    }
+    let Some(raw) = pr_m(ann, key.get(..kl).unwrap_or(&[])) else {
+        return Some(0);
+    };
+    if raw.first() != Some(&b'"') {
+        err.set(&[key.get(..kl).unwrap_or(&[]), b": an annotation is a string"]);
+        return None;
+    }
+    match pr_unescape(pr_s(Some(raw)), val) {
+        Some(n) => Some(n),
+        None => {
+            err.set(&[
+                key.get(..kl).unwrap_or(&[]),
+                b": larger than this node carries",
+            ]);
+            None
+        }
+    }
+}
+
+/// Whether the Pod's annotations `ann` name `<prefix><container>`.
+fn pr_has_annotation(ann: &[u8], prefix: &[u8], cname: &[u8]) -> bool {
+    let mut key = [0u8; 128];
+    let mut kl = 0usize;
+    for &c in prefix.iter().chain(cname) {
+        match key.get_mut(kl) {
+            Some(d) => *d = c,
+            None => return false,
+        }
+        kl += 1;
+    }
+    pr_m(ann, key.get(..kl).unwrap_or(&[])).is_some()
+}
+
+/// The annotation naming a container's network declarations.
+const PR_NET_ANN: &[u8] = b"network.nanocloud.io/";
+/// The annotation naming a container's rendered files.
+const PR_FILES_ANN: &[u8] = b"files.nanocloud.io/";
+/// Rendered files one container states at most.
+const PR_MAX_FILES: usize = 16;
+
+/// A container's network declarations (`network.nanocloud.io/<container>`:
+/// a JSON object of `interfaces`, `routes` and `egress`) as the host-process
+/// source's net part (_shared/netdecl.rs) into `part`: its length, 0 when
+/// the container declares none (or a config error was said). What is
+/// malformed, or what the workload provider would refuse, is the
+/// container's config error:
+///
+///   interfaces  `{"kind": "tun"|"tap", "name": <ifname>, "mtu": <68..65535>?,
+///               "address": "<a.b.c.d>/<1..32>"?}`
+///   routes      `{"prefix": "<network>/<n>", "via": <a declared interface>}`
+///   egress      `{"from": "<network>/<n>", "translate": "masquerade"}`
+fn pr_net(
+    ann: &[u8],
+    cname: &[u8],
+    val: &mut [u8],
+    part: &mut [u8; ND_PART_MAX],
+    err: &mut PrErr,
+) -> usize {
+    let Some(n) = pr_annotation(ann, PR_NET_ANN, cname, val, err) else {
+        return 0;
+    };
+    if n == 0 {
+        return 0;
+    }
+    let doc = val.get(..n).unwrap_or(&[]);
+    let bad = |what: &[u8], err: &mut PrErr| {
+        err.set(&[PR_NET_ANN, cname, b": ", what]);
+        0usize
+    };
+    if doc.get(j_ws(doc, 0)) != Some(&b'{') {
+        return bad(b"not a JSON object", err);
+    }
+    if let Some(k) = pr_unknown_key(doc, |k| matches!(k, b"interfaces" | b"routes" | b"egress")) {
+        err.set(&[PR_NET_ANN, cname, b": unknown member \"", k, b"\""]);
+        return 0;
+    }
+    let mut p = 1usize;
+    let mut count = 0usize;
+    // One entry's head; its body follows, its length written at the end.
+    for kind in [ND_INTERFACE, ND_ROUTE, ND_EGRESS] {
+        let list: &[u8] = match kind {
+            ND_INTERFACE => b"interfaces",
+            ND_ROUTE => b"routes",
+            _ => b"egress",
+        };
+        let arr = pr_m(doc, list).unwrap_or(b"[]");
+        if arr.first() != Some(&b'[') {
+            return bad(b"interfaces, routes and egress are lists", err);
+        }
+        let mut i = 0usize;
+        while let Some(e) = pr_at(arr, i) {
+            i += 1;
+            count += 1;
+            if count > ND_MAX_ENTRIES {
+                return bad(b"more than 16 declarations", err);
+            }
+            let start = p;
+            let mut put = |b: &[u8]| -> bool {
+                for &c in b {
+                    match part.get_mut(p) {
+                        Some(d) => *d = c,
+                        None => return false,
+                    }
+                    p += 1;
+                }
+                true
+            };
+            if !put(&[kind, 0]) {
+                return bad(b"larger than this node carries", err);
+            }
+            let ok = match kind {
+                ND_INTERFACE => {
+                    if pr_unknown_key(e, |k| matches!(k, b"kind" | b"name" | b"mtu" | b"address"))
+                        .is_some()
+                    {
+                        return bad(
+                            b"an interface has a member other than kind, name, mtu, address",
+                            err,
+                        );
+                    }
+                    let ty = match pr_ms(e, b"kind") {
+                        b"tun" => ND_TUN,
+                        b"tap" => ND_TAP,
+                        _ => return bad(b"an interface's kind is not tun or tap", err),
+                    };
+                    let mtu_raw = pr_ms(e, b"mtu");
+                    let mtu: u32 = if mtu_raw.is_empty() {
+                        0
+                    } else if mtu_raw.len() <= 5 && mtu_raw.iter().all(u8::is_ascii_digit) {
+                        mtu_raw
+                            .iter()
+                            .fold(0u32, |v, &c| v * 10 + u32::from(c - b'0'))
+                    } else {
+                        u32::MAX
+                    };
+                    if mtu != 0 && !(68..=65535).contains(&mtu) {
+                        return bad(b"an interface's mtu is not 68..65535", err);
+                    }
+                    let addr = pr_ms(e, b"address");
+                    let (a, pl) = if addr.is_empty() {
+                        ([0u8; 4], 0u8)
+                    } else {
+                        match nd_parse_cidr(addr) {
+                            Some((a, pl)) if pl > 0 => (a, pl),
+                            _ => return bad(b"an interface's address is not a.b.c.d/1-32", err),
+                        }
+                    };
+                    let name = pr_ms(e, b"name");
+                    let m = (mtu as u16).to_le_bytes();
+                    put(&[
+                        ty,
+                        m[0],
+                        m[1],
+                        pl,
+                        a[0],
+                        a[1],
+                        a[2],
+                        a[3],
+                        name.len().min(255) as u8,
+                    ]) && put(name)
+                }
+                ND_ROUTE => {
+                    if pr_unknown_key(e, |k| matches!(k, b"prefix" | b"via")).is_some() {
+                        return bad(b"a route has a member other than prefix, via", err);
+                    }
+                    let Some((a, pl)) = nd_parse_cidr(pr_ms(e, b"prefix")) else {
+                        return bad(b"a route's prefix is not a.b.c.d/n", err);
+                    };
+                    let via = pr_ms(e, b"via");
+                    put(&[a[0], a[1], a[2], a[3], pl, via.len().min(255) as u8]) && put(via)
+                }
+                _ => {
+                    if pr_unknown_key(e, |k| matches!(k, b"from" | b"translate")).is_some() {
+                        return bad(b"an egress has a member other than from, translate", err);
+                    }
+                    let Some((a, pl)) = nd_parse_cidr(pr_ms(e, b"from")) else {
+                        return bad(b"an egress's from is not a.b.c.d/n", err);
+                    };
+                    if pr_ms(e, b"translate") != b"masquerade" {
+                        return bad(b"an egress's translate is not masquerade", err);
+                    }
+                    put(&[a[0], a[1], a[2], a[3], pl, ND_MASQUERADE])
+                }
+            };
+            if !ok {
+                return bad(b"larger than this node carries", err);
+            }
+            let len = p - start - 2;
+            match (part.get_mut(start + 1), u8::try_from(len)) {
+                (Some(l), Ok(v)) => *l = v,
+                _ => return bad(b"larger than this node carries", err),
+            }
+        }
+    }
+    if count == 0 {
+        return 0;
+    }
+    part[0] = count as u8;
+    let part = part.get(..p).unwrap_or(&[]);
+    if let Err(why) = nd_check(part) {
+        return bad(why, err);
+    }
+    p
+}
+
+/// The container a rendered file is a volume of: the Pod's annotations, its
+/// name, which list and place it has, the Pod's namespace, its
+/// volumeMounts.
+struct PrCtr<'a> {
+    ann: &'a [u8],
+    cname: &'a [u8],
+    init: bool,
+    idx: usize,
+    ns: &'a [u8],
+    mounts: &'a [u8],
+}
+
+/// A rendered file's mode: a string of octal digits (`"0600"`) or a JSON
+/// number (decimal, as Kubernetes writes a mode), 0644 when unstated, as
+/// the three octal digits `chmod` takes.
+fn pr_file_mode(raw: Option<&[u8]>, out: &mut PrOut) -> bool {
+    match raw {
+        Some(r) if r.first() == Some(&b'"') => {
+            let s = pr_s(Some(r));
+            if s.is_empty() || s.len() > 4 || !s.iter().all(|c| (b'0'..=b'7').contains(c)) {
+                return false;
+            }
+            let v = s.iter().fold(0u32, |v, &c| (v << 3) | u32::from(c - b'0'));
+            if v > 0o777 {
+                return false;
+            }
+            out.byte(b'0' + ((v >> 6) & 7) as u8);
+            out.byte(b'0' + ((v >> 3) & 7) as u8);
+            out.byte(b'0' + (v & 7) as u8);
+            true
+        }
+        Some(r) => pr_mode(r, out),
+        None => pr_mode(&[], out),
+    }
+}
+
+/// A container's rendered files (`files.nanocloud.io/<container>`: a JSON
+/// list of `{"path", "mode", "template", "from": {"configMapKeyRef" |
+/// "secretKeyRef": {"name", "key", "optional"}}}`) appended to the volume
+/// list `o` already holds `k` entries of, one each, as volume_files
+/// renders it on the node:
+/// `@f/<vol>/<ns>/<mode>/<fsGroup>/<t>/<c|s>/<name>/<key>/<optional>/<file>:<path>:ro`
+/// — `<vol>` the container's own (`f.<c|i><index>.<n>`, a name no Pod
+/// volume can have), `<t>` `1` to expand `$(VAR)` against the container's
+/// environment and its network declarations, `<file>` the path's last
+/// component. Only the reference travels: a Secret's content is read on the
+/// node. The entries written, and whether one is `/etc/resolv.conf`.
+fn pr_files(
+    c: &PrCtr,
+    x: &mut PrScratch,
+    k: usize,
+    err: &mut PrErr,
+    o: &mut PrOut,
+) -> (usize, bool) {
+    let (cname, init, idx, ns, mounts) = (c.cname, c.init, c.idx, c.ns, c.mounts);
+    let Some(n) = pr_annotation(c.ann, PR_FILES_ANN, cname, &mut x.val2, err) else {
+        return (0, false);
+    };
+    if n == 0 {
+        return (0, false);
+    }
+    let doc = x.val2.get(..n).unwrap_or(&[]);
+    let bad = |what: &[u8], path: &[u8], err: &mut PrErr| {
+        err.set(&[PR_FILES_ANN, cname, b": ", what, b" ", path]);
+    };
+    if doc.get(j_ws(doc, 0)) != Some(&b'[') {
+        bad(b"not a JSON list", &[], err);
+        return (0, false);
+    }
+    let mut i = 0usize;
+    let mut resolv = false;
+    while let Some(f) = pr_at(doc, i) {
+        if i >= PR_MAX_FILES {
+            bad(b"more than 16 files", &[], err);
+            return (i, resolv);
+        }
+        if pr_unknown_key(f, |k| {
+            matches!(k, b"path" | b"mode" | b"template" | b"from")
+        })
+        .is_some()
+        {
+            bad(
+                b"a file has a member other than path, mode, template, from",
+                &[],
+                err,
+            );
+            return (i, resolv);
+        }
+        let path = pr_ms(f, b"path");
+        let file = path.rsplit(|&c| c == b'/').next().unwrap_or(&[]);
+        if !pr_path_ok(path, true)
+            || !path.iter().all(|&c| c != b'\\')
+            || file.is_empty()
+            || file.len() > 63
+            || file.starts_with(b"..")
+            || !file
+                .iter()
+                .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+        {
+            bad(b"a path this node cannot render:", path, err);
+            return (i, resolv);
+        }
+        // A path no mount of the container and no other file takes.
+        let mut m = 0usize;
+        while let Some(mt) = pr_at(mounts, m) {
+            m += 1;
+            if pr_ms(mt, b"mountPath") == path {
+                bad(b"a path a volumeMount takes:", path, err);
+                return (i, resolv);
+            }
+        }
+        let mut j = 0usize;
+        while j < i {
+            if pr_at(doc, j).map(|g| pr_ms(g, b"path")) == Some(path) {
+                bad(b"a path two files take:", path, err);
+                return (i, resolv);
+            }
+            j += 1;
+        }
+        let from = pr_m(f, b"from").unwrap_or(b"{}");
+        let (kind, r) = match (pr_m(from, b"configMapKeyRef"), pr_m(from, b"secretKeyRef")) {
+            (Some(r), None) => (b'c', r),
+            (None, Some(r)) => (b's', r),
+            _ => {
+                bad(
+                    b"from is not one configMapKeyRef or secretKeyRef:",
+                    path,
+                    err,
+                );
+                return (i, resolv);
+            }
+        };
+        let (name, key) = (pr_ms(r, b"name"), pr_ms(r, b"key"));
+        if !pr_name_ok(name)
+            || key.is_empty()
+            || !key
+                .iter()
+                .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        {
+            bad(b"a source this node cannot read:", path, err);
+            return (i, resolv);
+        }
+        let tpl = match pr_ms(f, b"template") {
+            b"" | b"false" => b'0',
+            b"true" => b'1',
+            _ => {
+                bad(b"template is not true or false:", path, err);
+                return (i, resolv);
+            }
+        };
+        if k + i > 0 {
+            o.byte(b',');
+        }
+        o.lit(b"@f/f.");
+        o.byte(if init { b'i' } else { b'c' });
+        o.dec(idx as u64);
+        o.byte(b'.');
+        o.dec(i as u64);
+        o.byte(b'/');
+        o.lit(ns);
+        o.byte(b'/');
+        if !pr_file_mode(pr_m(f, b"mode"), o) {
+            bad(b"mode is not a file mode:", path, err);
+            return (i, resolv);
+        }
+        o.byte(b'/');
+        if x.fsg_set {
+            o.dec(u64::from(x.fsg));
+        }
+        o.byte(b'/');
+        o.byte(tpl);
+        o.byte(b'/');
+        o.byte(kind);
+        o.byte(b'/');
+        o.lit(name);
+        o.byte(b'/');
+        o.lit(key);
+        o.lit(if pr_true(r, b"optional") {
+            b"/1/"
+        } else {
+            b"/0/"
+        });
+        o.lit(file);
+        o.byte(b':');
+        o.lit(path);
+        o.lit(b":ro");
+        resolv |= path == b"/etc/resolv.conf";
+        i += 1;
+    }
+    (i, resolv)
+}
+
 /// What [`pr_spec`] made of a container.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PrRes {
@@ -2206,6 +2660,16 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
     if x.env.over || x.svc.over {
         err.set1(b"the container's environment is larger than this node carries");
     }
+    // A container's network declarations and rendered files are a host
+    // process's: a graph-backed Pod's subgraph has neither.
+    let ann = pr_m(pr_m(pod, b"metadata").unwrap_or(b"{}"), b"annotations").unwrap_or(b"{}");
+    let cname = pr_ms(ctr, b"name");
+    if graph
+        && (pr_has_annotation(ann, PR_NET_ANN, cname)
+            || pr_has_annotation(ann, PR_FILES_ANN, cname))
+    {
+        err.set1(b"network.nanocloud.io and files.nanocloud.io are a container's, not a graph-backed Pod's");
+    }
     if graph {
         return pr_graph(w, x, pod, key, ctr, deleting, &mut err, out);
     }
@@ -2352,6 +2816,36 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
     if own {
         o.lit(b";net=own");
     }
+    // Its network declarations (`netd=`, the host-process source's net part
+    // as hex: pr_net), which its own network namespace is given before it
+    // starts. A hostNetwork Pod shares its node's (`hostnet=true`), and so
+    // has no namespace to declare them in; nor has a Pod of more than one
+    // container, which gets no network of its own.
+    let host_net = pr_ms(spec, b"hostNetwork") == b"true";
+    let mut part = [0u8; ND_PART_MAX];
+    let pl = pr_net(ann, cname, &mut x.val2, &mut part, &mut err);
+    if pl > 0 {
+        if host_net {
+            err.set(&[
+                PR_NET_ANN,
+                cname,
+                b": a hostNetwork Pod has no network of its own to declare it in",
+            ]);
+        } else if !single {
+            err.set(&[
+                PR_NET_ANN,
+                cname,
+                b": a Pod of more than one container gets no network of its own",
+            ]);
+        }
+        let mut hex = [0u8; 2 * ND_PART_MAX];
+        let hl = nd_hex(part.get(..pl).unwrap_or(&[]), &mut hex).unwrap_or(0);
+        o.lit(b";netd=");
+        o.lit(hex.get(..hl).unwrap_or(&[]));
+    }
+    if host_net {
+        o.lit(b";hostnet=true");
+    }
     if !deleting {
         // The readiness gate the node's status reads (`rp_cmd`: whether the
         // probe chain's `ready` says it): the readiness probe, else the
@@ -2405,7 +2899,6 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
     let ruid = pick(b"runAsUser");
     let rgid = pick(b"runAsGroup");
     let nonroot = pick(b"runAsNonRoot") == b"true";
-    let cname = pr_ms(ctr, b"name");
     let digits = |s: &[u8]| s.iter().all(|c| c.is_ascii_digit());
     if !digits(ruid) || !digits(rgid) {
         err.set(&[
@@ -2600,13 +3093,30 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
         }
     }
 
+    // Its rendered files, each a volume of its own (pr_files).
+    let (nf, file_resolv) = pr_files(
+        &PrCtr {
+            ann,
+            cname,
+            init,
+            idx,
+            ns,
+            mounts,
+        },
+        x,
+        k,
+        &mut err,
+        &mut o,
+    );
+    k += nf;
+
     // The Pod's /etc/resolv.conf by its dnsPolicy (_shared/poddns.rs), unless
     // a mount of the container's own puts one there: the node's own file
     // (Default), or the file the policy and dnsConfig make (ClusterFirst:
     // the cluster DNS at /cluster-dns, the search path of the namespace) —
     // a container of an image only (a host command has no root of its own
     // to bind into).
-    let mut has_resolv = false;
+    let mut has_resolv = file_resolv;
     // The same context as the runtime's resolver context for the workload
     // (`dns=<server> <search>…`, which workload_effect gives the node's net
     // provider as the owner's `OWNER_RESOLVER` context):

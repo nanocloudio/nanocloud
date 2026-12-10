@@ -253,6 +253,22 @@ unsafe fn send_close(s: &mut State) {
     s.conn = NO_CONN;
 }
 
+/// Close `conn`, a connection this module dialled and no longer holds.
+unsafe fn close_late(s: &State, conn: u16) {
+    let sys = &*s.syscalls;
+    let p = net_proto::close(conn, false);
+    let mut scratch = [0u8; 8];
+    net_write_frame(
+        sys,
+        s.net_out,
+        NET_CMD_CLOSE,
+        p.as_ptr(),
+        p.len(),
+        scratch.as_mut_ptr(),
+        scratch.len(),
+    );
+}
+
 /// The current step's request as one CMD_SEND, built in `work`.
 unsafe fn send_request(s: &mut State) -> bool {
     let Some(n) = s.core.request(&mut s.work[SEND_HDR..SEND_HDR + REQ_MAX]) else {
@@ -311,6 +327,21 @@ unsafe fn finish(s: &mut State, now: u64, o: Outcome) {
             // cycle, so the build can measure the stack.
             s.phase = PH_WAIT;
             s.at_ms = now;
+        }
+        Outcome::Deferred => {
+            let delay = s.core.delay(o).unwrap_or(0);
+            if say_it {
+                let mut l = Line {
+                    buf: [0; 160],
+                    n: 0,
+                };
+                l.put(b"[enroll] ");
+                l.why(Why::NotReady);
+                l.put(b"; dialling again each second");
+                dev_log(&*s.syscalls, 3, l.buf.as_ptr(), l.n);
+            }
+            s.phase = PH_WAIT;
+            s.at_ms = now + u64::from(delay);
         }
         Outcome::Refused(why) | Outcome::Backoff(why) => {
             let delay = s.core.delay(o).unwrap_or(0);
@@ -390,6 +421,7 @@ impl Line {
             Why::Unexpected => self.put(b"an unexpected answer"),
             Why::NoCertificate => self.put(b"the answer carried no usable certificate"),
             Why::Transport => self.put(b"no answer from the API"),
+            Why::NotReady => self.put(b"the connection to the API cannot be opened yet"),
         }
     }
 }
@@ -461,11 +493,24 @@ unsafe fn pump_net(s: &mut State, now: u64) {
                     fail(s, now);
                 }
             }
+            NET_MSG_CONNECTED if matches!(connected_parts(payload), Some(c) if c.requester_tag == s.my_tag) =>
+            {
+                // A dial this module gave up on, completed late: closed, or
+                // the provider would hold a session nobody claims.
+                close_late(s, id);
+            }
             NET_MSG_ERROR
                 if s.phase == PH_DIALING
                     && matches!(error_parts(payload), Some((_, _, tag)) if tag == s.my_tag) =>
             {
-                fail(s, now);
+                let retry = matches!(error_parts(payload),
+                    Some((_, answer, _)) if i32::from(answer) == abi::answer::RETRY);
+                if retry {
+                    let o = s.core.deferred();
+                    finish(s, now, o);
+                } else {
+                    fail(s, now);
+                }
             }
             NET_MSG_DATA if plen > 2 && id == s.conn && s.phase == PH_SENT => {
                 // The data, moved down over its frame and connection header.

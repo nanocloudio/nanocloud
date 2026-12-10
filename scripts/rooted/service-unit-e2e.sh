@@ -6,14 +6,20 @@
 # node upgraded from the host store keeps its objects: the host store.log it
 # still has is imported into lattice once, at the first start, and not again.
 #
-# The unit's own WorkingDirectory, Environment= lines and ExecStart runtime
-# flags are read from packaging/debian/nanocloud.service (with
-# /var/lib/nanocloud.io mapped into a temp dir), so the test runs what the
-# package installs, not a copy of it.
+# The unit's own WorkingDirectory and Environment= lines are read from
+# packaging/debian/nanocloud.service, and its ExecStart runtime flags from the
+# `user` privilege profile's drop-in (packaging/debian/privilege-user.conf,
+# what a fresh install runs; with /var/lib/nanocloud.io mapped into a temp
+# dir), so the test runs what the package installs, not a copy of it. It runs
+# them as this user, as a `user` node runs as its one account; the `rooted`
+# profile's ExecStart is held to the same flags but for the identities and
+# the capability ceiling.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 UNIT="$ROOT/packaging/debian/nanocloud.service"
+USER_CONF="$ROOT/packaging/debian/privilege-user.conf"
+ROOTED_CONF="$ROOT/packaging/debian/privilege-rooted.conf"
 GRAPH="$ROOT/packaging/debian/fluxor-controlplane.yaml"
 PORT=7443
 
@@ -37,7 +43,7 @@ grep -En "^Environment=$NC_RETIRED_RUNTIME_ENV" "$UNIT" \
   && fail "the unit sets a variable the runtime no longer reads: its settings are runtime flags"
 unit_val() { sed -n "s#^$1=##p" "$UNIT" | head -1; }
 # A directive with its continuation lines joined, as systemd reads it.
-unit_line() { awk -v k="$1=" 'index($0,k)==1{l=substr($0,length(k)+1); while (l ~ /\\$/ && (getline n) > 0) {sub(/\\$/,"",l); sub(/^[ \t]+/,"",n); l=l n}; print l; exit}' "$UNIT"; }
+unit_line() { awk -v k="$1=" 'index($0,k)==1{l=substr($0,length(k)+1); while (l ~ /\\$/ && (getline n) > 0) {sub(/\\$/,"",l); sub(/^[ \t]+/,"",n); l=l n}; print l; exit}' "${2:-$UNIT}"; }
 WD="$(unit_val WorkingDirectory)"
 case "$WD" in
   /var/lib/nanocloud.io/*) ;;
@@ -55,7 +61,9 @@ while IFS= read -r kv; do
   ENVV+=("$k=$v")
 done < <(sed -n 's#^Environment=##p' "$UNIT")
 # ExecStart: `fluxor run` of the rendered graph, then the runtime's flags.
-read -r -a EXEC <<<"$(unit_line ExecStart)"
+# The unit has none of its own: a profile's drop-in supplies it.
+[ -z "$(unit_line ExecStart)" ] || fail "the unit runs an ExecStart of its own, whatever the privilege profile"
+read -r -a EXEC <<<"$(unit_line ExecStart "$USER_CONF")"
 [ "${EXEC[*]:0:3}" = "/usr/bin/fluxor run /run/nanocloud/graph.yaml" ] \
   || fail "the unit does not run the graph it rendered: ${EXEC[*]}"
 declare -a RFLAGS=()
@@ -67,6 +75,34 @@ for f in "${EXEC[@]:3}"; do
 done
 rflag() { local f; for f in "${RFLAGS[@]}"; do case "$f" in --runtime-flag=--$1=*) printf '%s' "${f#*--$1=}"; return 0 ;; esac; done; }
 printf '   %s\n' "WorkingDirectory=$WD" "${ENVV[@]}" "${RFLAGS[@]}"
+# A `user` node names no identities: the runtime runs as the one it was
+# started as. `rooted` names all three and otherwise runs the same flags,
+# its ceiling adding the capabilities admission refuses a `user` node.
+read -r -a REXEC <<<"$(unit_line ExecStart "$ROOTED_CONF")"
+ceiling() { tr ',' '\n' <<<"${1#*--workload-cap-ceiling=}" | sort; }
+UCEIL="" RCEIL=""; declare -a UREST=() RREST=() RIDS=()
+for f in "${EXEC[@]}"; do
+  case "$f" in
+    *--service-user=*|*--provider-user=*|*--secret-provider-user=*) fail "the user profile names an identity: $f" ;;
+    *--workload-cap-ceiling=*) UCEIL="$(ceiling "$f")" ;;
+    *) UREST+=("$f") ;;
+  esac
+done
+for f in "${REXEC[@]}"; do
+  case "$f" in
+    *--service-user=*|*--provider-user=*|*--secret-provider-user=*) RIDS+=("$f") ;;
+    *--workload-cap-ceiling=*) RCEIL="$(ceiling "$f")" ;;
+    *) RREST+=("$f") ;;
+  esac
+done
+[ "${RIDS[*]}" = "--runtime-flag=--service-user=nanocloud --runtime-flag=--provider-user=nanocloud-provider --runtime-flag=--secret-provider-user=nanocloud-secret" ] \
+  || fail "the rooted profile does not split root across the nanocloud accounts: ${RIDS[*]}"
+[ "${UREST[*]}" = "${RREST[*]}" ] || fail "the profiles' ExecStart differ beyond identities and ceiling: '${UREST[*]}' vs '${RREST[*]}'"
+# shellcheck disable=SC2086 # one capability per word
+[ "$RCEIL" = "$(printf '%s\n' $UCEIL MKNOD NET_ADMIN NET_RAW SYS_ADMIN | sort)" ] \
+  || fail "the rooted ceiling is not the user ceiling with MKNOD, NET_ADMIN, NET_RAW and SYS_ADMIN"
+[ "$RCEIL" = "$(ceiling "$NC_CAP_CEILING")" ] || fail "fluxor-env.sh's NC_CAP_CEILING is not the rooted profile's ceiling"
+echo "   rooted: the same flags, with the three accounts and MKNOD, NET_ADMIN, NET_RAW, SYS_ADMIN in the ceiling"
 # ExecStartPre: the directories the unit makes.
 mkdir -p "$STORE/lattice"
 chmod 0700 "$STORE" "$STORE/lattice"
@@ -135,27 +171,30 @@ case "$got" in *'"from":"host store"'*) ;; *) fail "the object did not survive t
 echo "   kept across the restart, the host log imported once"
 
 echo "== 6. the instance: a state directory of its own, reclaimed after stop =="
-# The unit gives the runtime its state directory (StateDirectory=, named
-# by its `--state-dir` flag): the instance lock lives there and the instance's
-# tag is a digest of it, so a restart is the same instance. And once the
-# runtime is gone, ExecStopPost collects what it left on the host,
-# privileged (`+`), through the net provider the package links into /usr/bin
-# (it made what is collected).
-SD="$(unit_val StateDirectory)"
+# The runtime's state directory (its `--state-dir` flag, the layout's
+# instance/): the instance lock lives there and the instance's tag is a
+# digest of it, so a restart is the same instance. And once the runtime is
+# gone, ExecStopPost collects what it left on the host through the net
+# provider the package links into /usr/bin (it made what is collected): as
+# the node's account in `user`, privileged (`+`) in `rooted`.
+SD=/var/lib/nanocloud.io/instance
 SDIR="$(rflag state-dir)"
-[ -n "$SD" ] || fail "the unit has no StateDirectory="
-[ "$SDIR" = "$(map "/var/lib/$SD")" ] || fail "--state-dir ($SDIR) is not the unit's StateDirectory ($SD)"
+[ "$SDIR" = "$(map "$SD")" ] || fail "--state-dir ($SDIR) is not the layout's instance directory ($SD)"
+grep -qx 'INSTANCE="$STATE/instance"' "$ROOT/packaging/debian/nanocloud-layout.sh" \
+  || fail "the layout does not make the instance directory"
 [ -f "$SDIR/instance.lock" ] || fail "the runtime did not hold its instance lock in $SDIR"
 # The reclaim names the runtime's state directory: the instance tag is its digest.
-grep -qx "ExecStopPost=-+/usr/bin/fluxor-provider-net reclaim --state-dir /var/lib/$SD" "$UNIT" \
-  || fail "the unit does not reclaim its instance, privileged, after stop"
+grep -qx "ExecStopPost=-/usr/bin/fluxor-provider-net reclaim --state-dir $SD" "$USER_CONF" \
+  || fail "the user profile does not reclaim its instance, as its account, after stop"
+grep -qx "ExecStopPost=-+/usr/bin/fluxor-provider-net reclaim --state-dir $SD" "$ROOTED_CONF" \
+  || fail "the rooted profile does not reclaim its instance, privileged, after stop"
 grep -q '"${STAGING_ROOT}/usr/bin/fluxor-provider-net"' "$ROOT/packaging/debian/build.sh" \
   || fail "the package does not install /usr/bin/fluxor-provider-net, which ExecStopPost runs"
 RT="$(dirname "$(nc_fluxor_runtime "$ROOT")")/fluxor-provider-net"
 [ -x "$RT" ] || fail "no net provider to reclaim with: $RT"
 reclaim() { # reclaim [privileged]: the unit's ExecStopPost, in its environment
   local pre=()
-  # Privileged as `+` runs it, in a throwaway network namespace: the host's
+  # Privileged as `rooted`'s `+` runs it, in a throwaway network namespace: the host's
   # own packet-policy tables are never touched.
   [ "${1:-}" = privileged ] && pre=(sudo -n unshare -n)
   "${pre[@]}" env "${ENVV[@]}" FLUXOR_LOG=warn "$RT" reclaim --state-dir "$SDIR" --run-dir "$D/run"
@@ -170,7 +209,7 @@ stop
 # Whether the reclaim can finish is whether it may list its packet-policy
 # tables: CAP_NET_ADMIN over the network namespace it runs in — asked of
 # this process (CapEff bit 12), not of `id -u`. Without it the reclaim stays
-# pending (exit 1), which is why the unit runs it with `+`; with it (root on
+# pending (exit 1), which is why `rooted` runs it with `+`; with it (root on
 # the host, or root in a user namespace that owns its own network namespace,
 # as `unshare -Urn` gives) the stopped instance is reclaimed (exit 0).
 CAPEFF="$(awk '/^CapEff:/ {print $2}' /proc/self/status)"
@@ -184,10 +223,9 @@ else
   [ "$rc" = 1 ] || fail "an unprivileged reclaim after stop exited $rc, not 1 (pending): $out"
   echo "   stopped, unprivileged: $(printf '%s\n' "$out" | grep '^reclaim:')"
   if sudo -n true 2>/dev/null; then
-    # On a node the runtime and its reclaim are both root, so the host
-    # registry is root's; this test's runtime ran as its user. Hand the
-    # registry to root, as a node holds it: a privileged reclaim refuses one
-    # another user owns.
+    # A privileged reclaim refuses a host registry another user owns; this
+    # test's runtime ran as its user. Hand the registry to root, so the
+    # privileged leg reclaims what it finds.
     sudo -n chown -R root:root "$D/run"
     sudo -n chmod 0755 "$D/run"
     rc=0; out="$(reclaim privileged 2>&1)" || rc=$?

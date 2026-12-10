@@ -42,6 +42,18 @@ hardware_targets = ["linux"]
 #               A ConfigMap or Secret that is missing and not `optional`
 #               (or an item's key missing) prepares nothing: the container
 #               waits, as upstream's does on a failed mount
+#   a rendered  `@f/<vol>/<ns>/<mode>/<fsGroup>/<t>/<c|s>/<name>/<key>/<optional>/<file>`:
+#   file        one key of a ConfigMap (`c`) or Secret (`s`) as `<vol>/<file>`,
+#               mode `<mode>` — a container's `files.nanocloud.io/<container>`
+#               (pod_resolve, _shared/podres.rs `pr_files`); with `<t>` `1` its
+#               `$(VAR)`s expanded (`$$` is `$`, a name not found left as
+#               written) against the container's environment and its network
+#               declarations' interfaces (`$(NET_<IFNAME>_ADDRESS)`, `_PREFIX`,
+#               `_NETMASK`), both read from its Pod's node record
+#               (`/pod-specs/<id>`: `env`, `netd`), so only the source's name
+#               travels in the spec. Written as one projection, a Secret's on a
+#               memory filesystem; the file, not its directory, is what is
+#               bound, as the Pod's resolv.conf is
 #   a claim     `@g/<vol>/<ns>/<claim>/<fsGroup>/<a|r>`: a
 #               PersistentVolumeClaim the Pod's fsGroup owns — its directory
 #               (`path` of `/volumes/<ns>/<claim>`, once bound) given the
@@ -53,7 +65,7 @@ hardware_targets = ["linux"]
 # (`@e/<vol>[/<gid>/<a|r>]`,
 # `@c/<vol>/<ns>/<name>/<mode>/<optional>/<gid>[/<key>=<path>[=<mode>]|…]`,
 # `@s/…` for a Secret, `@w/…`/`@p/…` a downwardAPI or projected volume,
-# `@g/…`), field 17 the sandbox id
+# `@g/…`, `@f/…` a rendered file), field 17 the sandbox id
 # (`<pod uid>[~<container>]`) — and leaves as a NOOP carrying the directory
 # at field 39 (none when it could not be prepared), which the store
 # connector echoes to the chain's next decision; any other request passes

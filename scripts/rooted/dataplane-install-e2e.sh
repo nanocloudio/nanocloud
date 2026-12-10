@@ -11,7 +11,7 @@
 #      the cluster DNS, the proxy's and NetworkPolicy's chains); every node
 #      — the single node and a worker — carries the enforcement of it (the
 #      proxy's and NetworkPolicy's net_apply), and only that
-#   3. the node runs as root, as the deb's service does, in a network
+#   3. the node runs as root, as a `rooted` node's service does, in a network
 #      namespace of its own (one address, 10.200.0.1, its default route), so
 #      its nftables tables and its DNS on :53 are the test's alone
 #   4. a Deployment of a Pod serving HTTP on 8080 (its port named `http`),
@@ -41,7 +41,7 @@
 # failure.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PORT=7443
 NODE_IP=10.200.0.1
 
@@ -188,8 +188,9 @@ sudo -n mkdir -p "/etc/netns/$NS"
 printf 'nameserver %s\nsearch default.svc.cluster.local svc.cluster.local cluster.local\n' "$NODE_IP" \
   | sudo -n tee "/etc/netns/$NS/resolv.conf" >/dev/null
 WN_NO_NODE=1 wn_seed_identity
+# shellcheck disable=SC2046 # the identity flags are words
 $NSX env -C "$STORE" FLUXOR_SEAL_KEY="$FLUXOR_SEAL_KEY" FLUXOR_LOG=info \
-  "$FLUXOR_RUNTIME" --image "$D/node.img" --instance "$TAG" >"$D/run.log" 2>&1 &
+  "$FLUXOR_RUNTIME" --image "$D/node.img" --instance "$TAG" $(nc_rooted_identity_flags) >"$D/run.log" 2>&1 &
 RUNTIME_PID=$!
 api() { # api <method> <path> [json-body] -> "<status>|<body>", inside the namespace
   $NSX python3 - "$PORT" "$D/token.admin" "$1" "$2" "${3:-}" <<'PY'
