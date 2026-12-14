@@ -5,7 +5,7 @@
 
 A decode program turns a raw protocol unit into a record (`pipeline` param
 `decode`). Chronicle has no text syntax for these; this is one, kept to the
-opcodes the VM defines (chronicle modules/common/deser_core.rs, vm_core.rs):
+opcodes the VM defines (chronicle modules/common/rd_core.rs, vm_core.rs):
 
     int <width> [le|be]   read a binary integer at the cursor
     taken                 pop n, push the next n input bytes
@@ -31,8 +31,8 @@ import sys
 OP = {
     "int": 0x75, "taken": 0x74, "rest": 0x78, "set": 0x40, "store": 0x54, "load": 0x55,
     "str": 0x12, "before": 0x7C, "after": 0x7D, "part": 0x7E, "hdr": 0x7F,
-    "coalesce": 0x81, "cat": 0x82, "hex": 0x83, "drop": 0x84, "gate": 0x85, "finish": 0x41,
-    "field": 0x86, "jsonat": 0x87, "jsondef": 0x88, "pctdec": 0x89, "partb": 0x8B,
+    "coalesce": 0x80, "cat": 0x81, "hex": 0x82, "drop": 0x83, "gate": 0x84, "finish": 0x41,
+    "field": 0x85, "jsonat": 0x86, "jsondef": 0x87, "pctdec": 0x88, "partb": 0x89,
 }
 
 

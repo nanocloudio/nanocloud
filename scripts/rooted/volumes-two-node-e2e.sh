@@ -337,7 +337,7 @@ port, cert, key, op, rid = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4
 p = subprocess.Popen(["openssl", "s_client", "-quiet", "-connect", "127.0.0.1:" + port,
                       "-cert", cert, "-key", key],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-p.stdin.write(bytes([0x12, 2, 0, op, rid])); p.stdin.flush()
+p.stdin.write(bytes([0x12, 4, 0, 0xFF, 0xFF, op, rid])); p.stdin.flush()
 got, end = b"", time.time() + 10
 while time.time() < end:
     r, _, _ = select.select([p.stdout], [], [], 0.2)

@@ -121,7 +121,7 @@ def rec(fields):
         if isinstance(val, int):
             ty, b = 1, struct.pack("<q", val)
         elif isinstance(val, list):
-            ty, b = 3, rec(val)  # a nested message: the issuing chain's context
+            ty, b = 2, rec(val)  # a nested message: the issuing chain's context
         else:
             ty, b = 0, val.encode() if isinstance(val, str) else val
         out += bytes([num, ty]) + struct.pack("<H", len(b)) + b

@@ -153,14 +153,15 @@ printf 'localhost' > "$D/hostname"
 # a type the node's own graph carries) holds the identity key tls deposits
 # at its first step. tls and key_vault each carry their heap cap (tag 239,
 # `heap.arena_bytes`): what its `heap_per_param` sizes at its default params
-# (tls on aarch64: 256 + 8 sessions × 69622 + 8 anchors × 4098), committed
+# (tls on aarch64: 256 + 8 sessions × 71502 + 8 anchors × 4098; key_vault:
+# 256 + 8 slots × 176 + 8 records × 200 + 2 jobs × 1040 + 32 ids × 16), committed
 # whole (tag 238, `heap.raw_arena`), as `fluxor build` gives it; without one
 # an instance's heap cannot hold its tables and it refuses to construct.
 FLXA="$(python3 "$ROOT/scripts/support/flxa.py" --accept-cycles \
-  "tls:1=0,11=2,12=1,10=f:$D/node.der,11=f:$D/node.key.der,12=f:$D/ca.der,13=f:$D/hostname,239=u32:590016,238=1" \
+  "tls:1=0,11=2,12=1,10=f:$D/node.der,11=f:$D/node.key.der,12=f:$D/ca.der,13=f:$D/hostname,239=u32:605056,238=1" \
   "loam_volume:1=s:nanocloud,2=s:/default/volumes/probe,3=u32:5000,4=u32:4096,8=s:127.0.0.1:$LOAM_PORT,20=f:$D/node.cap" \
   "stateful_probe" \
-  "key_vault:6=1,239=u32:4672,238=1" \
+  "key_vault:6=1,239=u32:5856,238=1" \
   --edge 0:0:0 3:0:0 0 --edge 3:0:0 0:0:0 0 \
   --edge 0:0:1 0:1:0 131072 --edge 0:1:1 0:0:1 131072 \
   --edge 0:1:0 0:2:0 0)"

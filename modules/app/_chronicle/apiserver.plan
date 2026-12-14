@@ -35,9 +35,8 @@ plan nanocloud.apiserver {
       ns.StoreCall { cid: req.cid, op: OP_EXISTS, key: req.key };
   }
 
-  // Identity stage: a codec-only node has no program and fails CLOSED with a
-  // VERSION_UNAVAILABLE record, which downstream looks like an ordinary record
-  // and surfaces two hops away as a decision that will not fire.
+  // Identity stage: a codec-only node has no program, so it refuses every
+  // record (its exchange answered 503) instead of passing it on.
   transformation pass_req(r: ns.Request) -> ns.Request {
     ns.Request {
       cid: r.cid, method: r.method, resource: r.resource,

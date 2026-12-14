@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The HPA's stabilisation window as an aggregation `ir_def` (hex on stdout):
+# The HPA's stabilisation window as an aggregation's `ir` param (hex on stdout):
 #   hpa-agg.sh <window_ms> <step_ms>
 #
 # Over hpa.plan's recommendations (hp.Rec {1 key, 2 t, 3 desired}): one lane
@@ -21,9 +21,9 @@ EMIT="$(ir ctx Ctx 'Stab{key: ctx.key, desired: ctx.state.mx, tmax: ctx.state.tm
 for v in "$KEY" "$TIME" "$DES" "$EMIT"; do
   case "$v" in ''|error*) echo "hpa-agg: a program did not compile (is \`fluxor exec chronicle\` working?)" >&2; exit 1 ;; esac
 done
-# agg <window> <lateness> <lanes> <step> <horizon> <key> <time> <emit> <kind>:<sel>…
-# kind 3 = max. Lateness 0: recommendations arrive in time order.
-DEF="$(fluxor exec chronicle -- agg "$WIN" 0 64 "$STEP" 0 "$KEY" "$TIME" "$EMIT" "3:$DES" "3:$TIME" 2>/dev/null | head -1 || true)"
+# agg <window> <lateness> <lanes> <step> <horizon> <trigger> <key> <time> <emit> <kind>:<sel>…
+# kind 3 = max. Lateness 0: recommendations arrive in time order. The
+# continuous trigger emits every window an event touches; agg encodes it.
+DEF="$(fluxor exec chronicle -- agg "$WIN" 0 64 "$STEP" 0 continuous "$KEY" "$TIME" "$EMIT" "3:$DES" "3:$TIME" 2>/dev/null | head -1 || true)"
 case "$DEF" in ''|error*) echo "hpa-agg: agg did not assemble" >&2; exit 1 ;; esac
-# Trailing trigger bytes: 01 = Continuous.
-printf '%s01\n' "$DEF"
+printf '%s\n' "$DEF"

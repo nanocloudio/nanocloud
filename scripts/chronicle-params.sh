@@ -40,7 +40,7 @@ _nc_graph_field() { # _nc_graph_field <plan-path> <entry> <field>
       rm -f "$err"
       return 0
     fi
-    if [[ "$out" =~ $3:\ \{hex:\ \"([0-9a-f]+)\"\} ]]; then
+    if [[ "$out" =~ [[:space:]]$3:\ \{hex:\ \"([0-9a-f]+)\"\} ]]; then
       printf '%s' "${BASH_REMATCH[1]}"
       rm -f "$err"
       return 0
@@ -59,22 +59,22 @@ _nc_graph_field() { # _nc_graph_field <plan-path> <entry> <field>
 }
 
 nc_decision() { # nc_decision <plan-path> <entry>
-  _nc_graph_field "$1" "$2" decision
+  _nc_graph_field "$1" "$2" program
 }
 
-# The same, for a pipeline that lowers to an `ir_stages` container rather than a
+# The same, for a pipeline that lowers to a stage IR container (the `ir` param) rather than a
 # decision — a codec-only stage, such as the one that rebuilds a record for an
 # encoder. Baking these by hand is how a record grows a field the encoder never
 # sees: the stage program copies a FIXED list, and the symptom is an envelope
 # byte that silently stays zero.
 nc_stages() { # nc_stages <plan-path> <entry>
-  _nc_graph_field "$1" "$2" ir_stages
+  _nc_graph_field "$1" "$2" ir
 }
 
 # The stage kinds that go with `nc_stages`' container, when the pipeline holds
 # a map stage (empty otherwise: a container alone is all compute). A node that
 # carries map stages is wrong without them — the container would run each
-# map's header as bytecode — so they are baked beside `ir_stages`, from the
+# map's header as bytecode — so they are baked beside the stage IR container, from the
 # same compile.
 nc_stage_kinds() { # nc_stage_kinds <plan-path> <entry>
   _nc_graph_field "$1" "$2" stage_kinds

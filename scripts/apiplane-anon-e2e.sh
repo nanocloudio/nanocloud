@@ -137,7 +137,7 @@ g = g.replace("""  - name: admit
     type: decision""", """  - name: anon
     type: decision
     params:
-      decision: {hex: "%s"}
+      program: {hex: "%s"}
 
   - name: admit
     type: decision""" % param)

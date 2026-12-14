@@ -459,6 +459,10 @@ struct Asm {
 #[repr(C)]
 struct Pend {
     active: bool,
+    /// The CREATE answered `EXISTS` and the LOOKUP after it is not answered
+    /// yet: the LOOKUP is asked again, not the CREATE (a caller has one call
+    /// out to a provider, so a new one would be refused until it expired).
+    looking: bool,
     eexist: u8,
     /// The CREATE grants endpoints: its `EXISTS`, once no live workload
     /// answers its identity, is an endpoint held by another
@@ -511,6 +515,12 @@ struct State {
     host_wl: i32,
     /// The workload provider's `CAPS` word, through `host_wl`.
     host_ops: u32,
+    /// The handle the `host_process` CAPS are asked through; -1 until bound.
+    host_hp: i32,
+    /// A workload whose DESTROY is owed ([`destroy`]); -1 for none.
+    doomed: i32,
+    /// Which of the provider's two CAPS words are read ([`host_bind`]).
+    host_read: u8,
     /// The workload provider's lane: session records down (`sess_out`) and
     /// up (`sess_in`). -1 unwired.
     sess_out: i32,
@@ -589,8 +599,8 @@ struct State {
     /// for as long as the Pod is retried.
     blamed: [u8; MAX_ID],
     blamed_len: u8,
-    /// An op whose store read was not answered yet (the store's "not yet",
-    /// not absence): taken again, before any new op, on a later step.
+    /// An op whose store read, or whose call to the workload provider, was
+    /// not answered yet ("not yet", not absence): taken again, before any new op, on a later step.
     held_op: [u8; REQ_BUF],
     held_op_len: u16,
     /// The spec of a graph or host workload's CREATE, held while staged.
@@ -2017,10 +2027,21 @@ unsafe fn wl_call(sys: &SyscallTable, handle: i32, op: u32) -> i32 {
     )
 }
 
+/// DESTROY `handle`, which nothing names any more. Not answered yet, it is
+/// owed, and asked again before any new op: one dropped here would leave
+/// the workload running with nobody to end it.
+unsafe fn destroy(s: &mut State, handle: i32) {
+    s.doomed = if not_yet(wl_call(&*s.syscalls, handle, WL_DESTROY)) {
+        handle
+    } else {
+        -1
+    };
+}
+
 /// The `CAPS` word op `op` answers in `arg` through `handle` (-1 for the
 /// kernel's own backend, a bound handle for the provider it names; 0 when
-/// it does not answer).
-unsafe fn caps_word(sys: &SyscallTable, handle: i32, op: u32) -> u32 {
+/// it refuses). None: not answered yet ([`not_yet`]), asked again.
+unsafe fn caps_word(sys: &SyscallTable, handle: i32, op: u32) -> Option<u32> {
     let mut w = [0u8; 4];
     let rc = (sys.provider_call)(
         handle,
@@ -2030,10 +2051,10 @@ unsafe fn caps_word(sys: &SyscallTable, handle: i32, op: u32) -> u32 {
         core::ptr::null_mut(),
         0,
     );
-    if rc == 0 {
-        u32::from_le_bytes(w)
-    } else {
-        0
+    match rc {
+        0 => Some(u32::from_le_bytes(w)),
+        rc if not_yet(rc) => None,
+        _ => Some(0),
     }
 }
 
@@ -2042,26 +2063,41 @@ unsafe fn caps_word(sys: &SyscallTable, handle: i32, op: u32) -> u32 {
 /// by name outlives a restart of the provider it names. Bound, the
 /// provider's `workload` CAPS word and its `host_process` CAPS word (through
 /// the same name) are read once. The bind's negative answer when nothing
-/// carries the name (a node with no workload provider).
+/// carries the name (a node with no workload provider); `RETRY` while a
+/// CAPS word is not answered yet. The module takes no op before that is
+/// over (`module_step`): a word read as 0 for being late would be kept.
 unsafe fn host_bind(s: &mut State) -> i32 {
-    if s.host_wl >= 0 {
+    if s.host_read == HOST_READ {
         return s.host_wl;
     }
     let sys = &*s.syscalls;
-    let h = dev_bind_name(sys, abi::registry::workload::ID, HOST_PROVIDER);
-    if h < 0 {
-        return h;
+    if s.host_wl < 0 {
+        let h = dev_bind_name(sys, abi::registry::workload::ID, HOST_PROVIDER);
+        if h < 0 {
+            return h;
+        }
+        s.host_wl = h;
+        s.host_hp = dev_bind_name(sys, abi::registry::host_process::ID, HOST_PROVIDER);
     }
-    s.host_wl = h;
-    s.host_ops = caps_word(sys, h, WL_CAPS);
-    let hh = dev_bind_name(sys, abi::registry::host_process::ID, HOST_PROVIDER);
-    s.hp_caps = if hh >= 0 {
-        caps_word(sys, hh, hp::CAPS)
-    } else {
-        0
-    };
-    h
+    if s.host_read == 0 {
+        let Some(w) = caps_word(sys, s.host_wl, WL_CAPS) else {
+            return answer::RETRY;
+        };
+        s.host_ops = w;
+        s.host_read = 1;
+    }
+    if s.host_hp >= 0 {
+        let Some(w) = caps_word(sys, s.host_hp, hp::CAPS) else {
+            return answer::RETRY;
+        };
+        s.hp_caps = w;
+    }
+    s.host_read = HOST_READ;
+    s.host_wl
 }
+
+/// [`State::host_read`] once both CAPS words are read.
+const HOST_READ: u8 = 2;
 
 /// The handle a workload of this kind is created, looked up and destroyed
 /// by identity through, and the CAPS word of the backend behind it.
@@ -2211,7 +2247,7 @@ unsafe fn owner_key(s: &mut State) -> Result<(), i32> {
     core::hint::black_box(&data);
     match rc {
         r if r == OWNER_KEY_LEN as i32 => Ok(()),
-        answer::RETRY => Err(answer::RETRY),
+        r if not_yet(r) => Err(answer::RETRY),
         r => {
             // A handle the vault no longer knows (it restarted) is opened
             // again on the next workload.
@@ -2353,7 +2389,8 @@ unsafe fn store_get(sys: &SyscallTable, nag: &ReadNag, key: &[u8], out: &mut [u8
     }
 }
 
-/// Hold op `req` for a later step: a store read it needs was not answered.
+/// Hold op `req` for a later step: a store read it needs, or the workload
+/// provider's answer to it, is not in yet.
 fn hold_op(s: &mut State, req: &[u8]) {
     let n = req.len().min(REQ_BUF);
     s.held_op[..n].copy_from_slice(&req[..n]);
@@ -2685,7 +2722,7 @@ unsafe fn seat(s: &mut State, handle: i32, cid: i64, id: &[u8], req: &[u8], addr
 /// destroyed, its address (if added) and its volumes withdrawn.
 unsafe fn unwind(s: &mut State, handle: i32, id: &[u8], req: &[u8], addr: Option<[u8; 4]>) {
     let sys = &*s.syscalls;
-    wl_call(sys, handle, WL_DESTROY);
+    destroy(s, handle);
     if let Some(a) = addr {
         addr_del(s, a);
     }
@@ -3322,6 +3359,7 @@ unsafe fn create_begin(
     p.host = frame_bytes(req, 12).is_empty() && frame_bytes(req, 13).is_empty();
     p.realising = false;
     p.eexist = 0;
+    p.looking = false;
     p.endpoints = endpoints;
     p.seal_keys = *seal.0;
     p.seal_n = seal.1.min(wl::MAX_CALLER_LANES) as u8;
@@ -3365,10 +3403,11 @@ unsafe fn pending_refused(s: &mut State, what: &[u8], rc: i64) {
     emit(s, cid, EV_STATUS, &idb[..il], b"failed", rc, &[], Some(req));
 }
 
-/// Ask the pending CREATE again: the handle seats the workload; IN_PROGRESS
-/// waits for the next step; EXISTS (a workload of this identity is live — a
-/// CREATE that completed while this module was faulted mid-call, or a
-/// restart of this module) adopts it by LOOKUP; anything else fails it.
+/// Ask the pending CREATE again: the handle seats the workload; an answer
+/// not in yet ([`not_yet`]) waits for the next step; EXISTS (a workload of
+/// this identity is live — a CREATE that completed while this module was
+/// faulted mid-call, or a restart of this module) adopts it by LOOKUP;
+/// anything else fails it.
 ///
 /// A host process is created through the workload provider (`host_wl`), a
 /// graph or pack workload through the kernel's own backend (-1). The
@@ -3397,15 +3436,20 @@ unsafe fn create_step(s: &mut State) {
         create_answered(s, bh);
         return;
     }
-    let rc = (sys.provider_call)(
-        bh,
-        WL_CREATE,
-        s.creating.arg,
-        s.creating.arg_len as usize,
-        s.creating.data,
-        s.creating.data_len as usize,
-    );
-    if rc == answer::IN_PROGRESS {
+    let rc = if s.creating.looking {
+        answer::EXISTS
+    } else {
+        (sys.provider_call)(
+            bh,
+            WL_CREATE,
+            s.creating.arg,
+            s.creating.arg_len as usize,
+            s.creating.data,
+            s.creating.data_len as usize,
+        )
+    };
+    // Not answered yet: the same call made again collects the answer.
+    if not_yet(rc) {
         return;
     }
     let mut handle = rc;
@@ -3420,10 +3464,12 @@ unsafe fn create_step(s: &mut State) {
             core::ptr::null_mut(),
             0,
         );
+        // A staged CREATE is continued by the CREATE, not by looking again.
+        s.creating.looking = not_yet(h) && h != answer::IN_PROGRESS;
         if h >= 0 {
             handle = h;
-        } else if h == answer::IN_PROGRESS {
-            return; // still being staged: the same spec continues it
+        } else if not_yet(h) {
+            return; // still being staged, or not answered: asked again
         } else if s.creating.eexist < CREATE_EEXIST_RETRIES {
             s.creating.eexist += 1;
             return; // gone between the two calls: create again next step
@@ -3462,7 +3508,8 @@ unsafe fn realise_step(s: &mut State) {
         core::ptr::null_mut(),
         0,
     );
-    if rc == 5 && w[0] == ST_CREATING {
+    // Not answered yet is not realised.
+    if not_yet(rc) || (rc == 5 && w[0] == ST_CREATING) {
         return;
     }
     s.creating.realising = false;
@@ -3471,7 +3518,7 @@ unsafe fn realise_step(s: &mut State) {
         return;
     }
     if rc == 5 && w[0] == ST_FAILED {
-        wl_call(sys, handle, WL_DESTROY);
+        destroy(s, handle);
         let code = i32::from_le_bytes([w[1], w[2], w[3], w[4]]);
         create_answered(s, if code < 0 { code } else { -1 });
         return;
@@ -3874,10 +3921,12 @@ unsafe fn op(s: &mut State, req: &[u8]) {
                     gone(s, i);
                     return;
                 }
-                // `RETRY`: still being realised (a workload is reported
-                // created only once it is, so only a provider that started
-                // again between the two says so): not started, START is
-                // asked again when the chain re-offers it.
+                // Not answered yet, the provider may still have started it:
+                // the same START is asked until its answer is in.
+                if not_yet(rc) {
+                    hold_op(s, req);
+                    return;
+                }
                 if rc >= 0 {
                     // The run's start, stamped as the process starts.
                     let mut at = [0u8; MOMENT_MAX];
@@ -3904,7 +3953,12 @@ unsafe fn op(s: &mut State, req: &[u8]) {
                 let sb = s.sandboxes[i];
                 // A handle its provider no longer knows (`BAD_HANDLE`) names a
                 // workload already gone: nothing is left to destroy.
-                wl_call(sys, sb.handle, WL_DESTROY);
+                // Not answered yet, it is held: it is reported destroyed
+                // only once it is.
+                if not_yet(wl_call(sys, sb.handle, WL_DESTROY)) {
+                    hold_op(s, req);
+                    return;
+                }
                 if sb.has_addr {
                     addr_del(s, sb.addr);
                 }
@@ -3923,7 +3977,7 @@ unsafe fn op(s: &mut State, req: &[u8]) {
                         continue;
                     }
                     let mut ident = identity_of(id);
-                    let _ = (sys.provider_call)(
+                    let rc = (sys.provider_call)(
                         bh,
                         WL_DESTROY,
                         ident.as_mut_ptr(),
@@ -3931,6 +3985,10 @@ unsafe fn op(s: &mut State, req: &[u8]) {
                         core::ptr::null_mut(),
                         0,
                     );
+                    if not_yet(rc) {
+                        hold_op(s, req);
+                        return;
+                    }
                 }
             }
             emit(s, cid, EV_STATUS, id, b"destroyed", 0, &[], Some(req));
@@ -3958,7 +4016,9 @@ unsafe fn op(s: &mut State, req: &[u8]) {
                         core::ptr::null_mut(),
                         0,
                     );
-                    if rc >= 0 {
+                    if not_yet(rc) {
+                        hold_op(s, req);
+                    } else if rc >= 0 {
                         s.sandboxes[i].sig_sent = want;
                     }
                 }
@@ -3974,7 +4034,10 @@ unsafe fn op(s: &mut State, req: &[u8]) {
                     && sb.pause_sent != want
                 {
                     let o = if want == 1 { WL_PAUSE } else { WL_RESUME };
-                    if wl_call(sys, sb.handle, o) >= 0 {
+                    let rc = wl_call(sys, sb.handle, o);
+                    if not_yet(rc) {
+                        hold_op(s, req);
+                    } else if rc >= 0 {
                         s.sandboxes[i].pause_sent = want;
                     }
                 }
@@ -4711,6 +4774,9 @@ pub unsafe extern "C" fn module_new(
         s.hp_caps = 0;
         s.host_wl = -1;
         s.host_ops = 0;
+        s.host_hp = -1;
+        s.doomed = -1;
+        s.host_read = 0;
         s.sess_out = -1;
         s.sess_in = -1;
         s.next_sid = 0;
@@ -4795,9 +4861,12 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             // sessions down, their records up.
             s.sess_in = dev_channel_port(sys, 0, SESS_IN);
             s.sess_out = dev_channel_port(sys, 1, SESS_OUT);
-            // The kernel's own backend's CAPS; the workload provider's are
-            // read when it is first bound (`host_bind`).
-            s.caps_ops = caps_word(sys, -1, WL_CAPS);
+            // The kernel's own backend's CAPS, then the workload provider's
+            // (`host_bind`; a node with none has none to wait for).
+            s.caps_ops = caps_word(sys, -1, WL_CAPS).unwrap_or(0);
+            if host_bind(s) == answer::RETRY {
+                return StepReturn::Continue;
+            }
             // This process's boot: a random nonce drawn at start, which no
             // restart repeats. Never the wall clock: a board reads 0 there
             // until its time protocol has answered, so every boot before
@@ -4835,6 +4904,14 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             s.booted = 1;
             return StepReturn::Continue;
         }
+        // A DESTROY owed goes before any op: no other names its workload.
+        if s.doomed >= 0 {
+            let h = s.doomed;
+            destroy(s, h);
+            pump(s);
+            poll_sandboxes(s);
+            return StepReturn::Continue;
+        }
         // A CREATE being staged is asked again; the rest wait their turn.
         if s.creating.active {
             if s.can_emit() {
@@ -4859,7 +4936,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             poll_sandboxes(s);
             return StepReturn::Continue;
         }
-        // An op held on a store read not answered yet goes before any new
+        // An op held on an answer that is not in yet goes before any new
         // one, asked again a step later.
         if s.held_op_len != 0 {
             if s.can_emit() {
@@ -4875,7 +4952,15 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         }
         // Ops, one per input per step, round-robin — then observation.
         for _ in 0..INPUTS {
-            if !s.can_emit() {
+            // One op pending (a CREATE, a pack being read, an op held, a
+            // DESTROY owed) is the only one: the next would overwrite what
+            // it stands on.
+            if !s.can_emit()
+                || s.creating.active
+                || s.asm.active
+                || s.held_op_len != 0
+                || s.doomed >= 0
+            {
                 break;
             }
             let k = s.next_input as usize % INPUTS;

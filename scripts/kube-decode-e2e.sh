@@ -74,11 +74,11 @@ modules:
     type: pipeline
     params:
       decode: {hex: "${KD_DECODE}"}
-      ir_stages: {hex: "${KD_PASS}"}
+      ir: {hex: "${KD_PASS}"}
   - name: kube_route
     type: decision
     params:
-      decision: {hex: "${KD_ROUTE}"}
+      program: {hex: "${KD_ROUTE}"}
   - name: debug
     mode: 1        # plaintext: log the bytes verbatim, not a hash of them
 wiring:

@@ -26,9 +26,10 @@ checked=0
 fails=0
 while IFS= read -r graph; do
   # Pair each `chronicle-source:` marker with the param line that follows —
-  # `decision:` OR `ir_stages:`, whichever comes FIRST. Matching only
-  # `decision:` was not merely incomplete: a marker sitting above an
-  # `ir_stages:` param would scan past it and pair with the NEXT node's
+  # a decision container (`program:` or a store module's `decision:`) OR a
+  # stage IR container (`ir:` or store_watch's `ir_stages:`), whichever comes
+  # FIRST. Matching only one key was not merely incomplete: a marker sitting
+  # above the other kind of param would scan past it and pair with the NEXT node's
   # decision, so one param went unchecked and another was checked against the
   # wrong source.
   python3 - "$graph" > /tmp/nc-drift-$$.txt <<'PY'
@@ -48,12 +49,12 @@ for i, l in enumerate(lines):
     if not m:
         continue
     for j in range(i + 1, min(i + 12, len(lines))):
-        d = re.search(r'(decision|ir_stages|count_where):\s*\{hex:\s*"([0-9a-f]*)"\}', lines[j])
+        d = re.search(r'(?<![a-z_])(decision|program|ir_stages|ir|count_where):\s*\{hex:\s*"([0-9a-f]*)"\}', lines[j])
         if d:
             # An EMPTY param is one never baked (a graph landed from a tree
             # whose compiler was behind the ABI): refused here, not skipped.
             print(m.group(1), m.group(2), d.group(1), d.group(2) or "-unbaked-")
-            if d.group(1) == "ir_stages":
+            if d.group(1) in ("ir_stages", "ir"):
                 k = re.search(r'stage_kinds:\s*\{hex:\s*"([0-9a-f]*)"\}', lines[j + 1] if j + 1 < len(lines) else "")
                 print(m.group(1), m.group(2), "stage_kinds", k.group(1) if k else "-")
             break
@@ -67,7 +68,7 @@ PY
     fi
     if [ "$kind" = "decode" ]; then
       fresh="$(python3 "$ROOT/scripts/rdasm.py" "$ROOT/$plan")"
-    elif [ "$kind" = "ir_stages" ]; then
+    elif [ "$kind" = "ir_stages" ] || [ "$kind" = "ir" ]; then
       fresh="$(nc_stages "$ROOT/$plan" "$entry")"
     elif [ "$kind" = "stage_kinds" ]; then
       fresh="$(nc_stage_kinds "$ROOT/$plan" "$entry")"; fresh="${fresh:--}"

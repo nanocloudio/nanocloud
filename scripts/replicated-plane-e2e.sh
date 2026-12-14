@@ -51,7 +51,7 @@ command -v fluxor >/dev/null || { echo "FAIL: fluxor CLI not on PATH"; exit 1; }
 command -v openssl >/dev/null || { echo "FAIL: openssl not found"; exit 1; }
 command -v redis-cli >/dev/null || { echo "FAIL: redis-cli not found"; exit 1; }
 for m in store_source store_effect tls peer_router consensus durability gateway operations \
-         kv_state_worker_store lattice_apply_bridge ttl_scheduler redis_edge_anchor \
+         kv_state_worker_store ttl_scheduler redis_edge_anchor \
          kv_request_router workload_effect; do
   [ -e "$MODULES_DIR/$m.fmod" ] || { echo "FAIL: missing $m.fmod"; exit 1; }
 done
@@ -294,8 +294,9 @@ port, cert, key, op, rid = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4
 p = subprocess.Popen(["openssl", "s_client", "-quiet", "-connect", "127.0.0.1:" + port,
                       "-cert", cert, "-key", key],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-# MSG_ADMIN_COMMAND, u16 LE length, op, body
-p.stdin.write(bytes([0x12, 2, 0, op, rid])); p.stdin.flush()
+# MSG_ADMIN_COMMAND, u16 LE length, u16 LE partition (0xFFFF: the one it
+# hosts), op, body
+p.stdin.write(bytes([0x12, 4, 0, 0xFF, 0xFF, op, rid])); p.stdin.flush()
 got, end = b"", time.time() + 10
 while time.time() < end:
     r, _, _ = select.select([p.stdout], [], [], 0.2)

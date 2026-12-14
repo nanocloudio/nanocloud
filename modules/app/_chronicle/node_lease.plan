@@ -94,7 +94,7 @@ plan nanocloud.nodelease {
       nl.Put { cid: n.seq, op: PUT, key: n.label,
                v1: "{\"apiVersion\":\"v1\",\"kind\":\"Node\",\"metadata\":{\"name\":\"", v2: n.label,
                v3: "\",\"labels\":{", v4: n.facts,
-               v5: "}},\"status\":{\"ready\":true,\"heartbeat\":", v6: n.now,
+               v5: "}},\"status\":{\"ready\":true,\"heartbeat\":", v6: string(n.now),
                c1: ",\"capacity\":{".substring(0, 13 * math.least(1, n.cap.indexOf("\"") + 1)),
                c2: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
@@ -112,7 +112,7 @@ plan nanocloud.nodelease {
       nl.Put { cid: n.seq, op: PUT, key: n.label,
                v1: "{\"apiVersion\":\"v1\",\"kind\":\"Node\",\"metadata\":{\"name\":\"", v2: n.label,
                v3: "\",\"labels\":{", v4: n.facts,
-               v5: "}},\"status\":{\"ready\":true,\"heartbeat\":", v6: n.now,
+               v5: "}},\"status\":{\"ready\":true,\"heartbeat\":", v6: string(n.now),
                c1: ",\"capacity\":{".substring(0, 13 * math.least(1, n.cap.indexOf("\"") + 1)),
                c2: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
@@ -130,7 +130,7 @@ plan nanocloud.nodelease {
       nl.Put { cid: n.seq, op: PUT, key: n.label,
                v1: "{\"apiVersion\":\"v1\",\"kind\":\"Node\",\"metadata\":{\"name\":\"", v2: n.label,
                v3: "\",\"labels\":{", v4: n.facts,
-               v5: "}},\"status\":{\"ready\":true,\"heartbeat\":", v6: n.now,
+               v5: "}},\"status\":{\"ready\":true,\"heartbeat\":", v6: string(n.now),
                c1: ",\"capacity\":{".substring(0, 13 * math.least(1, n.cap.indexOf("\"") + 1)),
                c2: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
@@ -146,7 +146,7 @@ plan nanocloud.nodelease {
       nl.Put { cid: n.seq, op: PUT, key: n.label,
                v1: "{\"apiVersion\":\"v1\",\"kind\":\"Node\",\"metadata\":{\"name\":\"", v2: n.label,
                v3: "\",\"labels\":{", v4: n.facts,
-               v5: "}},\"status\":{\"ready\":true,\"heartbeat\":", v6: n.now,
+               v5: "}},\"status\":{\"ready\":true,\"heartbeat\":", v6: string(n.now),
                c1: ",\"capacity\":{".substring(0, 13 * math.least(1, n.cap.indexOf("\"") + 1)),
                c2: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
@@ -160,7 +160,7 @@ plan nanocloud.nodelease {
          && (n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000)) ->
       nl.Put { cid: n.seq, op: PUT, key: n.label,
                v1: "{\"apiVersion\":\"v1\",\"kind\":\"Node\",\"metadata\":{\"name\":\"", v2: n.label,
-               v5: "\"},\"status\":{\"ready\":true,\"heartbeat\":", v6: n.now,
+               v5: "\"},\"status\":{\"ready\":true,\"heartbeat\":", v6: string(n.now),
                c1: ",\"capacity\":{".substring(0, 13 * math.least(1, n.cap.indexOf("\"") + 1)),
                c2: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
@@ -174,7 +174,7 @@ plan nanocloud.nodelease {
          && (n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000) ->
       nl.Put { cid: n.seq, op: PUT, key: n.label,
                v1: "{\"apiVersion\":\"v1\",\"kind\":\"Node\",\"metadata\":{\"name\":\"", v2: n.label,
-               v5: "\"},\"status\":{\"ready\":true,\"heartbeat\":", v6: n.now,
+               v5: "\"},\"status\":{\"ready\":true,\"heartbeat\":", v6: string(n.now),
                c1: ",\"capacity\":{".substring(0, 13 * math.least(1, n.cap.indexOf("\"") + 1)),
                c2: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
@@ -187,7 +187,7 @@ plan nanocloud.nodelease {
     when has(n.cidr) && n.cidr != "" && (n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000) ->
       nl.Put { cid: n.seq, op: PUT, key: n.label,
                v1: "{\"apiVersion\":\"v1\",\"kind\":\"Node\",\"metadata\":{\"name\":\"", v2: n.label,
-               v5: "\"},\"status\":{\"ready\":true,\"heartbeat\":", v6: n.now,
+               v5: "\"},\"status\":{\"ready\":true,\"heartbeat\":", v6: string(n.now),
                c1: ",\"capacity\":{".substring(0, 13 * math.least(1, n.cap.indexOf("\"") + 1)),
                c2: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
@@ -198,7 +198,7 @@ plan nanocloud.nodelease {
     when n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000 ->
       nl.Put { cid: n.seq, op: PUT, key: n.label,
                v1: "{\"apiVersion\":\"v1\",\"kind\":\"Node\",\"metadata\":{\"name\":\"", v2: n.label,
-               v5: "\"},\"status\":{\"ready\":true,\"heartbeat\":", v6: n.now,
+               v5: "\"},\"status\":{\"ready\":true,\"heartbeat\":", v6: string(n.now),
                c1: ",\"capacity\":{".substring(0, 13 * math.least(1, n.cap.indexOf("\"") + 1)),
                c2: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
@@ -226,7 +226,7 @@ plan nanocloud.nodelease {
       nl.Put { cid: n.seq, op: NOOP, key: "" };
     default ->
       nl.Put { cid: n.seq, op: PUT, key: n.key,
-               v1: "rev=", v2: n.rev, v3: ";at=", v4: n.now };
+               v1: "rev=", v2: string(n.rev), v3: ";at=", v4: string(n.now) };
   }
 
   // ---- stale: a node that stopped renewing ----

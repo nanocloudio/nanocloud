@@ -9,3 +9,8 @@ target
 /tests/
 /examples/
 /.git-shadow/
+
+# Python bytecode: scripts/ and scripts/support/ are run as
+# `python3 -B` by the E2Es, but an interactive run still leaves these.
+__pycache__/
+*.pyc

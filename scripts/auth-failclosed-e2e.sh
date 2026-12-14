@@ -24,7 +24,7 @@ AUTHZ="$(nc_decision "$ROOT/modules/app/_chronicle/apiplane.plan" authz)"
 [ -n "$DECIDE" ] && [ -n "$AUTHZ" ] || fail "the auth decisions did not compile"
 
 # frame <num>:<i|s|x|m>:<value> ...  -> a Chronicle record frame, hex
-# (x = raw hex bytes; m = a nested record, hex, typed as a message: TY_MSG 3)
+# (x = raw hex bytes; m = a nested record, hex, typed as a message: TY_MSG 2)
 frame() {
   python3 - "$@" <<'PY'
 import struct, sys
@@ -35,7 +35,7 @@ for f in sys.argv[1:]:
         out += struct.pack("<BBH", int(n), 1, 8) + struct.pack("<q", int(v))
     elif t in ("x", "m"):
         b = bytes.fromhex(v)
-        out += struct.pack("<BBH", int(n), 3 if t == "m" else 0, len(b)) + b
+        out += struct.pack("<BBH", int(n), 2 if t == "m" else 0, len(b)) + b
     else:
         b = v.encode()
         out += struct.pack("<BBH", int(n), 0, len(b)) + b

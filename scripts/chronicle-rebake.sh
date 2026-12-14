@@ -28,7 +28,7 @@ for i, l in enumerate(lines):
                     lines[j] = d.group(1) + fresh + d.group(3); changed += 1
                 break
         continue
-    # `agg-source: <script> <args…>`: an aggregation `ir_def` built by a
+    # `agg-source: <script> <args…>`: an aggregation's `ir` param built by a
     # script (the window and its programs), not by one .plan entry.
     a = re.search(r'agg-source:\s*(\S+)((?:\s+\S+)*)', l)
     if a:
@@ -37,7 +37,7 @@ for i, l in enumerate(lines):
         if not fresh:
             print(f"FAIL: {a.group(1)} did not build"); sys.exit(1)
         for j in range(i + 1, min(i + 12, len(lines))):
-            d = re.match(r'(\s*ir_def:\s*\{hex:\s*")([0-9a-f]*)("\}.*)', lines[j])
+            d = re.match(r'(\s*ir:\s*\{hex:\s*")([0-9a-f]*)("\}.*)', lines[j])
             if d:
                 if d.group(2) != fresh:
                     lines[j] = d.group(1) + fresh + d.group(3); changed += 1
@@ -47,16 +47,17 @@ for i, l in enumerate(lines):
     if not m:
         continue
     # Which key follows decides which compiler answer to ask for: a decision
-    # container or an ir_stages one.
+    # container (a decision module's `program`, a store module's `decision`) or
+    # a stage IR container (a pipeline's `ir`, store_watch's `ir_stages`).
     # `count_where` is a decision container too, a store_effect's per-child
     # predicate.
     key = "decision"
     for j in range(i + 1, min(i + 12, len(lines))):
-        k = re.match(r'\s*(decision|ir_stages|count_where):\s*\{hex:', lines[j])
+        k = re.match(r'\s*(decision|program|ir_stages|ir|count_where):\s*\{hex:', lines[j])
         if k:
             key = k.group(1)
             break
-    fn = "nc_stages" if key == "ir_stages" else "nc_decision"
+    fn = "nc_stages" if key in ("ir_stages", "ir") else "nc_decision"
     fresh = subprocess.run(["bash", "-c", f'. "{root}/scripts/fluxor-env.sh"; . "{root}/scripts/chronicle-params.sh"; {fn} "{root}/{m.group(1)}" "{m.group(2)}"'],
                            capture_output=True, text=True).stdout.strip()
     if not fresh:
@@ -67,7 +68,7 @@ for i, l in enumerate(lines):
             if d.group(2) != fresh:
                 lines[j] = d.group(1) + fresh + d.group(3); changed += 1
             # A container with map stages carries its kinds beside it.
-            if key == "ir_stages":
+            if key in ("ir_stages", "ir"):
                 kinds = subprocess.run(["bash", "-c", f'. "{root}/scripts/fluxor-env.sh"; . "{root}/scripts/chronicle-params.sh"; nc_stage_kinds "{root}/{m.group(1)}" "{m.group(2)}"'],
                                        capture_output=True, text=True).stdout.strip()
                 nxt = lines[j + 1] if j + 1 < len(lines) else ""

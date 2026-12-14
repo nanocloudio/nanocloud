@@ -261,11 +261,11 @@ if [ -z "$BOARD" ]; then
     | k create --validate=false -f - >/dev/null; }
   PAD="$(head -c 768 /dev/zero | tr '\0' 'x')"
   for i in $(seq 1 60); do cm "before-$i" "$PAD" || fail "the operator could not write before-$i"; done
-  segs() { ls "$D/plane/wal" 2>/dev/null | grep -c 'seg' || true; }
-  snaps() { ls "$D/plane/wal" 2>/dev/null | grep -c 'snap_' || true; }
-  wait_for 120 "the plane never snapshotted" sh -c "ls '$D/plane/wal' | grep -q snap_"
-  wait_for 60 "the plane never retired its first wal segment" sh -c "! ls '$D/plane/wal' | grep -q 'seg_00000000'"
-  echo "   $(snaps) snapshot(s), $(segs) wal segment(s) left, the oldest $(ls "$D/plane/wal" | grep seg | head -1)"
+  segs() { ls "$D/plane/wal" 2>/dev/null | grep -c '\.seg$' || true; }
+  snaps() { ls "$D/plane/wal" 2>/dev/null | grep -c '\.snap$' || true; }
+  wait_for 120 "the plane never snapshotted" sh -c "ls '$D/plane/wal' | grep -q '\.snap\$'"
+  wait_for 60 "the plane never retired its first wal segment" sh -c "! ls '$D/plane/wal' | grep -q '_00000000\.seg\$'"
+  echo "   $(snaps) snapshot(s), $(segs) wal segment(s) left, the oldest $(ls "$D/plane/wal" | grep '\.seg$' | head -1)"
 fi
 
 echo "== 3. the slot's credential: its own Devices, and nothing else =="
@@ -313,7 +313,7 @@ if [ -z "$BOARD" ]; then
   wait_for 60 "the worker never caught up" holds worker /seeded/before-join 1
   # The log behind the plane's snapshot was retired before the worker
   # existed: only a copy of the state can have brought it this far.
-  grep -aq "\[kvw\] portable snapshot installed" "$D/worker/run.log" \
+  grep -aq "\[kvw\] image installed: index=" "$D/worker/run.log" \
     || fail "the worker caught up without the plane's state copy (was the log not compacted?)"
   has_cm() { redis-cli -p "$((BASE + 5))" --raw GET /configmaps/default/before-1 2>/dev/null | grep -q before-1; }
   has_cm || fail "the worker lacks a write the plane compacted away"
@@ -326,7 +326,7 @@ else
     wait_for 60 "the worker lacks the plane's earlier Deployment" \
       sh -c "redis-cli -p $((BASE + 5)) --raw GET /deployments.apps/default/hello 2>/dev/null | grep -q hello"
   fi
-  if grep -aq "\[kvw\] portable snapshot installed" "$D/worker/run.log"; then
+  if grep -aq "\[kvw\] image installed: index=" "$D/worker/run.log"; then
     echo "   caught up from the board's portable state copy"
   else
     echo "   caught up from the board's log (not yet compacted past the worker)"

@@ -108,7 +108,7 @@ pub fn rl_parts(value: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
 const RL_TY_BYTES: u8 = 0;
 const RL_TY_I64: u8 = 1;
 /// A nested record: the carry.
-const RL_TY_MSG: u8 = 3;
+const RL_TY_MSG: u8 = 2;
 
 fn rl_field(frame: &[u8], number: u8) -> Option<(u8, &[u8])> {
     let count = *frame.first()? as usize;

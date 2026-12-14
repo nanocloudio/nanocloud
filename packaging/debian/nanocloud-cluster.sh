@@ -43,9 +43,10 @@ admin() {
     case "$id" in ''|*[!0-9]*) fail "replica id '$id' is not a number" ;; esac
     [ "$id" -le 255 ] || fail "replica id $id is past 255"
     [ -r "$PKI/operator.pem" ] && [ -r "$PKI/operator.key.pem" ] || fail "no operator key in $PKI"
-    # MSG_ADMIN_COMMAND, u16 LE length 2, op, replica id; the answer is
-    # MSG_ADMIN_RESPONSE (0x13), u16 LE length, status.
-    frame="\\022\\002\\000\\$(printf '%03o' "$1")\\$(printf '%03o' "$id")"
+    # MSG_ADMIN_COMMAND, u16 LE length 4, u16 LE partition (0xFFFF: the one
+    # this node hosts), op, replica id; the answer is MSG_ADMIN_RESPONSE
+    # (0x13), u16 LE length, status.
+    frame="\\022\\004\\000\\377\\377\\$(printf '%03o' "$1")\\$(printf '%03o' "$id")"
     out="$( (printf "$frame"; sleep 3) \
         | timeout 10 openssl s_client -quiet -connect "127.0.0.1:$PEER_PORT" \
             -cert "$PKI/operator.pem" -key "$PKI/operator.key.pem" 2>/dev/null \

@@ -117,11 +117,11 @@ modules:
   - name: rec
     type: decision
     params:
-      decision: {hex: "${DEC_RC}"}
+      program: {hex: "${DEC_RC}"}
   - name: stab
     type: aggregation
     params:
-      ir_def: {hex: "${AGG}"}
+      ir: {hex: "${AGG}"}
   - name: patch
     type: store_effect
     decision: {hex: "${DEC_AP}"}

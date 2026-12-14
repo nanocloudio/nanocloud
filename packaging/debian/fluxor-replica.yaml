@@ -41,7 +41,6 @@ modules:
       # /~node/<node>/pod-specs/). Empty on the control plane.
       scope: "__SCOPE__"
       scoped: "__SCOPED__"
-  - name: lattice_apply_bridge
   # The store's clock (a TTL tick through the group's log) and its chunk
   # sweeps (large values' chunks reclaimed), as lattice composes one.
   - name: ttl_scheduler
@@ -124,7 +123,7 @@ wiring:
   # ── The store's own loops, through the group's log ─────────────────
   - from: ttl_scheduler.propose_out
     to: gateway.client_requests
-  - from: lattice_apply_bridge.records_out
+  - from: kv_state_worker_store.records_out
     to: ttl_scheduler.tick_in
   - from: kv_state_worker_store.expiry_out
     to: ttl_scheduler.kv_expiry
@@ -245,10 +244,12 @@ __PEER_PKI_WIRING__
     to: gateway.admin_responses
   - from: operations.raft_proposal
     to: consensus.proposals
+  # The partitions this node hosts, and their state: what admin commands are
+  # checked against, and what `/readyz` and `/status` answer from.
+  - from: consensus.partition_state
+    to: operations.partition_state
   - from: consensus.committed_entries
-    to: lattice_apply_bridge.committed_in
-  - from: lattice_apply_bridge.kv_out
-    to: kv_state_worker_store.commands
+    to: kv_state_worker_store.committed
   - from: kv_state_worker_store.prov_out
     to: consensus.proposals
   - from: durability.app_snapshot_ctl

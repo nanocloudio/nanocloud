@@ -84,7 +84,7 @@ const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
 /// A nested record frame (chronicle `TY_MSG`): a repeated field's element.
-const TY_MSG: u8 = 3;
+const TY_MSG: u8 = 2;
 
 /// Matches store_effect: a key derived from an identity (an mTLS peer is
 /// `peer:` + 64 hex) plus the rows it indexes runs past 160, and a source
