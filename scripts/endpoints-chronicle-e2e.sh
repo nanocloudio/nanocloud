@@ -20,7 +20,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -79,18 +78,6 @@ print(n)
 PY
 }
 
-for e in ak dl pd nd pv sl ex pr; do
-  v="$(nc_decision "$ROOT/modules/app/_chronicle/endpoints.plan" $e)"
-  [ -n "$v" ] || { echo "FAIL: endpoints.plan $e did not compile"; exit 1; }
-  eval "DEC_$(echo $e | tr a-z A-Z)=\"$v\""
-done
-for e in dc gn ad ag; do
-  v="$(nc_decision "$ROOT/modules/app/_chronicle/endpoints_doc.plan" $e)"
-  [ -n "$v" ] || { echo "FAIL: endpoints_doc.plan $e did not compile"; exit 1; }
-  eval "DEC_$(echo $e | tr a-z A-Z)=\"$v\""
-done
-DEC_TTL="$(nc_decision "$ROOT/modules/app/_chronicle/ttl.plan" ex)"
-[ -n "$DEC_TTL" ] || { echo "FAIL: ttl.plan ex did not compile"; exit 1; }
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -108,36 +95,54 @@ modules:
     watch: "/pods/,/probe-status/,/pod-probes/,/nodes/"
   - name: probe
     type: store_effect
-    decision: {hex: "${DEC_AK}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: ak, stage: y }
     key_prefix: "/probe-status/"
     flat: 1
     paths: "ready"
   - name: declared
     type: store_effect
-    decision: {hex: "${DEC_DL}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: dl, stage: y }
     key_prefix: "/pod-probes/"
     flat: 1
     paths: "rp_cmd"
   - name: pod
     type: store_stamped
-    decision: {hex: "${DEC_PD}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: pd, stage: y }
     key_prefix: "/pods/"
     ints: "spec.terminationGracePeriodSeconds,metadata.deletionGracePeriodSeconds"
   - name: node
     type: store_effect
-    decision: {hex: "${DEC_ND}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: nd, stage: y }
     key_prefix: "/nodes/"
     paths: "metadata.labels.\"topology.kubernetes.io/zone\""
   - name: prev
     type: store_effect
-    decision: {hex: "${DEC_PV}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: pv, stage: y }
     key_prefix: "/endpoint-rows/"
     flat: 1
     paths: "ip,state,uid,at"
     ints: "gen,grace"
   - name: slices
     type: store_effect
-    decision: {hex: "${DEC_SL}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: sl, stage: y }
     key_prefix: "/endpoint-rows/"
     wall: 2
   - name: sl_source
@@ -149,11 +154,17 @@ modules:
     watch: "/pods/,/services/"
   - name: podexists
     type: store_effect
-    decision: {hex: "${DEC_EX}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: ex, stage: y }
     key_prefix: "/pods/"
   - name: collect
     type: store_effect
-    decision: {hex: "${DEC_PR}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: pr, stage: y }
     key_prefix: "/endpoint-rows/"
     wall: 2
   - name: expiry_src
@@ -165,7 +176,10 @@ modules:
     due: "at!due+grace"
   - name: expire
     type: store_effect
-    decision: {hex: "${DEC_TTL}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/ttl.plan"
+      params: { pipeline: ex, stage: y }
     key_prefix: "/endpoint-rows/"
   - name: svcs
     type: store_source
@@ -176,7 +190,10 @@ modules:
     watch: "/endpoint-rows/"
   - name: write
     type: store_effect
-    decision: {hex: "${DEC_DC}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: dc, stage: y }
     key_prefix: "/endpoint-lists/"
   - name: docs
     type: store_source
@@ -186,7 +203,10 @@ modules:
     watch: "/services/"
   - name: gone
     type: store_effect
-    decision: {hex: "${DEC_GN}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: gn, stage: y }
     key_prefix: "/endpoint-lists/"
   - name: api_src
     type: store_scan
@@ -194,7 +214,10 @@ modules:
     watch: "/endpoint-rows/"
   - name: api
     type: store_stamped
-    decision: {hex: "${DEC_AD}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: ad, stage: y }
     ep_docs: "/services/|/endpoint-rows/|/pods/|/endpointslices/|/endpoints/"
   - name: api_slices
     type: store_scan
@@ -204,7 +227,10 @@ modules:
     watch: "/services/"
   - name: api_sgone
     type: store_stamped
-    decision: {hex: "${DEC_AG}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: ag, stage: y }
     ep_docs: "/services/|/endpoint-rows/|/pods/|/endpointslices/|/endpoints/"
   - name: api_eps
     type: store_scan
@@ -214,7 +240,10 @@ modules:
     watch: "/services/"
   - name: api_egone
     type: store_stamped
-    decision: {hex: "${DEC_AG}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: ag, stage: y }
     ep_docs: "/services/|/endpoint-rows/|/pods/|/endpointslices/|/endpoints/"
 wiring:
   - from: pairs.record_out

@@ -156,7 +156,7 @@ echo "== 3. render the node: the plane + the kubelet + its image plane + Endpoin
 nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"
 sed -i 's|announce_path: "/authn-keys/sa"|announce_path: "/authn-keys/node"|' "$D/graph.yaml"
 python3 - "$D/graph.yaml" "$ROOT" node-1 "$D/blobs" "localhost:$REG_PORT" "$PORT" <<'PY' || fail "the splice did not apply"
-import re, sys
+import os, re, sys
 out, root, node, blobs, registry, port = sys.argv[1:7]
 g = open(out).read()
 def sub(old, new, text):
@@ -192,9 +192,9 @@ def parts(path):
         m = re.match(r"    to: (\S+)$", line)
         if m and frm: pairs.append((frm, m.group(1))); frm = None
     return blocks, pairs
-blocks, pairs = parts(f"{root}/packaging/debian/fluxor-podlifecycle.yaml")
+blocks, pairs = parts(f"{os.environ['NC_GRAPHS']}/debian/fluxor-podlifecycle.yaml")
 kube = sub('    blobs: "/var/lib/nanocloud.io/image/blobs"\n', f'    blobs: "{blobs}"\n', "".join(blocks))
-iblocks, ipairs = parts(f"{root}/packaging/debian/fluxor-imagepull.yaml")
+iblocks, ipairs = parts(f"{os.environ['NC_GRAPHS']}/debian/fluxor-imagepull.yaml")
 img = "".join(iblocks)
 img = sub('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"', img)
 img = sub('dir: "/var/lib/nanocloud.io/image/blobs"', f'dir: "{blobs}"', img)

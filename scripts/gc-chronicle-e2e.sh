@@ -31,7 +31,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -110,12 +109,6 @@ for i in $(seq -f '%03g' 1 230); do
 done
 
 echo "== 2. write the graph =="
-DEC_PROBE="$(nc_decision "$ROOT/modules/app/_chronicle/gc.plan" ask)"
-[ -n "$DEC_PROBE" ] || { echo "FAIL: could not compile gc.plan ask"; exit 1; }
-DEC_SWEEP="$(nc_decision "$ROOT/modules/app/_chronicle/gc.plan" act)"
-[ -n "$DEC_SWEEP" ] || { echo "FAIL: could not compile gc.plan act"; exit 1; }
-DEC_CAP="$(nc_decision "$ROOT/modules/app/_chronicle/gc.plan" evcap)"
-[ -n "$DEC_CAP" ] || { echo "FAIL: could not compile gc.plan evcap"; exit 1; }
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -130,11 +123,17 @@ modules:
     watch: "/replicasets.apps/"
   - name: owner
     type: store_effect
-    decision: {hex: "${DEC_PROBE}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: ask, stage: y }
     key_prefix: "/replicasets.apps/"
   - name: collect
     type: store_effect
-    decision: {hex: "${DEC_SWEEP}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: act, stage: y }
     key_prefix: "/pods/"
   # B — the same two decisions over different prefixes. Nothing recompiled.
   - name: rs_source
@@ -144,11 +143,17 @@ modules:
     watch: "/deployments.apps/"
   - name: rs_owner
     type: store_effect
-    decision: {hex: "${DEC_PROBE}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: ask, stage: y }
     key_prefix: "/deployments.apps/"
   - name: rs_collect
     type: store_effect
-    decision: {hex: "${DEC_SWEEP}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: act, stage: y }
     key_prefix: "/replicasets.apps/"
   # C — the cap. count: 1 is the whole difference.
   - name: ev_source
@@ -157,7 +162,10 @@ modules:
     count: 1
   - name: ev_collect
     type: store_effect
-    decision: {hex: "${DEC_CAP}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: evcap, stage: y }
     key_prefix: "/events/"
   - name: dbg
     type: debug

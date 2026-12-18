@@ -20,6 +20,51 @@
 
 NC_HOST_TRIPLE="${NC_HOST_TRIPLE:-aarch64-unknown-linux-gnu}"
 
+# ── The graphs as they ship ──────────────────────────────────────────
+#
+# The graphs under packaging/ give every program as a build step (`build:
+# "@plan_compiler"` from its .plan, `"@rd_assembler"` from its .rd). What
+# ships, boots on the rig and runs here is each graph LOWERED: those steps
+# replaced by the bytes they build and nothing else changed
+# (scripts/support/lower_graphs.py), under $NC_GRAPHS/debian/ and
+# $NC_GRAPHS/rig/. An e2e reads its graph from there, so it runs the bytes
+# the deb carries. Lowering again is a no-op unless a graph, a source it
+# builds from or the lock moved; the steps themselves are cached by input.
+NC_GRAPHS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/target/nanocloud/graphs"
+export NC_GRAPHS
+# nc_lower_graphs: bring $NC_GRAPHS up to date with packaging/.
+nc_lower_graphs() {
+  local root
+  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  python3 -B "$root/scripts/support/lower_graphs.py" "$root" "$NC_GRAPHS" \
+    "$root"/packaging/debian/fluxor-*.yaml "$root"/packaging/rig/*.yaml
+}
+# nc_program <plan> <pipeline> [<stage>] [<param>]
+#   The program `@plan_compiler` builds, as hex: one build step, built exactly
+#   as a graph's is (and cached with them), for a test that hands a program to
+#   something other than a graph (`chronicle decide`). Fails, naming the plan
+#   and why, when it does not compile.
+nc_program() {
+  local root dir ps
+  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  mkdir -p "$root/target/nanocloud"
+  dir="$(mktemp -d "$root/target/nanocloud/program-XXXXXX")"
+  ps="pipeline: $2${3:+, stage: $3}${4:+, param: $4}"
+  printf 'target: linux\nmodules:\n  - name: p\n    type: decision\n    program:\n      build: "@plan_compiler"\n      from: "%s"\n      params: { %s }\nwiring: []\n' \
+    "$1" "$ps" >"$dir/graph.yaml"
+  if ! fluxor build "$dir/graph.yaml" --emit=graph -o "$dir/out.yaml" >/dev/null 2>"$dir/err"; then
+    grep -v '^\s*$' "$dir/err" >&2
+    rm -rf "$dir"
+    return 1
+  fi
+  python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["modules"][0]["program"]["hex"])' "$dir/out.yaml"
+  rm -rf "$dir"
+}
+if ! nc_lower_graphs; then
+  echo "fluxor-env: the graphs under packaging/ did not lower (is the fluxor CLI synced?)" >&2
+  return 1 2>/dev/null || exit 1
+fi
+
 # The environment variables the runtime no longer reads (an ERE, anchored by
 # the caller): each became a `fluxor-linux` flag (`--state-dir`, `--mount-root`,
 # `--run-dir`, `--instance`, `--plan`, `--cgroup-root`, `--proc-allow`, …), a
@@ -335,7 +380,7 @@ nc_render_graph() {
   NANOCLOUD_CLUSTER_ENV=/nonexistent NANOCLOUD_PKI="$dir/pki" NANOCLOUD_NODE_NAME=node-a \
     NANOCLOUD_FLUXOR_ABI="$(sh "$root/scripts/fluxor-abi.sh" "$root")" \
     NANOCLOUD_PEER_PORT="$base" NANOCLOUD_PEERS="0=127.0.0.1:$base" \
-    NANOCLOUD_REPLICA_FRAGMENT="$root/packaging/debian/fluxor-replica.yaml" \
+    NANOCLOUD_REPLICA_FRAGMENT="$NC_GRAPHS/debian/fluxor-replica.yaml" \
     sh "$root/packaging/debian/nanocloud-graph.sh" "$template" "$out.rendered" || return 1
   sed -e "s#/etc/nanocloud.io/certs/server.der#$dir/server.der#" \
       -e "s#/etc/nanocloud.io/certs/server.key.der#$dir/server.key.der#" \
@@ -350,7 +395,7 @@ nc_controlplane_graph() {
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   port=$((23000 + ($$ % 500) * 2 + 1))
   [ -f "$dir/pki/peer.der" ] || nc_node_pki "$dir" || return 1
-  nc_render_graph "$dir" "$root/packaging/debian/fluxor-controlplane.yaml" "$dir/cp.rendered.yaml" || return 1
+  nc_render_graph "$dir" "$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$dir/cp.rendered.yaml" || return 1
   python3 - "$dir/cp.rendered.yaml" "$out" "$port" <<'PY' || return 1
 import sys
 src, out, port = sys.argv[1:]
@@ -378,7 +423,7 @@ nc_cli_graph() {
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   [ -f "$dir/pki/peer.der" ] || nc_node_pki "$dir" || return 1
   mkdir -p "$dir/lattice"
-  nc_render_graph "$dir" "$root/packaging/debian/fluxor-cli.yaml" "$out"
+  nc_render_graph "$dir" "$NC_GRAPHS/debian/fluxor-cli.yaml" "$out"
 }
 
 # nc_replica_get <dir> <key>

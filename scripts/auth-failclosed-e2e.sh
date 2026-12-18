@@ -15,13 +15,13 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 command -v fluxor >/dev/null || { echo "FAIL: fluxor CLI not on PATH"; exit 1; }
 fail() { echo "FAIL: $1"; exit 1; }
 
-DECIDE="$(nc_decision "$ROOT/modules/app/_chronicle/apiplane_auth.plan" decide)"
-AUTHZ="$(nc_decision "$ROOT/modules/app/_chronicle/apiplane.plan" authz)"
-[ -n "$DECIDE" ] && [ -n "$AUTHZ" ] || fail "the auth decisions did not compile"
+DECIDE="$(nc_program "$ROOT/modules/app/_chronicle/apiplane_auth.plan" decide answer)" \
+  || fail "apiplane_auth.plan decide did not compile"
+AUTHZ="$(nc_program "$ROOT/modules/app/_chronicle/apiplane.plan" authz y)" \
+  || fail "apiplane.plan authz did not compile"
 
 # frame <num>:<i|s|x|m>:<value> ...  -> a Chronicle record frame, hex
 # (x = raw hex bytes; m = a nested record, hex, typed as a message: TY_MSG 2)

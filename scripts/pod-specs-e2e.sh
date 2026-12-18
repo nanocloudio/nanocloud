@@ -31,7 +31,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -90,10 +89,8 @@ print(n)
 PY
 }
 
-DEC_GONE="$(nc_decision "$ROOT/modules/app/_chronicle/pod_specs.plan" gone_p)"
-[ -n "$DEC_GONE" ] || { echo "FAIL: pod_specs.plan gone_p did not compile"; exit 1; }
 # The projection the control plane ships, not a copy of it.
-PS_PATHS="$(python3 - "$ROOT/packaging/debian/fluxor-controlplane.yaml" <<'PY'
+PS_PATHS="$(python3 - "$NC_GRAPHS/debian/fluxor-controlplane.yaml" <<'PY'
 import re, sys
 g = open(sys.argv[1]).read()
 blk = g[g.index("  - name: ps_pods\n"):]
@@ -102,7 +99,7 @@ print(re.search(r'paths: "([^"]+)"', blk).group(1))
 PY
 )"
 [ -n "$PS_PATHS" ] || { echo "FAIL: no ps_pods paths in the control plane"; exit 1; }
-PS_TOMB_PATHS="$(python3 - "$ROOT/packaging/debian/fluxor-controlplane.yaml" <<'PY'
+PS_TOMB_PATHS="$(python3 - "$NC_GRAPHS/debian/fluxor-controlplane.yaml" <<'PY'
 import re, sys
 g = open(sys.argv[1]).read()
 blk = g[g.index("  - name: ps_tombs\n"):]
@@ -132,7 +129,10 @@ modules:
     paths: "${PS_TOMB_PATHS}"
   - name: ps_gone
     type: store_effect
-    decision: {hex: "${DEC_GONE}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/pod_specs.plan"
+      params: { pipeline: gone_p }
     key_prefix: "/~node/"
 wiring:
   - from: ps_pods.record_out

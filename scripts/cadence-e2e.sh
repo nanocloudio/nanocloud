@@ -25,11 +25,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
-FIXED_GRAPH="$ROOT/packaging/debian/fluxor-scheduler.yaml"
-ADAPTIVE_GRAPH="$ROOT/packaging/debian/fluxor-cadence.yaml"
-
 . "$ROOT/scripts/fluxor-env.sh"
+MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
+FIXED_GRAPH="$NC_GRAPHS/debian/fluxor-scheduler.yaml"
+ADAPTIVE_GRAPH="$NC_GRAPHS/debian/fluxor-cadence.yaml"
+
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi

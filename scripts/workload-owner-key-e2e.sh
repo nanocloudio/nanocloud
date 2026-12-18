@@ -107,7 +107,7 @@ echo "   graph.flxa: Caller(k) -> key_vault.seal_in"
 
 echo "== 2. the kubelet graph, with a node vault and owner_key_probe packed for workloads =="
 GRAPH="$D/graph.yaml"
-python3 - "$ROOT/packaging/debian/fluxor-podlifecycle.yaml" "$GRAPH" <<'PY'
+python3 - "$NC_GRAPHS/debian/fluxor-podlifecycle.yaml" "$GRAPH" <<'PY'
 import sys
 g = open(sys.argv[1]).read()
 anchor = "\nmodules:\n"

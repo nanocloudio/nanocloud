@@ -25,9 +25,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GRAPH="$ROOT/packaging/debian/fluxor-dns.yaml"
-
 . "$ROOT/scripts/fluxor-env.sh"
+GRAPH="$NC_GRAPHS/debian/fluxor-dns.yaml"
+
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi

@@ -87,9 +87,21 @@ ln -sf fluxor "${STAGING_ROOT}/usr/bin/nanocloud"
 ln -sf "../lib/nanocloud/fluxor/target/${FLUXOR_TARGET}/release/fluxor-provider-net" \
     "${STAGING_ROOT}/usr/bin/fluxor-provider-net"
 
+# The toolchains behind the graphs' build steps: the stack each name in
+# fluxor.toml's [uses.stacks] binds, whose one module carries its name
+# (chronicle_compile, rd_asm). They ran when the graphs were lowered, on this
+# machine; a node runs what they made and never one of them.
+TOOLCHAINS=" $(sed -n '/^\[uses\.stacks\]/,/^\[/s/^[a-z_][a-z_0-9]* *= *"\([a-z_0-9]*\)".*/\1/p' "${REPO_ROOT}/fluxor.toml" | tr '\n' ' ')"
+is_toolchain() { [[ "${TOOLCHAINS}" == *" $1 "* ]]; }
+for t in ${TOOLCHAINS}; do
+    [[ -f "${FLUXOR_MODULES}/${t}.fmod" ]] || { echo "no toolchain module ${t}.fmod: is [uses.stacks] stale?" >&2; exit 1; }
+done
+
 echo "==> Staging the fluxor project (palette fmods + scaffolding)"
 mkdir -p "${FXROOT}/target/fluxor/${MODULE_ABI}/modules"
-cp "${FLUXOR_MODULES}"/*.fmod "${FXROOT}/target/fluxor/${MODULE_ABI}/modules/"
+for f in "${FLUXOR_MODULES}"/*.fmod; do
+    is_toolchain "$(basename "$f" .fmod)" || cp "$f" "${FXROOT}/target/fluxor/${MODULE_ABI}/modules/"
+done
 install -Dm644 "${FLUXOR_DIR}/fluxor.toml" "${FXROOT}/fluxor.toml"
 cp -r "${FLUXOR_DIR}/stacks" "${FLUXOR_DIR}/targets" "${FXROOT}/"
 (cd "${FLUXOR_DIR}" && find modules -name manifest.toml -exec install -Dm644 {} "${FXROOT}/{}" \;)
@@ -100,6 +112,7 @@ for MODDIR in "${REPO_ROOT}"/modules/app/*/; do
     # Shared include-only dirs (e.g. _shared/json.rs) carry no manifest and are
     # not modules — skip anything without a manifest.toml.
     [[ -f "${MODDIR}manifest.toml" ]] || continue
+    is_toolchain "${NAME}" && continue
     FMOD="${NANO_MODULES}/${NAME}.fmod"
     [[ -f "${FMOD}" ]] || { echo "nanocloud module missing: ${FMOD}" >&2
         echo "  run: fluxor modules build --target ${MODULE_ABI}" >&2; exit 1; }
@@ -107,29 +120,41 @@ for MODDIR in "${REPO_ROOT}"/modules/app/*/; do
     install -Dm644 "${MODDIR}manifest.toml" "${FXROOT}/modules/app/${NAME}/manifest.toml"
 done
 
+echo "==> Lowering the graphs (every program built once, here)"
+# The graphs give each program as a build step over its source (a .plan, a
+# .rd listing). The package carries them LOWERED: each step replaced by the
+# bytes it builds and nothing else changed, so a node runs those bytes and
+# never compiles (scripts/support/lower_graphs.py).
+python3 -B "${REPO_ROOT}/scripts/support/lower_graphs.py" "${REPO_ROOT}" "${REPO_ROOT}/target/nanocloud/graphs" \
+    "${SCRIPT_DIR}"/fluxor-*.yaml "${REPO_ROOT}"/packaging/rig/*.yaml
+GRAPHS="${REPO_ROOT}/target/nanocloud/graphs/debian"
+if grep -l '^ *build: "@' "${GRAPHS}"/fluxor-*.yaml; then
+    echo "a lowered graph still carries a build step" >&2; exit 1
+fi
+
 echo "==> Staging graphs + service files"
 # The control-plane graph the systemd service runs (apiserver + reconcilers).
-install -Dm644 "${SCRIPT_DIR}/fluxor-controlplane.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/controlplane.yaml"
+install -Dm644 "${GRAPHS}/fluxor-controlplane.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/controlplane.yaml"
 # A worker's graph, and the store's replica both splice in: templates the
 # unit renders per node at each start (nanocloud-graph.sh), with the cluster
 # admin helper beside it.
-install -Dm644 "${SCRIPT_DIR}/fluxor-worker.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/worker.yaml"
-install -Dm644 "${SCRIPT_DIR}/fluxor-replica.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/replica.yaml"
-install -Dm644 "${SCRIPT_DIR}/fluxor-podlifecycle.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/kubelet.yaml"
+install -Dm644 "${GRAPHS}/fluxor-worker.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/worker.yaml"
+install -Dm644 "${GRAPHS}/fluxor-replica.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/replica.yaml"
+install -Dm644 "${GRAPHS}/fluxor-podlifecycle.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/kubelet.yaml"
 # The node's image pull, spliced beside the kubelet with this node's registry
 # (its CA by path, from cluster.env — never a certificate in the package).
-install -Dm644 "${SCRIPT_DIR}/fluxor-imagepull.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/image.yaml"
+install -Dm644 "${GRAPHS}/fluxor-imagepull.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/image.yaml"
 # The Service plane, spliced into the control plane (endpoints, the cluster
 # DNS, the proxy's and NetworkPolicy's chains), and each node's enforcement of
 # it (the proxy's and NetworkPolicy's net_apply), spliced beside the kubelet.
-install -Dm644 "${SCRIPT_DIR}/fluxor-endpoints.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/endpoints.yaml"
-install -Dm644 "${SCRIPT_DIR}/fluxor-dns.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/dns.yaml"
-install -Dm644 "${SCRIPT_DIR}/fluxor-proxy.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/proxy.yaml"
-install -Dm644 "${SCRIPT_DIR}/fluxor-netpolicy.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/netpolicy.yaml"
+install -Dm644 "${GRAPHS}/fluxor-endpoints.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/endpoints.yaml"
+install -Dm644 "${GRAPHS}/fluxor-dns.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/dns.yaml"
+install -Dm644 "${GRAPHS}/fluxor-proxy.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/proxy.yaml"
+install -Dm644 "${GRAPHS}/fluxor-netpolicy.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/netpolicy.yaml"
 install -Dm755 "${SCRIPT_DIR}/nanocloud-graph.sh" "${STAGING_ROOT}/usr/lib/nanocloud/nanocloud-graph.sh"
 install -Dm755 "${SCRIPT_DIR}/nanocloud-cluster.sh" "${STAGING_ROOT}/usr/sbin/nanocloud-cluster"
 # The node graph (dataplane workload substrate).
-install -Dm644 "${SCRIPT_DIR}/fluxor-node.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/node.yaml"
+install -Dm644 "${GRAPHS}/fluxor-node.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/node.yaml"
 install -Dm644 "${SCRIPT_DIR}/nanocloud.service" "${STAGING_ROOT}/lib/systemd/system/nanocloud.service"
 # The privilege profiles: each a drop-in for the unit (its identity,
 # capabilities and ExecStart), postinst linking the one cluster.env names;
@@ -144,25 +169,13 @@ install -Dm644 "${SCRIPT_DIR}/nanocloud.default" "${STAGING_ROOT}/etc/default/na
 install -Dm644 "${SCRIPT_DIR}/fluxor-cli-app.fluxor.toml" "${STAGING_ROOT}/usr/share/nanocloud/fluxor/cli/app.fluxor.toml"
 # The applet's graph is a template (this node's replica): postinst renders
 # linux.yaml from it before installing the applet.
-install -Dm644 "${SCRIPT_DIR}/fluxor-cli.yaml"           "${STAGING_ROOT}/usr/share/nanocloud/fluxor/cli/linux.yaml.in"
+install -Dm644 "${GRAPHS}/fluxor-cli.yaml"           "${STAGING_ROOT}/usr/share/nanocloud/fluxor/cli/linux.yaml.in"
 install -Dm644 "${SCRIPT_DIR}/nanocloud-profile.sh"       "${STAGING_ROOT}/etc/profile.d/nanocloud.sh"
 
 # The fluxor ABI this package's runtime and modules are built against: the
 # node's `nanocloud.io/fluxor-abi` label (nanocloud-graph.sh).
 mkdir -p "${STAGING_ROOT}/usr/share/nanocloud"
 sh "${REPO_ROOT}/scripts/fluxor-abi.sh" "${REPO_ROOT}" >"${STAGING_ROOT}/usr/share/nanocloud/fluxor-abi"
-
-# Dataplane system-service package sources (dns/edge/sandbox/webhook/route/
-# netpolicy/proxy) — postinst publishes these into the node's OCI store so the
-# node can run them as fluxor workloads.
-for pair in dns edge endpoints sandbox webhook route netpolicy proxy; do
-    APP="${SCRIPT_DIR}/fluxor-${pair}-app.fluxor.toml"
-    GRAPH="${SCRIPT_DIR}/fluxor-${pair}.yaml"
-    [[ -f "${APP}" ]]   && install -Dm644 "${APP}"   "${STAGING_ROOT}/usr/share/nanocloud/fluxor/${pair}/app.fluxor.toml"
-    [[ -f "${GRAPH}" ]] && install -Dm644 "${GRAPH}" "${STAGING_ROOT}/usr/share/nanocloud/fluxor/${pair}/linux.yaml"
-done
-# DNS's linux graph is the node graph, which carries the dns subgraph.
-install -Dm644 "${SCRIPT_DIR}/fluxor-node.yaml" "${STAGING_ROOT}/usr/share/nanocloud/fluxor/dns/linux.yaml"
 
 echo "==> Staging maintainer scripts"
 install -Dm755 "${SCRIPT_DIR}/postinst" "${DEBIAN_DIR}/postinst"

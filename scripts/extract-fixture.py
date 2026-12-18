@@ -5,8 +5,10 @@
 
 Keeps every node whose name starts with one of the prefixes, and every wiring
 edge whose BOTH ends do, verbatim — so a component's E2E hosts the same nodes
-and baked params production runs, and cannot drift from them. The chains'
-params are checked against their .plan by chronicle-param-drift-e2e.sh.
+and params production runs, and cannot drift from them. A fixture kept under
+packaging/ is extracted from the source graph, its programs build steps; an
+e2e extracts from the lowered copy (`--from=$NC_GRAPHS/debian/…`), whose
+programs are their bytes, since the fixture it writes builds elsewhere.
 """
 import os
 import re

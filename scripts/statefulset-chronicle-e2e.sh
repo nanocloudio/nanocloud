@@ -8,7 +8,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -55,12 +54,6 @@ PY
 }
 
 write_graph() {
-DEC_NB="$(nc_decision "$ROOT/modules/app/_chronicle/statefulset.plan" nb)"
-DEC_ASK="$(nc_decision "$ROOT/modules/app/_chronicle/statefulset.plan" ask)"
-DEC_ACT="$(nc_decision "$ROOT/modules/app/_chronicle/statefulset.plan" act)"
-for v in "$DEC_NB" "$DEC_ASK" "$DEC_ACT"; do
-  [ -n "$v" ] || { echo "FAIL: a statefulset.plan entry did not compile"; exit 1; }
-done
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -77,19 +70,28 @@ modules:
     watch: "/pods/"
   - name: nbget
     type: store_stamped
-    decision: {hex: "${DEC_NB}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/statefulset.plan"
+      params: { pipeline: nb, stage: y }
     key_prefix: "/pods/"
     # the neighbour's readiness: its Ready condition
     paths: "status.conditions[type=Ready].status"
   - name: selfget
     type: store_stamped
-    decision: {hex: "${DEC_ASK}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/statefulset.plan"
+      params: { pipeline: ask, stage: y }
     key_prefix: "/pods/"
   - name: apply
     type: store_big
     stamp: 1
     schema: "create=metadata.uid:uuid,metadata.creationTimestamp:now;keep=metadata.uid,metadata.creationTimestamp"
-    decision: {hex: "${DEC_ACT}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/statefulset.plan"
+      params: { pipeline: act, stage: y }
     key_prefix: "/pods/"
 wiring:
   - from: store_source.record_out

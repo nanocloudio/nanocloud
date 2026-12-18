@@ -200,11 +200,11 @@ render() { # render <replica> <role> <port> <template> <out>
   NANOCLOUD_CLUSTER_ENV=/nonexistent NANOCLOUD_PKI="$D/$1/peer-pki" NANOCLOUD_ROLE="$2" \
     NANOCLOUD_REPLICA_ID="${RID[$1]}" NANOCLOUD_NODE_NAME="$1" NANOCLOUD_VOTERS=1 \
     NANOCLOUD_PEER_PORT="$3" NANOCLOUD_PEERS="$PEERS" \
-    NANOCLOUD_REPLICA_FRAGMENT="$ROOT/packaging/debian/fluxor-replica.yaml" \
+    NANOCLOUD_REPLICA_FRAGMENT="$NC_GRAPHS/debian/fluxor-replica.yaml" \
     sh "$ROOT/packaging/debian/nanocloud-graph.sh" "$4" "$5"
 }
-python3 -B "$ROOT/scripts/support/volumes-split.py" plane >"$D/plane-template.yaml"
-python3 -B "$ROOT/scripts/support/volumes-split.py" node >"$D/node-template.yaml"
+python3 -B "$ROOT/scripts/support/volumes-split.py" plane "$NC_GRAPHS/debian/fluxor-volumes.yaml" >"$D/plane-template.yaml"
+python3 -B "$ROOT/scripts/support/volumes-split.py" node "$NC_GRAPHS/debian/fluxor-volumes.yaml" >"$D/node-template.yaml"
 render plane plane "$BASE" "$D/plane-template.yaml" "$D/plane/rendered.yaml" || fail "the plane did not render"
 render node-a node "$PEER1" "$D/node-template.yaml" "$D/node-a/rendered.yaml" || fail "the node did not render"
 for r in plane node-a; do

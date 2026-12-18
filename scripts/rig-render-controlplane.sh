@@ -59,6 +59,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# $NC_GRAPHS: the shipped graphs, lowered (their programs built once).
+. "$ROOT/scripts/fluxor-env.sh"
 OUT="${1:-$ROOT/target/pi5/render/pi5-controlplane.yaml}"
 NODE="${NANOCLOUD_RIG_NODE:-pi5-a}"
 PKI="$ROOT/target/pi5/pki"   # no longer read: nothing is rendered from it
@@ -74,9 +76,9 @@ PEERS="${NANOCLOUD_RIG_PEERS:-$(cat "$WORK/peers" 2>/dev/null || echo 0=127.0.0.
 # The packet-policy chain is on: `ip` enforces its table on metal.
 NANOCLOUD_CLUSTER_ENV=/nonexistent NANOCLOUD_PEER_TRUST=authority NANOCLOUD_NODE_NAME="$NODE" \
   NANOCLOUD_NETPOLICY=1 NANOCLOUD_PEER_PORT=7450 NANOCLOUD_PEERS="$PEERS" \
-  NANOCLOUD_REPLICA_FRAGMENT="$ROOT/packaging/debian/fluxor-replica.yaml" \
+  NANOCLOUD_REPLICA_FRAGMENT="$NC_GRAPHS/debian/fluxor-replica.yaml" \
   sh "$ROOT/packaging/debian/nanocloud-graph.sh" \
-  "$ROOT/packaging/debian/fluxor-controlplane.yaml" "$WORK/cp.linux.yaml"
+  "$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$WORK/cp.linux.yaml"
 
 # ── Onto metal.
 # The registry's CA (public: the cluster's certificate, never its key), as
@@ -193,7 +195,7 @@ js = lambda o: json.dumps(json.dumps(o, separators=(",", ":")))
 # mints — no module spent per key on a board seated near its module ceiling.
 seeds = []
 # This node's lease, as a worker keeps it (fluxor-worker.yaml).
-worker = open(f"{root}/packaging/debian/fluxor-worker.yaml").read()
+worker = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-worker.yaml").read()
 m = re.search(r"(  - name: nl_self\n.*?)\nwiring:\n", worker, re.S)
 # Its labels: a Pi 5 (arm64) running fluxor on the metal, not Linux; the ABI
 # its image is built against.
@@ -304,7 +306,7 @@ if volume:
 # processes: the image pull and assembly, probes, volume binds, TTY and the
 # host sandbox chain stay out (they are 39 of its 63 modules, and the pi5
 # kernel seats 255).
-kube = open(f"{root}/packaging/debian/fluxor-podlifecycle.yaml").read()
+kube = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-podlifecycle.yaml").read()
 kube_mods = kube[kube.index("modules:\n") + len("modules:\n"):kube.index("\nwiring:")]
 kube_wire = kube[kube.index("wiring:\n") + len("wiring:\n"):]
 KEEP_PREFIX = ("pj_", "pl_", "pr_") + (("pi_",) if images else ())
@@ -336,7 +338,7 @@ if podplane:
     # ports). The board's filter translates only its own traffic
     # (`DNAT_LOCAL`): node ports and host ports are rendered scope=local and
     # the status says `inbound=unsupported`.
-    proxy = open(f"{root}/packaging/debian/fluxor-proxy.yaml").read()
+    proxy = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-proxy.yaml").read()
     m = re.search(r"(  - name: px_apply\n(?:    .*\n)+)", proxy)
     if not m:
         sys.exit("render: fluxor-proxy.yaml has no px_apply")
@@ -345,7 +347,7 @@ if podplane:
     # NetworkPolicy's rows (fluxor-netpolicy.yaml's np_apply, spliced as
     # nanocloud-graph.sh splices it with NANOCLOUD_NETPOLICY=1): the board's
     # packet filter, which ip enforces (`policy_tables`).
-    npol = open(f"{root}/packaging/debian/fluxor-netpolicy.yaml").read()
+    npol = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-netpolicy.yaml").read()
     m = re.search(r"(  - name: np_apply\n(?:    .*\n)+)", npol)
     if not m:
         sys.exit("render: fluxor-netpolicy.yaml has no np_apply")
@@ -372,7 +374,7 @@ if podplane:
 else:
     kube_edges = ""
 if images:
-    pull = open(f"{root}/packaging/debian/fluxor-imagepull.yaml").read()
+    pull = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-imagepull.yaml").read()
     pull_mods = pull[pull.index("modules:\n") + len("modules:\n"):pull.index("\nwiring:")]
     pull_mods = (pull_mods.replace('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"')
                  .replace('dir: "/var/lib/nanocloud.io/image/blobs"', 'dir: "/blobs"')

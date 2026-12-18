@@ -23,7 +23,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -76,10 +75,6 @@ store_put "/authn-req/r3" "peer=spiffe://cluster/ns/default/sa/ghost"  # unbound
 store_put "/authn-req/r6" "peer="                                      # none    -> anonymous
 
 echo "== 2. write the graph — source, decision, effect, decision, writer =="
-DEC_ASK="$(nc_decision "$ROOT/modules/app/_chronicle/authn_peer.plan" ask)"
-[ -n "$DEC_ASK" ] || { echo "FAIL: could not compile authn_peer.plan ask"; exit 1; }
-DEC_VERDICT="$(nc_decision "$ROOT/modules/app/_chronicle/authn_peer.plan" verdict)"
-[ -n "$DEC_VERDICT" ] || { echo "FAIL: could not compile authn_peer.plan verdict"; exit 1; }
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -92,11 +87,17 @@ modules:
     paths: "peer"
   - name: get
     type: store_effect
-    decision: {hex: "${DEC_ASK}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/authn_peer.plan"
+      params: { pipeline: ask, stage: b }
     key_prefix: "/peer-ids/"
   - name: put
     type: store_effect
-    decision: {hex: "${DEC_VERDICT}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/authn_peer.plan"
+      params: { pipeline: verdict, stage: b }
     key_prefix: "/authn-resp/"
   - name: dbg
     type: debug

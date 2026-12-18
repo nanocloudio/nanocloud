@@ -9,12 +9,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/fluxor-env.sh"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
-GRAPH="$ROOT/packaging/debian/fluxor-apiplane.yaml"
+GRAPH="$NC_GRAPHS/debian/fluxor-apiplane.yaml"
 PORT=7447
 
-. "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi

@@ -46,6 +46,18 @@ quantum = "0.0.1"
 [uses]
 packages = ["loam-admin", "loam"]
 
+# The stack behind each bound name a graph's build steps name. Every program a
+# graph carries is built from its source when the graph is built, so no graph
+# carries pasted program bytes and no node compiles: what ships, boots on the
+# rig and runs in the E2Es is the graph lowered (scripts/support/lower_graphs.py).
+#   plan_compiler  a Chronicle program from its `.plan` (Chronicle's published
+#                  `chronicle_compile`)
+#   rd_assembler   a decode program from its `.rd` listing (our own
+#                  packaging/stack/rd_asm.yaml, modules/app/rd_asm)
+[uses.stacks]
+plan_compiler = "chronicle_compile"
+rd_assembler = "rd_asm"
+
 [ci]
 # Module targets to build in CI. Nanocloud nodes are Pi 5; the deb
 # ships `bcm2712` `.fmod` artefacts run as PIC on linux/aarch64. Devices

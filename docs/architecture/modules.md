@@ -225,7 +225,8 @@ too slow, never holding another up). A reply to cid `0xFFFFFFFF`, or to an
 exchange already gone, answers no one.
 
 `kube_decode` is the chain's entry: a `pipeline` node whose Chronicle decode
-program (`modules/app/_chronicle/kube.rd`, assembled by `scripts/rdasm.py`)
+program (`modules/app/_chronicle/kube.rd`, assembled by the `@rd_assembler`
+build step, `modules/app/rd_asm`)
 projects `http_chain`'s request envelope into a record — method, body, the
 bearer credential with its scheme stripped, the raw target and query, the
 verified peer identity from the trailer, the path segments and a store-key
@@ -353,10 +354,32 @@ to the hex params a graph carries.
 | — | `apiplane*.plan` | the API request path (the API plane, above) |
 | — | `ttl.plan` | delete a record once its `deadline=` passes, armed on the kernel timer |
 
-Params are baked into each graph because a `.deb` ships no compiler:
-`scripts/chronicle-params.sh` compiles a `.plan` entry at test time, and
-`scripts/chronicle-param-drift-e2e.sh` fails if a baked param has drifted from
-the source it was compiled from.
+A graph gives each program as a build step over its source, so a program is
+always its source's — a stale decision would not error, it would decide
+something else:
+
+```yaml
+- name: rs_events
+  type: store_effect
+  decision:
+    build: "@plan_compiler"          # Chronicle's chronicle_compile
+    from: ../../modules/app/_chronicle/replicaset.plan
+    params: { pipeline: rec, stage: y }
+  key_prefix: "/events/"
+```
+
+`stage` names the stage (`call y = …`) when the pipeline has more than one,
+and `param` the program when it is not the stage's own (`ir`, `stage_kinds`).
+A decode program builds the same way from its `.rd` listing (`build:
+"@rd_assembler"`, nanocloud's `modules/app/rd_asm`). A hand-assembled `encode`
+program has no source language (Chronicle's wire-codec guide) and is written
+as hex.
+
+No node compiles: what ships, boots on the rig and runs in the E2Es is each
+graph lowered — every step replaced by its bytes and nothing else changed
+(`scripts/support/lower_graphs.py`, into `target/nanocloud/graphs/`; an E2E
+reads `$NC_GRAPHS`). The steps are cached by their inputs, and `fluxor ci`
+re-runs them to hold each to the same bytes.
 
 ### The edge-route compile
 
@@ -569,7 +592,8 @@ fluxor tree during development and the lockfile pins take over outside it.
 Start from the rules. A controller that watches prefixes, decides one record at
 a time and writes the answer back needs no new `.fmod`: author its rules in
 `modules/app/_chronicle/<name>.plan`, wire `store_source → decision →
-store_effect` in the graph, and bake the compiled params in. Give the nodes a
+store_effect` in the graph, and give each node its program as a build step
+from that plan. Give the nodes a
 short shared prefix (`dp_`, `gc_`, …) so a graph of a hundred nodes still reads.
 A change of cardinality — one object becoming N records — is a store round trip
 whose fan-out a SOURCE performs, because the VM has no iteration by

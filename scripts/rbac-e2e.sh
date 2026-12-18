@@ -17,8 +17,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GRAPH="$ROOT/packaging/debian/fluxor-rbac.yaml"
 . "$ROOT/scripts/fluxor-env.sh"
+GRAPH="$NC_GRAPHS/debian/fluxor-rbac.yaml"
 . "$ROOT/scripts/support/rbac.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"

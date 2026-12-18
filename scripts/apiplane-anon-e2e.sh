@@ -12,12 +12,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/fluxor-env.sh"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
-GRAPH="$ROOT/packaging/debian/fluxor-apiplane.yaml"
+GRAPH="$NC_GRAPHS/debian/fluxor-apiplane.yaml"
 PORT=7446
 
-. "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -127,20 +126,21 @@ case "${R#*|}" in *'"reason":"Unauthorized"'*) ;; *) fail "shipped body: ${R#*|}
 echo "   GET /pods/default/web-0 (no credential) -> 401 'no usable credential'"
 
 echo "== 3. the SAME graph plus the anon node admits it, and RBAC decides =="
-ANON="$(nc_decision "$ROOT/modules/app/_chronicle/apiplane_anon.plan" anon)"
-[ -n "$ANON" ] || { echo "FAIL: apiplane_anon.plan did not compile"; exit 1; }
-python3 - "$D/shipped.yaml" "$D/anon.yaml" "$ANON" <<'PY'
+python3 - "$D/shipped.yaml" "$D/anon.yaml" "$ROOT/modules/app/_chronicle/apiplane_anon.plan" <<'PY'
 import sys
-src, dst, param = sys.argv[1], sys.argv[2], sys.argv[3]
+src, dst, plan = sys.argv[1], sys.argv[2], sys.argv[3]
 g = open(src).read()
 g = g.replace("""  - name: admit
     type: decision""", """  - name: anon
     type: decision
     params:
-      program: {hex: "%s"}
+      program:
+        build: "@plan_compiler"
+        from: "%s"
+        params: { pipeline: anon, stage: y }
 
   - name: admit
-    type: decision""" % param)
+    type: decision""" % plan)
 g = g.replace("""  - from: kube_route.result_out
     to: admit.record_in""", """  - from: kube_route.result_out
     to: anon.record_in

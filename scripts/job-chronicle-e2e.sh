@@ -73,7 +73,7 @@ pod_phase() { # pod_phase <ns/pod> <phase>
 }
 jq_() { python3 -c 'import json,sys; o=json.loads(sys.argv[1] or "null"); print(eval(sys.argv[2]))' "$1" "$2"; }
 
-python3 "$ROOT/scripts/extract-fixture.py" "$D/graph.yaml" - jb_ gc_job_ >/dev/null
+python3 "$ROOT/scripts/extract-fixture.py" --from="$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$D/graph.yaml" - jb_ gc_job_ >/dev/null
 run() { # run <seconds>
   nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D" >/dev/null
   FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \

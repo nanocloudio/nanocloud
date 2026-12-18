@@ -6,7 +6,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -65,9 +64,6 @@ print(n)
 PY
 }
 
-DEC_CT="$(nc_decision "$ROOT/modules/app/_chronicle/snapshot.plan" ct)"
-DEC_BD="$(nc_decision "$ROOT/modules/app/_chronicle/snapshot.plan" bd)"
-[ -n "$DEC_CT" ] && [ -n "$DEC_BD" ] || { echo "FAIL: snapshot.plan did not compile"; exit 1; }
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -80,11 +76,17 @@ modules:
     paths: "status.readyToUse,spec.source.persistentVolumeClaimName"
   - name: contents
     type: store_effect
-    decision: {hex: "${DEC_CT}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/snapshot.plan"
+      params: { pipeline: ct, stage: y }
     key_prefix: "/volumesnapshotcontents.snapshot.storage.k8s.io/"
   - name: status
     type: store_effect
-    decision: {hex: "${DEC_BD}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/snapshot.plan"
+      params: { pipeline: bd, stage: y }
     key_prefix: "/volumesnapshots.snapshot.storage.k8s.io/"
 wiring:
   - from: snaps.record_out

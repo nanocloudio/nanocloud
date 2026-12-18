@@ -219,7 +219,7 @@ def parts(path, keep):
     names = {b.split()[2] for b in blocks}
     return blocks, [(a, b) for a, b in pairs if a.split(".")[0] in names | {"linux_net"}
                     and b.split(".")[0] in names | {"linux_net"}]
-img, iw = parts(f"{root}/packaging/debian/fluxor-imagepull.yaml", lambda n: True)
+img, iw = parts(f"{os.environ['NC_GRAPHS']}/debian/fluxor-imagepull.yaml", lambda n: True)
 img = "".join(img)
 for old, new in (('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"'),
                  ('label: "registry.nanocloud.io:5000"', f'label: "{registry}"'),
@@ -238,14 +238,14 @@ else:
     # alone is what these graphs test.
     img = "".join(b for b in re.split(r"(?m)^(?=  - name: )", img) if not b.startswith("  - name: im_unpack\n"))
     iw = [(a, b) for a, b in iw if "im_unpack" not in (a.split(".")[0], b.split(".")[0])]
-kube, kw = parts(f"{root}/packaging/debian/fluxor-podlifecycle.yaml", keep)
+kube, kw = parts(f"{os.environ['NC_GRAPHS']}/debian/fluxor-podlifecycle.yaml", keep)
 kube = "".join(kube).replace('    blobs: "/var/lib/nanocloud.io/image/blobs"\n', f'    blobs: "{blobs}"\n')
 mods = img + kube
 wires = iw + kw
 if sandbox:
-    smods = subprocess.run(["python3", f"{root}/scripts/support/sandbox-block.py", "mods"],
+    smods = subprocess.run(["python3", f"{root}/scripts/support/sandbox-block.py", "mods", f"{os.environ['NC_GRAPHS']}/debian/fluxor-sandbox.yaml"],
                            capture_output=True, text=True, check=True).stdout
-    swire = subprocess.run(["python3", f"{root}/scripts/support/sandbox-block.py", "wire"],
+    swire = subprocess.run(["python3", f"{root}/scripts/support/sandbox-block.py", "wire", f"{os.environ['NC_GRAPHS']}/debian/fluxor-sandbox.yaml"],
                            capture_output=True, text=True, check=True).stdout
     mods += smods.rstrip("\n") + "\n"
 else:

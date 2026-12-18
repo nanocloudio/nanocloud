@@ -93,7 +93,7 @@ wiring:
 __CHAIN_WIRING__
 EOF
 # The shipped chain: its nodes, and the edges between them.
-python3 -B - "$ROOT/packaging/debian/fluxor-volumes.yaml" "$D/node.yaml" <<'EXTRACT'
+python3 -B - "$NC_GRAPHS/debian/fluxor-volumes.yaml" "$D/node.yaml" <<'EXTRACT'
 import re, sys
 src, out = sys.argv[1:]
 mods_text, wire_text = open(src).read().split("\nmodules:\n", 1)[1].split("\nwiring:\n", 1)

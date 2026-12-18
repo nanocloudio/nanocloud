@@ -29,7 +29,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -76,13 +75,6 @@ PY
 }
 
 write_graph() { # write_graph
-DEC_PREV="$(nc_decision "$ROOT/modules/app/_chronicle/replicaset.plan" prev)"
-DEC_ASK="$(nc_decision "$ROOT/modules/app/_chronicle/replicaset.plan" ask)"
-DEC_ACT="$(nc_decision "$ROOT/modules/app/_chronicle/replicaset.plan" act)"
-DEC_REC="$(nc_decision "$ROOT/modules/app/_chronicle/replicaset.plan" rec)"
-for v in "$DEC_PREV" "$DEC_ASK" "$DEC_ACT" "$DEC_REC"; do
-  [ -n "$v" ] || { echo "FAIL: a replicaset.plan entry did not compile"; exit 1; }
-done
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -106,13 +98,19 @@ modules:
   # Stage 1 — the PREDECESSOR, so a rollout proceeds strictly in ordinal order.
   - name: prevget
     type: store_stamped
-    decision: {hex: "${DEC_PREV}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/replicaset.plan"
+      params: { pipeline: prev, stage: y }
     key_prefix: "/pods/"
     paths: "metadata.labels.pod-template-hash"
   # Stage 2 — THIS ordinal, carrying the predecessor verdict.
   - name: selfget
     type: store_stamped
-    decision: {hex: "${DEC_ASK}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/replicaset.plan"
+      params: { pipeline: ask, stage: y }
     key_prefix: "/pods/"
     paths: "metadata.labels.pod-template-hash"
   # Stage 3 — create, delete, roll, or nothing.
@@ -120,14 +118,20 @@ modules:
     type: store_big
     stamp: 1
     schema: "create=metadata.uid:uuid,metadata.creationTimestamp:now;keep=metadata.uid,metadata.creationTimestamp"
-    decision: {hex: "${DEC_ACT}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/replicaset.plan"
+      params: { pipeline: act, stage: y }
     key_prefix: "/pods/"
   # Stage 4 — record what stage 3 did. The write's own reply carries the tag,
   # so the event is decided from the effect that produced it, not guessed from
   # a second read of the store.
   - name: events
     type: store_effect
-    decision: {hex: "${DEC_REC}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/replicaset.plan"
+      params: { pipeline: rec, stage: y }
     key_prefix: "/events/"
 wiring:
   - from: store_source.record_out

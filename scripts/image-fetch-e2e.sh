@@ -218,7 +218,7 @@ done
 
 echo "== 3. the packaged image-pull graph, pointed at the stub and a temp cache =="
 sed -e "s#registry.nanocloud.io:5000#localhost:$PORT#" -e "s#/var/lib/nanocloud.io/image/blobs#$D/blobcache#" \
-  "$ROOT/packaging/debian/fluxor-imagepull.yaml" >"$D/graph.yaml"
+  "$NC_GRAPHS/debian/fluxor-imagepull.yaml" >"$D/graph.yaml"
 # A pull alone: no volume provider builds trees here, so image_unpack is left
 # out (image_effect answers an assembly 501).
 python3 - "$D/graph.yaml" <<'PY'

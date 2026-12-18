@@ -18,7 +18,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -78,9 +77,8 @@ PY
 }
 
 # The chain as production runs it: the ds_ nodes of fluxor-controlplane.yaml
-# and their baked params (checked against daemonset.plan by
-# chronicle-param-drift-e2e.sh).
-python3 "$ROOT/scripts/extract-fixture.py" "$D/graph.yaml" - ds_ >/dev/null
+# and their programs, built from daemonset.plan (the lowered copy).
+python3 "$ROOT/scripts/extract-fixture.py" --from="$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$D/graph.yaml" - ds_ >/dev/null
 run() { # run <seconds>
   nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D" >/dev/null
   FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \

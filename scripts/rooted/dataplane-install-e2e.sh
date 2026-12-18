@@ -106,10 +106,10 @@ fail() {
 DEB="$ROOT/packaging/debian"
 
 echo "== 1. the deb's tree and its fresh cluster.env =="
-python3 - "$DEB/build.sh" "$DEB" "$D/etc/fluxor" <<'PY'
+python3 - "$DEB/build.sh" "$NC_GRAPHS/debian" "$D/etc/fluxor" <<'PY'
 import re, shutil, sys, os
 build, deb, out = sys.argv[1:]
-for src, dst in re.findall(r'install -Dm644 "\$\{SCRIPT_DIR\}/([^"]+)"\s+"\$\{STAGING_ROOT\}/etc/nanocloud\.io/fluxor/([^"]+)"',
+for src, dst in re.findall(r'install -Dm644 "\$\{GRAPHS\}/([^"]+)"\s+"\$\{STAGING_ROOT\}/etc/nanocloud\.io/fluxor/([^"]+)"',
                            open(build).read()):
     shutil.copy(os.path.join(deb, src), os.path.join(out, dst))
 for need in ("controlplane.yaml", "worker.yaml", "endpoints.yaml", "dns.yaml", "proxy.yaml", "netpolicy.yaml"):

@@ -97,7 +97,6 @@ __PEER_CLIENT_TRUST__
       # peer_router's (its address and key) until an operator adds it.
       peer_count: __VOTERS__
       heartbeat_interval_ms: 150
-      proposal_batch_timeout_ms: 1
       # A follower's (and a learner's) store writes are relayed to the
       # leader.
       forward_proposals: 1

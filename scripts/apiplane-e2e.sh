@@ -26,12 +26,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/fluxor-env.sh"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
-GRAPH="$ROOT/packaging/debian/fluxor-apiplane.yaml"
+GRAPH="$NC_GRAPHS/debian/fluxor-apiplane.yaml"
 PORT=7444
 
-. "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -119,9 +118,8 @@ echo "   key, 2 bindings, 2 roles and /pods/default/web-0 seeded"
 echo "== 2. use the SHIPPED graph, unmodified =="
 # The graph under test is the one that ships, not a copy written here: a test
 # that builds its own topology proves the topology it invented, and the file in
-# packaging/ is then only as correct as the last person to read it. The baked
-# params are checked separately against their .plan by
-# chronicle-param-drift-e2e.sh.
+# packaging/ is then only as correct as the last person to read it. Its programs
+# are the bytes their build steps make from each .plan ($NC_GRAPHS, lowered).
 [ -f "$GRAPH" ] || { echo "FAIL: missing $GRAPH"; exit 1; }
 cp "$GRAPH" "$D/graph.yaml"
 echo "   $GRAPH"

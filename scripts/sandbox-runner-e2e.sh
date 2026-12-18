@@ -24,11 +24,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/fluxor-env.sh"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
-GRAPH="$ROOT/packaging/debian/fluxor-sandbox.yaml"
+GRAPH="$NC_GRAPHS/debian/fluxor-sandbox.yaml"
 
 # The oci provider ships in the fluxor checkout's release runtime; prefer it.
-. "$ROOT/scripts/fluxor-env.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi

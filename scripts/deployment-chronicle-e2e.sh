@@ -20,7 +20,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -79,13 +78,6 @@ print(n)
 PY
 }
 
-DEC_RD="$(nc_decision "$ROOT/modules/app/_chronicle/deployment.plan" rd)"
-DEC_ARCH="$(nc_decision "$ROOT/modules/app/_chronicle/deployment.plan" arch)"
-DEC_WR="$(nc_decision "$ROOT/modules/app/_chronicle/deployment.plan" wr)"
-DEC_REC="$(nc_decision "$ROOT/modules/app/_chronicle/deployment.plan" rec)"
-for v in "$DEC_RD" "$DEC_ARCH" "$DEC_WR" "$DEC_REC"; do
-  [ -n "$v" ] || { echo "FAIL: a deployment.plan entry did not compile"; exit 1; }
-done
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -99,22 +91,34 @@ modules:
     hash: "spec.template"
   - name: current
     type: store_stamped
-    decision: {hex: "${DEC_RD}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/deployment.plan"
+      params: { pipeline: rd, stage: y }
     key_prefix: "/replicasets.apps/"
     paths: "metadata.labels.pod-template-hash,spec!hash"
   - name: history
     type: store_big
-    decision: {hex: "${DEC_ARCH}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/deployment.plan"
+      params: { pipeline: arch, stage: y }
     key_prefix: "/controllerrevisions.apps/"
   - name: apply
     type: store_big
     stamp: 1
     schema: "create=metadata.uid:uuid,metadata.creationTimestamp:now;keep=metadata.uid,metadata.creationTimestamp"
-    decision: {hex: "${DEC_WR}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/deployment.plan"
+      params: { pipeline: wr, stage: y }
     key_prefix: "/replicasets.apps/"
   - name: events
     type: store_effect
-    decision: {hex: "${DEC_REC}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/deployment.plan"
+      params: { pipeline: rec, stage: y }
     key_prefix: "/events/"
 wiring:
   - from: store_source.record_out

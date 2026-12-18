@@ -150,8 +150,8 @@ render() { # render <replica> <role> <template> <out>
     NANOCLOUD_NODE_ADDRESS="${ADDR[$1]}" NANOCLOUD_LB_POOL="$LB_POOL" \
     NANOCLOUD_PEER_PORT="$((7450 + ${RID[$1]}))" NANOCLOUD_PEERS="$PEERS" \
     NANOCLOUD_DNS_UPSTREAM= NANOCLOUD_REGISTRY_TLS=0 NANOCLOUD_NETPOLICY=0 \
-    NANOCLOUD_REPLICA_FRAGMENT="$ROOT/packaging/debian/fluxor-replica.yaml" \
-    NANOCLOUD_KUBELET_FRAGMENT="$ROOT/packaging/debian/fluxor-podlifecycle.yaml" \
+    NANOCLOUD_REPLICA_FRAGMENT="$NC_GRAPHS/debian/fluxor-replica.yaml" \
+    NANOCLOUD_KUBELET_FRAGMENT="$NC_GRAPHS/debian/fluxor-podlifecycle.yaml" \
     sh "$ROOT/packaging/debian/nanocloud-graph.sh" "$3" "$4"
 }
 splice() { # splice <graph> <modules> <wiring>
@@ -219,7 +219,7 @@ get() { in_ns "${NS[$1]}" redis-cli -p "$READER_PORT" --raw GET "$2" 2>/dev/null
 LIVE="plane"
 
 echo "== 1a. node-a: the control plane with Pods, its node_routes, its own authority =="
-render plane plane "$ROOT/packaging/debian/fluxor-controlplane.yaml" "$D/plane/graph.yaml" \
+render plane plane "$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$D/plane/graph.yaml" \
   || fail "the plane did not render"
 grep -q "^    type: node_routes$" "$D/plane/graph.yaml" || fail "the plane's render has no node_routes"
 splice "$D/plane/graph.yaml" "$(reader 0)" "$(reader_wiring 0)"
@@ -242,7 +242,7 @@ echo "== 1b. node-b: the worker, its slot's credential =="
 sudo -n cp "$D/operator/ca.der" "$D/worker/pki/plane-ca.der"
 sudo -n cp "$D/operator/node-1.token" "$D/worker/pki/node.token"
 sudo -n chown "$(id -u):$(id -g)" "$D/worker/pki/plane-ca.der" "$D/worker/pki/node.token"
-render worker node "$ROOT/packaging/debian/fluxor-worker.yaml" "$D/worker/graph.yaml" \
+render worker node "$NC_GRAPHS/debian/fluxor-worker.yaml" "$D/worker/graph.yaml" \
   || fail "the worker did not render"
 grep -q "^    type: node_routes$" "$D/worker/graph.yaml" || fail "the worker's render has no node_routes"
 splice "$D/worker/graph.yaml" "$(reader 1)" "$(reader_wiring 1)"

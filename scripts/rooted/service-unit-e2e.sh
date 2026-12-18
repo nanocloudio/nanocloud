@@ -17,13 +17,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "$ROOT/scripts/fluxor-env.sh"
 UNIT="$ROOT/packaging/debian/nanocloud.service"
 USER_CONF="$ROOT/packaging/debian/privilege-user.conf"
 ROOTED_CONF="$ROOT/packaging/debian/privilege-rooted.conf"
-GRAPH="$ROOT/packaging/debian/fluxor-controlplane.yaml"
+GRAPH="$NC_GRAPHS/debian/fluxor-controlplane.yaml"
 PORT=7443
 
-. "$ROOT/scripts/fluxor-env.sh"
 command -v fluxor >/dev/null || { echo "FAIL: fluxor CLI not on PATH"; exit 1; }
 command -v openssl >/dev/null || { echo "FAIL: openssl not found"; exit 1; }
 

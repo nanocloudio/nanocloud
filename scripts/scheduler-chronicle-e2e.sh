@@ -13,7 +13,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -74,7 +73,7 @@ PY
 
 # The production chain (sc_*) and the ready-nodes projection it reads,
 # extracted from the shipped control plane.
-python3 "$ROOT/scripts/extract-fixture.py" "$D/graph.yaml" - sc_ ds_nodes ds_mark >/dev/null
+python3 "$ROOT/scripts/extract-fixture.py" --from="$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$D/graph.yaml" - sc_ ds_nodes ds_mark >/dev/null
 run() { # run <seconds>
   nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D" >/dev/null
   FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \

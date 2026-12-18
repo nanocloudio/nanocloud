@@ -21,8 +21,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/fluxor-env.sh"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
-GRAPH="$ROOT/packaging/debian/fluxor-apiplane.yaml"
+GRAPH="$NC_GRAPHS/debian/fluxor-apiplane.yaml"
 PORT=7448
 # NC_FAULT_EVERY=N (N >= 2; 0 = off, the default): the store's TEST-ONLY
 # busy knob (see scripts/store-read-wait-e2e.sh) — the replace of a 1 MiB
@@ -39,8 +40,6 @@ case "$EVERY" in ''|*[!0-9]*) echo "FAIL: NC_FAULT_EVERY must be a number"; exit
 # it, deterministically.
 STALL="${NC_BIG_STALL:-0}"
 
-. "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi

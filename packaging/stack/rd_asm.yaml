@@ -1,0 +1,28 @@
+# nanocloud's decode-program assembler as a build-time stack: a `.rd` listing
+# in, its `rd` bytecode out, the bytes a `pipeline` module's `decode` param
+# carries (modules/app/rd_asm). Chronicle defines the opcodes and no text
+# syntax for them; the listing syntax is nanocloud's.
+#
+# Fits the `rd_assembler` name a blob param builds through
+# (`build: "@rd_assembler"`), following fluxor's build-step interface:
+# `input` is the absolute path of the step's `from`, the listing; `output`
+# carries the program, `diagnostics` one line per refusal
+# (`<listing>:<line>: error: …`), and `exit` the exit code, 0 for a program.
+# The project binds the name under `[uses.stacks]`.
+stack: rd_asm
+version: 0.1.0
+
+params:
+  input:
+    type: string
+    required: true
+    example: /srv/listings/kube.rd
+
+exports:
+  output: rd_asm.output
+  diagnostics: rd_asm.diagnostics
+  exit: rd_asm.exit
+
+modules:
+  - name: rd_asm
+    input: ${param:input}

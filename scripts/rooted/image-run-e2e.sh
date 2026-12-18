@@ -40,8 +40,8 @@ PORT=5392
 
 . "$ROOT/scripts/fluxor-env.sh"
 # The container runtime, as the packaged sandbox graph states it.
-SANDBOX_MODS="$(python3 "$ROOT/scripts/support/sandbox-block.py" mods)"
-SANDBOX_WIRE="$(python3 "$ROOT/scripts/support/sandbox-block.py" wire)"
+SANDBOX_MODS="$(python3 "$ROOT/scripts/support/sandbox-block.py" mods "$NC_GRAPHS/debian/fluxor-sandbox.yaml")"
+SANDBOX_WIRE="$(python3 "$ROOT/scripts/support/sandbox-block.py" wire "$NC_GRAPHS/debian/fluxor-sandbox.yaml")"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -251,7 +251,7 @@ echo "== 3. write the pod-image graph =="
 # this E2E proves the REAL image path (registry -> pull -> assemble -> run)
 # and it must prove it on what ships, not on a copy that can drift.
 chain_part() {
-  python3 - "$ROOT/packaging/debian/fluxor-podlifecycle.yaml" "$1" <<'PY2'
+  python3 - "$NC_GRAPHS/debian/fluxor-podlifecycle.yaml" "$1" <<'PY2'
 import re, sys
 src = open(sys.argv[1]).read()
 if sys.argv[2] == "mods":
@@ -282,7 +282,7 @@ CHAIN_WIRE="$(chain_part wire)"
 # Only where it dials moves: the node's registry stays registry.nanocloud.io:5000,
 # which a reference naming it explicitly is served from too.
 PULL="$(sed -e "s#authority: \"registry.nanocloud.io:5000\"#authority: \"127.0.0.1:$PORT\"#" \
-  -e "s#/var/lib/nanocloud.io/image/blobs#$D/blobcache#" "$ROOT/packaging/debian/fluxor-imagepull.yaml")"
+  -e "s#/var/lib/nanocloud.io/image/blobs#$D/blobcache#" "$NC_GRAPHS/debian/fluxor-imagepull.yaml")"
 PULL_MODS="$(printf '%s\n' "$PULL" | sed -n '/^modules:/,/^wiring:/p' | sed '1d;$d')"
 PULL_WIRE="$(printf '%s\n' "$PULL" | sed -n '/^wiring:/,$p' | sed '1d')"
 cat >"$D/graph.yaml" <<YAML

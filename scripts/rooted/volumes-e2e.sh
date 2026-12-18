@@ -28,8 +28,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-GRAPH="$ROOT/packaging/debian/fluxor-volumes.yaml"
 . "$ROOT/scripts/fluxor-env.sh"
+GRAPH="$NC_GRAPHS/debian/fluxor-volumes.yaml"
 . "$ROOT/scripts/support/loam-admin.sh"
 # A rooted node: its accounts must exist (nc_node_users says how).
 nc_node_users || { echo "FAIL: no node accounts"; exit 1; }

@@ -15,7 +15,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -77,19 +76,13 @@ PY
 WIN=3000
 STEP=500
 SW=6000
-# hpa.plan with the test's step (apply acts on the window ending within a step).
-sed "s/enum STEP = [0-9]*;/enum STEP = $STEP;/; s/enum WIN = [0-9]*;/enum WIN = $WIN;/" "$ROOT/modules/app/_chronicle/hpa.plan" >"$D/hpa.plan"
-DEC_RD="$(nc_decision "$D/hpa.plan" rd)"
-DEC_MT="$(nc_decision "$D/hpa.plan" mt)"
-DEC_RC="$(nc_decision "$D/hpa.plan" rc)"
-DEC_AP="$(nc_decision "$D/hpa.plan" ap)"
-DEC_SP="$(nc_decision "$ROOT/scripts/support/hpa_synth.plan" sy_put)"
-DEC_SA="$(nc_decision "$ROOT/scripts/support/hpa_synth.plan" sy_adv)"
-[ -n "$DEC_SP" ] && [ -n "$DEC_SA" ] || { echo "FAIL: the synthetic metric's decisions did not compile (the chronicle applet's error is above)"; exit 1; }
-AGG="$(bash "$ROOT/scripts/hpa-agg.sh" "$WIN" "$STEP")" || { echo "FAIL: the stabilisation window did not assemble"; exit 1; }
-for v in "$DEC_RD" "$DEC_MT" "$DEC_RC" "$DEC_AP" "$DEC_SP" "$DEC_SA" "$AGG"; do
-  [ -n "$v" ] || { echo "FAIL: a param did not compile"; exit 1; }
-done
+# hpa.plan with the test's window and step (apply acts on the window ending
+# within a step): its two enums, and `stab_window`'s clause, which takes them
+# as literals. The graph builds every program from this copy.
+sed -e "s/enum STEP = [0-9]*;/enum STEP = $STEP;/; s/enum WIN = [0-9]*;/enum WIN = $WIN;/" \
+    -e "s/window sliding [0-9]* [0-9]*;/window sliding $WIN $STEP;/" \
+    "$ROOT/modules/app/_chronicle/hpa.plan" >"$D/hpa.plan"
+grep -q "window sliding $WIN $STEP;" "$D/hpa.plan" || { echo "FAIL: hpa.plan has no stab_window clause to give the test's window"; exit 1; }
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -105,26 +98,41 @@ modules:
     now: 1
   - name: depget
     type: store_effect
-    decision: {hex: "${DEC_RD}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$D/hpa.plan"
+      params: { pipeline: rd, stage: y }
     key_prefix: "/deployments.apps/"
     ints: "spec.replicas"
   - name: metget
     type: store_effect
-    decision: {hex: "${DEC_MT}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$D/hpa.plan"
+      params: { pipeline: mt, stage: y }
     key_prefix: "/hpa-metrics/"
     flat: 1
     ints: "cpu"
   - name: rec
     type: decision
     params:
-      program: {hex: "${DEC_RC}"}
+      program:
+        build: "@plan_compiler"
+        from: "$D/hpa.plan"
+        params: { pipeline: rc, stage: y }
   - name: stab
     type: aggregation
     params:
-      ir: {hex: "${AGG}"}
+      ir:
+        build: "@plan_compiler"
+        from: "$D/hpa.plan"
+        params: { pipeline: stab, param: ir }
   - name: patch
     type: store_effect
-    decision: {hex: "${DEC_AP}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$D/hpa.plan"
+      params: { pipeline: ap, stage: y }
     key_prefix: "/deployments.apps/"
   # The synthetic metric.
   - name: synth
@@ -135,11 +143,17 @@ modules:
     due: "next"
   - name: synth_put
     type: store_effect
-    decision: {hex: "${DEC_SP}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/scripts/support/hpa_synth.plan"
+      params: { pipeline: sy_put, stage: y }
     key_prefix: "/hpa-metrics/"
   - name: synth_adv
     type: store_effect
-    decision: {hex: "${DEC_SA}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/scripts/support/hpa_synth.plan"
+      params: { pipeline: sy_adv, stage: y }
     key_prefix: "/synth/"
 wiring:
   - from: hpas.record_out

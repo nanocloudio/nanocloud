@@ -347,7 +347,7 @@ plan nanocloud.job {
   pipeline tally_p(p: jb.Pod) -> jb.Keep { call x = tally(p); return x; }
   pipeline w1_p(t: jb.Tally) -> jb.Put { call x = w1(t); return x; }
   pipeline w2_p(w: jb.Wrote) -> jb.Stamp { call x = w2(w); return x; }
-  // No `entry` lines: a document holds eight, and a graph names its
-  // pipeline (`chronicle-source: <plan> <pipeline>`), not an entry.
+  // No `entry` lines: a document holds eight, and a graph's build step names
+  // its pipeline (`params: { pipeline: … }`), not an entry.
   provenance revision "job-k8s" toolchain "chronicle-authoring";
 }

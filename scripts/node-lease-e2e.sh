@@ -16,7 +16,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -75,13 +74,6 @@ print(n)
 PY
 }
 
-DEC_RENEW="$(nc_decision "$ROOT/modules/app/_chronicle/node_lease.plan" renew_p)"
-DEC_SEEN="$(nc_decision "$ROOT/modules/app/_chronicle/node_lease.plan" seen_p)"
-DEC_STALE="$(nc_decision "$ROOT/modules/app/_chronicle/node_lease.plan" stale_p)"
-DEC_RDY="$(nc_decision "$ROOT/modules/app/_chronicle/daemonset.plan" rdy)"
-for v in "$DEC_RENEW" "$DEC_SEEN" "$DEC_STALE" "$DEC_RDY"; do
-  [ -n "$v" ] || { echo "FAIL: a decision did not compile"; exit 1; }
-done
 
 plane_modules() {
   cat <<YAML
@@ -93,7 +85,10 @@ plane_modules() {
     related: "/node-seen/!flat:rev#,at#"
   - name: nl_seen
     type: store_effect
-    decision: {hex: "${DEC_SEEN}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/node_lease.plan"
+      params: { pipeline: seen_p }
     key_prefix: "/node-seen/"
   - name: nl_leases
     type: store_source
@@ -105,7 +100,10 @@ plane_modules() {
     related: "/nodes/!json:status.ready"
   - name: nl_stale
     type: store_effect
-    decision: {hex: "${DEC_STALE}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/node_lease.plan"
+      params: { pipeline: stale_p }
     key_prefix: "/nodes/"
   - name: ds_nodes
     type: store_source
@@ -113,7 +111,10 @@ plane_modules() {
     paths: "status.ready"
   - name: ds_mark
     type: store_effect
-    decision: {hex: "${DEC_RDY}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/daemonset.plan"
+      params: { pipeline: rdy, stage: y }
     key_prefix: "/ready-nodes/"
 YAML
 }
@@ -149,7 +150,10 @@ graph() { # graph <with-node: 0|1>
     due: "status.heartbeat+10000"
   - name: nl_renew
     type: store_effect
-    decision: {hex: "${DEC_RENEW}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/node_lease.plan"
+      params: { pipeline: renew_p }
     key_prefix: "/nodes/"
 YAML
     fi

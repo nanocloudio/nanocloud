@@ -1,0 +1,42 @@
+name = "rd_asm"
+version = "0.1.0"
+description = "A build step: a decode-program listing (.rd) in, its rd bytecode out"
+type = "Transformer"
+entry = "mod.rs"
+edition = "2021"
+# A build step runs where the build runs: on a process host, never on a node.
+# fluxor's placement check refuses it in any metal or microcontroller graph.
+hardware_targets = ["process"]
+timer_class = "agnostic"
+
+# The toolchain behind `@rd_assembler` (packaging/stack/rd_asm.yaml): it reads
+# the listing named by `input` and writes the program to `output`, the bytes a
+# `pipeline` module's `decode` param carries. A refusal goes to
+# `diagnostics`, one line naming the listing and the line, and the exit code
+# to `exit`.
+
+[[resources]]
+requires_contract = "fs"
+access            = "read"
+
+[[ports]]
+name         = "output"
+direction    = "output"
+content_type = "OctetStream"
+
+[[ports]]
+name         = "diagnostics"
+index        = 1
+direction    = "output"
+content_type = "OctetStream"
+required     = false
+
+[[ports]]
+name         = "exit"
+index        = 2
+direction    = "output"
+content_type = "OctetStream"
+required     = false
+
+[observability]
+exempt = "build-time tool: assembles one program and finishes"

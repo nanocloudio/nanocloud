@@ -107,8 +107,8 @@ render() {
     NANOCLOUD_PEER_TRUST=authority NANOCLOUD_PLANE_API="$PLANE_HOST:$API_PORT" \
     NANOCLOUD_REPLICA_ID="${RID[$1]}" NANOCLOUD_NODE_NAME="$1" NANOCLOUD_VOTERS=1 \
     NANOCLOUD_PEER_PORT="$(peer_port "$1")" NANOCLOUD_PEERS="$PEERS" \
-    NANOCLOUD_REPLICA_FRAGMENT="$ROOT/packaging/debian/fluxor-replica.yaml" \
-    NANOCLOUD_KUBELET_FRAGMENT="$ROOT/packaging/debian/fluxor-podlifecycle.yaml" \
+    NANOCLOUD_REPLICA_FRAGMENT="$NC_GRAPHS/debian/fluxor-replica.yaml" \
+    NANOCLOUD_KUBELET_FRAGMENT="$NC_GRAPHS/debian/fluxor-podlifecycle.yaml" \
     sh "$ROOT/packaging/debian/nanocloud-graph.sh" "$3" "$4"
 }
 
@@ -198,7 +198,7 @@ echo "== 0. the plane's one seed: a record from before the worker =="
 store_put /seeded/before-join 1
 
 echo "== 1. the plane: its API and link ends certified by its own authority; slot 1 declared =="
-render plane plane "$ROOT/packaging/debian/fluxor-controlplane.yaml" "$D/plane/graph.yaml" \
+render plane plane "$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$D/plane/graph.yaml" \
   || fail "the plane did not render"
 splice "$D/plane/graph.yaml" "$(reader 0 0)" "$(reader_wiring 0)"
 # Small wal segments, as the board's: snapshots land, and the log below
@@ -291,7 +291,7 @@ echo "   its Device 200; another slot's Device, Pods, Secrets, the Device list: 
 echo "== 4. the worker: rendered with the join's credential, no key of its own on disk =="
 cp "$KCDIR/ca.der" "$D/worker/pki/plane-ca.der"
 cp "$KCDIR/node-1.token" "$D/worker/pki/node.token"
-render worker node "$ROOT/packaging/debian/fluxor-worker.yaml" "$D/worker/graph.yaml" \
+render worker node "$NC_GRAPHS/debian/fluxor-worker.yaml" "$D/worker/graph.yaml" \
   || fail "the worker did not render"
 splice "$D/worker/graph.yaml" "$(reader 1 1)" "$(reader_wiring 1)"
 grep -q 'remote: "/apis/nanocloud.io/v1/namespaces/nanocloud-peers/devices/replica-1.server"' "$D/worker/graph.yaml" \

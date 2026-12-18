@@ -127,5 +127,4 @@ the Nodes that hold store voters.
 - 403 without a grant, and a `zonesummaries` grant that reads them and
   nothing else.
 
-`scripts/chronicle-param-drift-e2e.sh` keeps the baked params equal to the
-plans.
+Its programs are build steps over the plans, so they cannot drift from them.

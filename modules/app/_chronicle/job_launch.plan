@@ -238,7 +238,7 @@ plan nanocloud.joblaunch {
   pipeline itally_p(p: jb.IPod) -> jb.Keep { call x = itally(p); return x; }
   pipeline i3_p(t: jb.ITally) -> jb.IPut { call x = i3(t); return x; }
   pipeline ilaunch_p(o: jb.IRec) -> jb.Create { call x = ilaunch(o); return x; }
-  // No `entry` lines: a document holds eight, and a graph names its
-  // pipeline (`chronicle-source: <plan> <pipeline>`), not an entry.
+  // No `entry` lines: a document holds eight, and a graph's build step names
+  // its pipeline (`params: { pipeline: … }`), not an entry.
   provenance revision "job-launch" toolchain "chronicle-authoring";
 }

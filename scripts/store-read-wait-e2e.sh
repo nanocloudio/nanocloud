@@ -183,7 +183,7 @@ sub('      history_revisions: 65536\n',
     '      fault_busy_reaches_store: 1\n'
     f'      fault_log_hold_steps: {os.environ.get("NC_FAULT_LOG_HOLD", "4")}\n')
 sub('    port: 7443\n', f'    port: {port}\n')
-kube = open(f"{root}/packaging/debian/fluxor-podlifecycle.yaml").read()
+kube = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-podlifecycle.yaml").read()
 kube_mods = kube[kube.index("modules:\n") + len("modules:\n"):kube.index("\nwiring:")]
 kube_wire = kube[kube.index("wiring:\n") + len("wiring:\n"):]
 KEEP_PREFIX = ("pj_", "pl_", "pr_")

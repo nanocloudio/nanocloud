@@ -89,40 +89,6 @@ apply_privilege() {
     ln -sfn "/usr/lib/nanocloud/privilege-$PRIVILEGE.conf" "$DROPIN"
 }
 
-setup_fluxor() {
-    # Graph prerequisites: publish the system-service packages into the
-    # node's OCI store so `dns:1.0.0` / `edge:1.0.0` resolve offline (a low
-    # port is the net provider's privilege, not the runtime's).
-    # Best-effort: a failure is loud and leaves the rest of the install
-    # intact.
-    FXROOT=/usr/lib/nanocloud/fluxor
-    RUNTIME="$FXROOT/target/aarch64-unknown-linux-gnu/release/fluxor-linux"
-    STORE=/var/lib/nanocloud.io/fluxor/ocistore
-    [ -x /usr/bin/fluxor ] && [ -x "$RUNTIME" ] || return 0
-
-    mkdir -p "$STORE"
-    # (dir:package) pairs — the package name is the app.fluxor.toml [workload]
-    # name and drives both the store ref and the emitted target/fluxor/<name>
-    # dir; it differs from the staging dir for the endpoints reconciler.
-    # Per-package skip-if-present (upgrade path); re-publish manually to refresh.
-    NEED=""
-    for pair in "dns:dns" "edge:edge" "endpoints:endpoints-reconciler" "sandbox:sandbox-runner" "webhook:webhook-validator" "route:route-validator" "netpolicy:netpolicy" "proxy:proxy"; do
-        SVC="${pair%%:*}"; PACKAGE="${pair##*:}"
-        if [ -f "/usr/share/nanocloud/fluxor/${SVC}/app.fluxor.toml" ]             && ! /usr/bin/fluxor store ls --store "$STORE" 2>/dev/null | grep -q "^${PACKAGE}:1.0.0 "; then
-            NEED="$NEED $pair"
-        fi
-    done
-    [ -n "$NEED" ] || return 0
-    export FLUXOR_PROJECT_ROOT="$FXROOT"
-    # Module blobs are shared by every package; tolerate a re-publish error on
-    # upgrades (blobs already present).
-    /usr/bin/fluxor modules publish --store "$STORE" --target bcm2712         --project-root "$FXROOT" >/dev/null 2>&1         || echo "nanocloud: fluxor modules publish reported an error (may already be published)" >&2
-    for pair in $NEED; do
-        SVC="${pair%%:*}"; PACKAGE="${pair##*:}"
-        ( /usr/bin/fluxor build "/usr/share/nanocloud/fluxor/${SVC}/app.fluxor.toml" >/dev/null             && /usr/bin/fluxor publish package "$FXROOT/target/fluxor/${PACKAGE}/linux"                 --store "$STORE" >/dev/null )             || echo "nanocloud: ${PACKAGE} package publish failed; the ${SVC} graph will report ErrImageNeverPull until published manually" >&2
-    done
-}
-
 gen_node_cert() {
     # The control-plane graph terminates TLS; provision a self-signed P-256 node
     # cert (DER, as the tls module wants) if the operator hasn't supplied one.
@@ -285,7 +251,6 @@ case "$1" in
         record_privilege
         apply_privilege
         gen_seal_key || true
-        setup_fluxor || true
         install_cli_applet || true
         apply_nbd_rule || true
 

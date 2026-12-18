@@ -23,10 +23,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
-GRAPH_ADAPTIVE="$ROOT/packaging/debian/fluxor-reconcilers-adaptive.yaml"
-
 . "$ROOT/scripts/fluxor-env.sh"
+MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
+GRAPH_ADAPTIVE="$NC_GRAPHS/debian/fluxor-reconcilers-adaptive.yaml"
+
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi

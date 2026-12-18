@@ -149,14 +149,14 @@ def parts(path):
 KEEP_PREFIX = ("pj_", "pl_", "pr_", "pi_") + tuple(os.environ.get("WN_KEEP", "").split())
 KEEP = {"wl", "linux_workload", "linux_volume", "owner_fs", "sb_mspec", "sb_mspecd", "sb_sig", "sb_sigd", "sb_pause", "sb_paused", "sb_ev", "sb_evout"}
 def kept(name): return name in KEEP or name.startswith(KEEP_PREFIX)
-blocks, pairs = parts(f"{root}/packaging/debian/fluxor-podlifecycle.yaml")
+blocks, pairs = parts(f"{os.environ['NC_GRAPHS']}/debian/fluxor-podlifecycle.yaml")
 kube_mods = "".join(b for b in blocks if kept(b.split()[2]))
 kube_mods = sub('    blobs: "/var/lib/nanocloud.io/image/blobs"\n', f'    blobs: "{blobs}"\n', kube_mods)
 edges = [(a, b) for a, b in pairs if kept(a.split(".")[0]) and kept(b.split(".")[0])]
 # `wl`'s address control, with the node graph's own net provider.
 edges += [(a, b) for a, b in pairs if {a.split(".")[0], b.split(".")[0]} == {"wl", "linux_net"}]
 # The pull: http_fetch straight to linux_net, and image.plan/image_asm.plan.
-iblocks, ipairs = parts(f"{root}/packaging/debian/fluxor-imagepull.yaml")
+iblocks, ipairs = parts(f"{os.environ['NC_GRAPHS']}/debian/fluxor-imagepull.yaml")
 img_mods = "".join(iblocks)
 img_mods = sub('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"', img_mods)
 img_mods = sub('dir: "/var/lib/nanocloud.io/image/blobs"', f'dir: "{blobs}"', img_mods)

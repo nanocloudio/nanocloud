@@ -90,9 +90,9 @@ NANOCLOUD_PEER_TRUST=authority NANOCLOUD_DEVICE_ADDRESS=127.0.0.1 nc_controlplan
 # default; the address given; nothing when there is none — never a
 # placeholder or a partial `host:port`.
 NODE_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
-nc_render_graph "$STORE" "$ROOT/packaging/debian/fluxor-controlplane.yaml" "$D/r-default.yaml" \
+nc_render_graph "$STORE" "$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$D/r-default.yaml" \
   || fail "the control plane did not render with the node's own address"
-NANOCLOUD_DEVICE_ADDRESS="" nc_render_graph "$STORE" "$ROOT/packaging/debian/fluxor-controlplane.yaml" "$D/r-none.yaml" \
+NANOCLOUD_DEVICE_ADDRESS="" nc_render_graph "$STORE" "$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$D/r-none.yaml" \
   || fail "the control plane did not render with no address"
 python3 - "$D/graph.yaml" "$D/r-default.yaml" "$D/r-none.yaml" "$NODE_IP" <<'PY' || fail "the API's endpoint for Devices is not rendered per node"
 import re, sys

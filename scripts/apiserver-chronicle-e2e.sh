@@ -24,7 +24,6 @@ MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 PORT=5396
 
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -61,15 +60,9 @@ POD='{"metadata":{"name":"web-0","namespace":"default"},"spec":{"containers":[{"
 store_put "/pods/default/web-0" "$POD"
 
 echo "== 2. write the graph — engines + params, two nanocloud providers =="
-DEC_ROUTE="$(nc_decision "$ROOT/modules/app/_chronicle/apiserver.plan" serve)"
-[ -n "$DEC_ROUTE" ] || { echo "FAIL: could not compile apiserver.plan serve"; exit 1; }
 # The request decoder, as the apiplane graph carries it (kube.rd, kube.plan).
-. "$ROOT/scripts/chronicle-params.sh"
-KD_DECODE="$(python3 "$ROOT/scripts/rdasm.py" "$ROOT/modules/app/_chronicle/kube.rd")"
 # kd_facts: the stage program the apiplane graph runs before its router
 # (the PATCH type folded into the method, a write's marks after the key).
-KD_PASS="$(nc_stages "$ROOT/modules/app/_chronicle/kube.plan" kd_facts)"
-KD_ROUTE="$(nc_decision "$ROOT/modules/app/_chronicle/kube.plan" kd_route)"
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -92,15 +85,26 @@ modules:
   - name: kube_decode
     type: pipeline
     params:
-      decode: {hex: "${KD_DECODE}"}
-      ir: {hex: "${KD_PASS}"}
+      decode:
+        build: "@rd_assembler"
+        from: "$ROOT/modules/app/_chronicle/kube.rd"
+      ir:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_facts, param: ir }
   - name: kube_route
     type: decision
     params:
-      program: {hex: "${KD_ROUTE}"}
+      program:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_route, stage: y }
   - name: store_effect
     # apiserver.plan 'to_store': method -> store op, cid and key through.
-    decision: {hex: "${DEC_ROUTE}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/apiserver.plan"
+      params: { pipeline: serve, stage: called }
   - name: enc_http
     type: pipeline
     params:

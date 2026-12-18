@@ -16,7 +16,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -75,8 +74,6 @@ print(n)
 PY
 }
 
-DEC_EX="$(nc_decision "$ROOT/modules/app/_chronicle/ttl.plan" ex)"
-[ -n "$DEC_EX" ] || { echo "FAIL: ttl.plan did not compile"; exit 1; }
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -98,7 +95,10 @@ modules:
     due: "deadline"
   - name: reap
     type: store_effect
-    decision: {hex: "${DEC_EX}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/ttl.plan"
+      params: { pipeline: ex, stage: y }
     domain: main
     key_prefix: "/leases/"
 wiring:

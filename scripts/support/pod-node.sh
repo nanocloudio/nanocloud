@@ -238,10 +238,10 @@ for i, (a, b) in enumerate(pairs):
     kw.append(f"  - from: {a}\n    to: {b}\n" + "".join(l + "\n" for l in extra.get(i, [])))
 g = head + "modules:\n" + "".join(keep_blocks).rstrip("\n") + "\n\nwiring:\n" + "".join(kw)
 # The kubelet, WHOLE, and its image plane.
-kmods, kblocks, kpairs, kextra, _ = parts(open(f"{root}/packaging/debian/fluxor-podlifecycle.yaml").read())
+kmods, kblocks, kpairs, kextra, _ = parts(open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-podlifecycle.yaml").read())
 kube = sub('    blobs: "/var/lib/nanocloud.io/image/blobs"\n', f'    blobs: "{blobs}"\n', "".join(kblocks))
 kube = sub("    type: volume_files\n", '    type: volume_files\n    gc_ms: 2000\n', kube)
-imods, iblocks, ipairs, iextra, _ = parts(open(f"{root}/packaging/debian/fluxor-imagepull.yaml").read())
+imods, iblocks, ipairs, iextra, _ = parts(open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-imagepull.yaml").read())
 img = "".join(iblocks)
 img = sub('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"', img)
 img = sub('dir: "/var/lib/nanocloud.io/image/blobs"', f'dir: "{blobs}"', img)
@@ -250,7 +250,7 @@ m2, w2 = g.split("\nwiring:\n", 1)
 def edges(pairs, extra):
     return "".join(f"  - from: {a}\n    to: {b}\n" + "".join(l + "\n" for l in extra.get(i, [])) for i, (a, b) in enumerate(pairs))
 # The node's lease, as the render splices the worker's for a node with Pods.
-wk = open(f"{root}/packaging/debian/fluxor-worker.yaml").read()
+wk = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-worker.yaml").read()
 lease = wk[wk.index("  - name: nl_self\n"):wk.index("\nwiring:")]
 facts = f'"kubernetes.io/arch":"arm64","kubernetes.io/os":"linux","kubernetes.io/hostname":"{node}"'
 for k, v in (("__NODE_NAME__", node), ("__NODE_FACTS__", facts),

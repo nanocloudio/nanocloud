@@ -175,7 +175,7 @@ sed -i 's|announce_path: "/authn-keys/sa"|announce_path: "/authn-keys/node"|' "$
 sed -i '/^    # A delete leaves the object.s last state/{n;s|^    tomb: "/~tomb"$|&\n    tomb_ms: 3000|}' "$D/graph.yaml"
 [ "$(grep -c 'tomb_ms: 3000' "$D/graph.yaml")" = 1 ] || fail "the tomb TTL splice did not apply"
 python3 - "$D/graph.yaml" "$ROOT" node-1 <<'PY2' || fail "the splice did not apply"
-import re, sys
+import os, re, sys
 out, root, node = sys.argv[1:4]
 g = open(out).read()
 def sub(old, new):
@@ -185,7 +185,7 @@ def sub(old, new):
 SCOPED = ("/pod-,/sandboxes/,/metal-sandboxes/,/sandbox-,/tty/,/probe-,"
           "/volume-binds/,/image-,/volume-ops/")
 sub('      scope: ""\n      scoped: ""\n', f'      scope: "{node}"\n      scoped: "{SCOPED}"\n')
-kube = open(f"{root}/packaging/debian/fluxor-podlifecycle.yaml").read()
+kube = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-podlifecycle.yaml").read()
 kube_mods = kube[kube.index("modules:\n") + len("modules:\n"):kube.index("\nwiring:")]
 kube_wire = kube[kube.index("wiring:\n") + len("wiring:\n"):]
 KEEP_PREFIX = ("pj_", "pl_", "pr_")
@@ -206,7 +206,7 @@ edges = "".join(f"  - from: {a}\n    to: {b}\n" for a, b in pairs
 # The node keeps its own lease, as the render gives a node that runs Pods
 # (fluxor-worker.yaml `nl_self`/`nl_renew`). Without it the plane takes the
 # node out of service 30 s after it last saw the Node change.
-wk = open(f"{root}/packaging/debian/fluxor-worker.yaml").read()
+wk = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-worker.yaml").read()
 lease = wk[wk.index("  - name: nl_self\n"):wk.index("\nwiring:")]
 facts = f'"kubernetes.io/arch":"arm64","kubernetes.io/os":"linux","kubernetes.io/hostname":"{node}"'
 for k, v in (("__NODE_NAME__", node), ("__NODE_FACTS__", facts),

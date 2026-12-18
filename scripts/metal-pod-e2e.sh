@@ -58,7 +58,7 @@ PY
 
 echo "== 1. the kubelet graph, with churn_probe packed for workloads =="
 GRAPH="$D/graph.yaml"
-cp "$ROOT/packaging/debian/fluxor-podlifecycle.yaml" "$GRAPH"
+cp "$NC_GRAPHS/debian/fluxor-podlifecycle.yaml" "$GRAPH"
 printf '\nworkload_modules:\n  - churn_probe\n' >> "$GRAPH"
 nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 

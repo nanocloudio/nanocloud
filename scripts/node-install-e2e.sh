@@ -59,13 +59,13 @@ fail() { echo "FAIL: $1"; tail -30 "$D/run.log" 2>/dev/null | grep -av MON_ || t
 DEB="$ROOT/packaging/debian"
 
 echo "== 1. the deb's tree, its fresh cluster.env and its service environment =="
-# Every graph build.sh installs under /etc/nanocloud.io/fluxor/, by the name
+# Every graph build.sh installs under /etc/nanocloud.io/fluxor/ (lowered), by the name
 # it installs it as.
-python3 - "$DEB/build.sh" "$DEB" "$D/etc/fluxor" <<'PY'
+python3 - "$DEB/build.sh" "$NC_GRAPHS/debian" "$D/etc/fluxor" <<'PY'
 import re, shutil, sys, os
 build, deb, out = sys.argv[1:]
 n = 0
-for src, dst in re.findall(r'install -Dm644 "\$\{SCRIPT_DIR\}/([^"]+)"\s+"\$\{STAGING_ROOT\}/etc/nanocloud\.io/fluxor/([^"]+)"',
+for src, dst in re.findall(r'install -Dm644 "\$\{GRAPHS\}/([^"]+)"\s+"\$\{STAGING_ROOT\}/etc/nanocloud\.io/fluxor/([^"]+)"',
                            open(build).read()):
     shutil.copy(os.path.join(deb, src), os.path.join(out, dst)); n += 1
 for need in ("controlplane.yaml", "worker.yaml", "replica.yaml", "kubelet.yaml", "image.yaml"):

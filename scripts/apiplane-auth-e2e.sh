@@ -27,7 +27,6 @@ MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 PORT=5397
 
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -117,15 +116,7 @@ store_put "/authn-keys/sa" "$(cat "$D/keyframe.hex")"
 echo "   /authn-keys/sa seeded with the kagi key frame"
 
 echo "== 2. write the graph — engines + params, ONE new nanocloud provider =="
-DEC_ADMIT="$(nc_decision "$ROOT/modules/app/_chronicle/apiplane_auth.plan" admit)"
-DEC_DECIDE="$(nc_decision "$ROOT/modules/app/_chronicle/apiplane_auth.plan" decide)"
-[ -n "$DEC_ADMIT" ]  || { echo "FAIL: could not compile apiplane_auth.plan admit"; exit 1; }
-[ -n "$DEC_DECIDE" ] || { echo "FAIL: could not compile apiplane_auth.plan decide"; exit 1; }
 # The request decoder, as the apiplane graph carries it (kube.rd, kube.plan).
-. "$ROOT/scripts/chronicle-params.sh"
-KD_DECODE="$(python3 "$ROOT/scripts/rdasm.py" "$ROOT/modules/app/_chronicle/kube.rd")"
-KD_PASS="$(nc_stages "$ROOT/modules/app/_chronicle/kube.plan" kd_pass)"
-KD_ROUTE="$(nc_decision "$ROOT/modules/app/_chronicle/kube.plan" kd_route)"
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -146,17 +137,28 @@ modules:
   - name: kube_decode
     type: pipeline
     params:
-      decode: {hex: "${KD_DECODE}"}
-      ir: {hex: "${KD_PASS}"}
+      decode:
+        build: "@rd_assembler"
+        from: "$ROOT/modules/app/_chronicle/kube.rd"
+      ir:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_pass, param: ir }
   - name: kube_route
     type: decision
     params:
-      program: {hex: "${KD_ROUTE}"}
+      program:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_route, stage: y }
   - name: admit
     type: decision
     params:
       # apiplane_auth.plan 'admit': credential to field 8, request to carry 30..35.
-      program: {hex: "${DEC_ADMIT}"}
+      program:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/apiplane_auth.plan"
+        params: { pipeline: admit, stage: called }
   - name: kagi_verify
     audience: "nanocloud"
     issuer: "https://kubernetes.default.svc"
@@ -166,7 +168,10 @@ modules:
     type: decision
     params:
       # apiplane_auth.plan 'decide': verify_err -> HTTP status + body.
-      program: {hex: "${DEC_DECIDE}"}
+      program:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/apiplane_auth.plan"
+        params: { pipeline: decide, stage: answer }
   - name: enc_http
     type: pipeline
     params:
@@ -280,7 +285,7 @@ echo "== 8. a token the LIVE issuer mints (sa_token chain -> kagi token_mint) is
 # stores its announced key at /authn-keys/sa (replacing the one seeded above)
 # and answers a /token-req/. The API graph, restarted, loads that key.
 store_put "/token-req/live" "$(printf 'ns=team;sa=deployer' | xxd -p | tr -d '\n')"
-nc_build_workload "$ROOT" "$ROOT/packaging/debian/fluxor-sa-token.yaml" "$D/sat-node.img" "$D"
+nc_build_workload "$ROOT" "$NC_GRAPHS/debian/fluxor-sa-token.yaml" "$D/sat-node.img" "$D"
 SEAL="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 FLUXOR_SEAL_KEY="$SEAL" FLUXOR_LOG=warn timeout 4 "$FLUXOR_RUNTIME" \
   --image "$D/sat-node.img" >>"$D/run.log" 2>&1 || true

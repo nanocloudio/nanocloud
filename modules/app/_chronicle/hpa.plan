@@ -118,8 +118,7 @@ plan nanocloud.hpa {
                  math.greatest((m.ctx.cur * m.cpu + m.ctx.tgt - 1) / m.ctx.tgt, math.greatest(1, m.ctx.mn)),
                  m.ctx.mx + (1 - math.least(1, m.ctx.mx)) * 1000000) };
   }
-  // What the window emits (aggregation `stab`, built by scripts/hpa-agg.sh):
-  // per lane and window, the max recommendation, the latest evaluation's time
+  // What the window emits (aggregation `stab_window`, below): per lane and window, the max recommendation, the latest evaluation's time
   // and the window's end. Every event touches every window it falls in; ONE
   // of those spans the whole lookback — the oldest still open, ending within a
   // step of the event — and only its max is applied.
@@ -129,8 +128,8 @@ plan nanocloud.hpa {
     tmax: int = 3;
     wend: int = 4;
   }
-  enum STEP = 60000;    // the window step (scripts/hpa-agg.sh); size/step stays under 8 panes
-  enum WIN = 300000;    // the window size
+  enum STEP = 60000;    // the window step: `stab_window`'s, size/step under 8 panes
+  enum WIN = 300000;    // the window size: `stab_window`'s
   // Windows start at 0 or later: until the clock passes one window, the one
   // that starts at 0 (ending at WIN) holds everything seen, and is the one.
   decision apply(s: hp.Stab) -> hp.Scale {
@@ -168,6 +167,27 @@ plan nanocloud.hpa {
   transformation pass_stab(s: hp.Stab) -> hp.Stab {
     hp.Stab { key: s.key, desired: s.desired, tmax: s.tmax, wend: s.wend }
   }
+  // The stabilisation window over the recommendations: one lane per
+  // <ns>/<target>, event time `t`, sliding WIN by STEP (a window clause takes
+  // literals, so these are the two enums above, written out), no lateness
+  // (recommendations arrive in time order), and every recommendation emits
+  // each window it touched (`continuous`), carrying the max recommendation and
+  // the latest evaluation's time.
+  aggregation stab_window(r: hp.Rec) -> hp.Stab {
+    key r.key;
+    event_time r.t;
+    window sliding 300000 60000;
+    lateness 0;
+    lanes 64;
+    trigger continuous;
+    operator mx = max(r.desired);
+    operator tmax = max(r.t);
+    emit hp.Stab { key: ctx.key, desired: ctx.state.mx, tmax: ctx.state.tmax, wend: ctx.window.end };
+  }
+  pipeline stab(r: hp.Rec) -> hp.Stab {
+    call w = stab_window(r);
+    return w;
+  }
   pipeline ap(s: hp.Stab) -> hp.Scale {
     call x = pass_stab(s);
     call y = apply(x);
@@ -177,5 +197,6 @@ plan nanocloud.hpa {
   entry mt = mt;
   entry rc = rc;
   entry ap = ap;
+  entry stab = stab;
   provenance revision "hpa-closed-loop" toolchain "chronicle-authoring";
 }

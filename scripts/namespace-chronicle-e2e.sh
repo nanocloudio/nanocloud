@@ -10,7 +10,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -69,9 +68,6 @@ print(n)
 PY
 }
 
-DEC_SW="$(nc_decision "$ROOT/modules/app/_chronicle/namespace.plan" sw)"
-DEC_FIN="$(nc_decision "$ROOT/modules/app/_chronicle/namespace.plan" fin)"
-[ -n "$DEC_SW" ] && [ -n "$DEC_FIN" ] || { echo "FAIL: namespace.plan did not compile"; exit 1; }
 PREFIXES="/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
 cat >"$D/graph.yaml" <<YAML
 target: linux
@@ -87,7 +83,10 @@ modules:
     join_scoped: 1
   - name: collect
     type: store_effect
-    decision: {hex: "${DEC_SW}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/namespace.plan"
+      params: { pipeline: sw, stage: y }
   - name: namespaces
     type: store_source
     prefix: "/namespaces/"
@@ -97,7 +96,10 @@ modules:
     watch: "${PREFIXES}"
   - name: remove
     type: store_effect
-    decision: {hex: "${DEC_FIN}"}
+    decision:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/namespace.plan"
+      params: { pipeline: fin, stage: y }
     key_prefix: "/namespaces/"
 wiring:
   - from: objects.record_out

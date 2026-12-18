@@ -112,12 +112,12 @@ rbac_crb "$D/store.log" alice admin User "peer:$ALICE_SVID"
 
 echo "== 3. write the mTLS Chronicle api-plane graph =="
 python3 - "$ROOT" "$D" <<'PYGEN'
-import sys
+import os, sys
 root, d = sys.argv[1], sys.argv[2]
 # The SHIPPED graph with TLS spliced in front — same nodes, same params. A
 # hand-written copy of a 20-node chain would drift from the thing that ships,
 # and then this would be testing the copy.
-g = open(f"{root}/packaging/debian/fluxor-apiplane.yaml").read()
+g = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-apiplane.yaml").read()
 g = g.replace("modules:\n  - name: http", f"""modules:
   # The vault tls deposits the server's key in (from its key file).
   - name: key_vault

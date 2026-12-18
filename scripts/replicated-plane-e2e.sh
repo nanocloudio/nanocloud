@@ -43,7 +43,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -109,8 +108,8 @@ render() {
   NANOCLOUD_CLUSTER_ENV=/nonexistent NANOCLOUD_PKI="$D/$1/pki" NANOCLOUD_ROLE="$2" \
     NANOCLOUD_REPLICA_ID="${RID[$1]}" NANOCLOUD_NODE_NAME="$1" NANOCLOUD_VOTERS=1 \
     NANOCLOUD_PEER_PORT="$((BASE + ${RID[$1]}))" NANOCLOUD_PEERS="$PEERS" \
-    NANOCLOUD_REPLICA_FRAGMENT="$ROOT/packaging/debian/fluxor-replica.yaml" \
-    NANOCLOUD_KUBELET_FRAGMENT="$ROOT/packaging/debian/fluxor-podlifecycle.yaml" \
+    NANOCLOUD_REPLICA_FRAGMENT="$NC_GRAPHS/debian/fluxor-replica.yaml" \
+    NANOCLOUD_KUBELET_FRAGMENT="$NC_GRAPHS/debian/fluxor-podlifecycle.yaml" \
     sh "$ROOT/packaging/debian/nanocloud-graph.sh" "$3" "$4"
 }
 
@@ -152,7 +151,7 @@ open(out + ".wire", "w").write("\n".join(wire) + "\n")
 print(len(names))
 PY
 }
-NP="$(shipped "$ROOT/packaging/debian/fluxor-controlplane.yaml" "$D/plane-chains" \
+NP="$(shipped "$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$D/plane-chains" \
   '(nl_(nodes|seen|leases|stale)|ds_(nodes|mark)|sc_(unbound|victim|patch|events)|ps_(pods|resolve|rput|tombs|gone))')"
 [ "$NP" = 15 ] || fail "fluxor-controlplane.yaml: expected 15 plane chain modules, found $NP"
 
@@ -213,7 +212,7 @@ nc_vault_graph "$D/plane/graph.yaml" "$D/plane" "$D/plane/graph.yaml" || fail "t
 grep -q 'scope: ""' "$D/plane/graph.yaml" || fail "the control plane's replica is scoped"
 # The workers: the packaged worker graph, rendered as replicas 1 and 2.
 for r in node-b node-c; do
-  render "$r" node "$ROOT/packaging/debian/fluxor-worker.yaml" "$D/$r/worker.yaml" \
+  render "$r" node "$NC_GRAPHS/debian/fluxor-worker.yaml" "$D/$r/worker.yaml" \
     || fail "the $r worker did not render"
   python3 - "$D/$r/worker.yaml" "$D/$r/graph.yaml" "$(reader_modules "${RID[$r]}")" "$(reader_wiring)" <<'PY'
 import sys

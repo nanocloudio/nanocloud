@@ -13,7 +13,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="$ROOT/target/fluxor/aarch64/modules"
 . "$ROOT/scripts/fluxor-env.sh"
-. "$ROOT/scripts/chronicle-params.sh"
 if [ -z "${FLUXOR_RUNTIME:-}" ]; then
   FLUXOR_RUNTIME="$(nc_fluxor_runtime "$ROOT")"
 fi
@@ -72,12 +71,7 @@ print(n)
 PY
 }
 
-for e in rq ad ar ac rs; do
-  v="$(nc_decision "$ROOT/modules/app/_chronicle/pod_image.plan" $e)"
-  [ -n "$v" ] || { echo "FAIL: pod_image.plan $e did not compile"; exit 1; }
-  eval "DEC_$(echo $e | tr a-z A-Z)=\"$v\""
-done
-python3 - "$ROOT/packaging/debian/fluxor-podlifecycle.yaml" "$D/graph.yaml" <<'PY2'
+python3 - "$NC_GRAPHS/debian/fluxor-podlifecycle.yaml" "$D/graph.yaml" <<'PY2'
 import re, sys
 s = open(sys.argv[1]).read()
 mods = re.search(r'(  # ── image:.*?)\n  # ── lifecycle', s, re.S).group(1)
