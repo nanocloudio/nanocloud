@@ -25,3 +25,35 @@ regex = "\\[snap\\] hb trig=[1-9][0-9]* req=[1-9][0-9]* .* taken=[1-9]"
 [[fail]]
 source = "telemetry.monitor_udp"
 regex = "\\[fluxor\\] PANIC|fault_code|\\[kvw\\] store provider=0|REFUSING GRAPH|\\[seed\\] rc=-|SUBSCRIBE refused"
+
+# This board's values: the metal role's image is every board's, and what
+# makes this one itself is its provisioning record, written by
+# scripts/rig-render-controlplane.sh (one file per key, the default where
+# the board has no value; the render refuses a board value no key here
+# names, and every scenario booting this graph names the same keys).
+# pi5-a has no device key in its OTP (its fuses are left alone), so its
+# vault keeps its keys unsealed on the disk. The image gives the seal no
+# default: each board's record says it, and a record without it leaves
+# the vault out.
+[provision.set]
+"nanocloud.vault-seal" = "none"
+
+[provision.set_file]
+"nanocloud.device-broker-host" = "../../target/pi5/render/provision/nanocloud.device-broker-host"
+"nanocloud.device-broker-node" = "../../target/pi5/render/provision/nanocloud.device-broker-node"
+"nanocloud.device-enroll-authority" = "../../target/pi5/render/provision/nanocloud.device-enroll-authority"
+"nanocloud.device-ip" = "../../target/pi5/render/provision/nanocloud.device-ip"
+"nanocloud.dns-service-ip" = "../../target/pi5/render/provision/nanocloud.dns-service-ip"
+"nanocloud.dns-upstream" = "../../target/pi5/render/provision/nanocloud.dns-upstream"
+"nanocloud.join-nodes" = "../../target/pi5/render/provision/nanocloud.join-nodes"
+"nanocloud.node-address" = "../../target/pi5/render/provision/nanocloud.node-address"
+"nanocloud.node-capacity" = "../../target/pi5/render/provision/nanocloud.node-capacity"
+"nanocloud.node-facts" = "../../target/pi5/render/provision/nanocloud.node-facts"
+"nanocloud.node-name" = "../../target/pi5/render/provision/nanocloud.node-name"
+"nanocloud.node-where" = "../../target/pi5/render/provision/nanocloud.node-where"
+"nanocloud.peer-count" = "../../target/pi5/render/provision/nanocloud.peer-count"
+"nanocloud.peer0" = "../../target/pi5/render/provision/nanocloud.peer0"
+"nanocloud.peer1" = "../../target/pi5/render/provision/nanocloud.peer1"
+"nanocloud.registry-addr" = "../../target/pi5/render/provision/nanocloud.registry-addr"
+"nanocloud.scope" = "../../target/pi5/render/provision/nanocloud.scope"
+"nanocloud.scoped" = "../../target/pi5/render/provision/nanocloud.scoped"

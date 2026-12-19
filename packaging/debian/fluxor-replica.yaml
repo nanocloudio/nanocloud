@@ -3,9 +3,10 @@
 # TLS. One fragment for every graph a node runs — the control plane
 # (fluxor-controlplane.yaml, a voter), a worker (fluxor-worker.yaml, a
 # learner) and the CLI (packaging/debian/fluxor-cli.yaml, this node's replica run
-# offline): `nanocloud-graph.sh` splices its modules at a template's
-# `__REPLICA_MODULES__` and its wiring at `__REPLICA_WIRING__`, then renders
-# this node's values (cluster.env, its PKI).
+# offline): `nanocloud-compose.sh` splices its modules at a template's
+# `__REPLICA_MODULES__` and its wiring at `__REPLICA_WIRING__` when the
+# package is built, and `nanocloud-graph.sh` gives this node's values
+# (cluster.env, its PKI) at each start.
 #
 # A graph carrying it needs `platform: net` (the peer links ride
 # linux_net). Not a graph on its own.
@@ -13,7 +14,7 @@ modules:
   # ── The store: lattice's storage engine, serving fluxor's storage.object /
   # storage.namespace contracts every connector in this graph reads and writes
   # through, as one replica of a replicated group. The control plane's nodes
-  # are its voters (ids 0..__VOTERS__-1); each worker is a learner
+  # are its voters (ids 0 to voters - 1); each worker is a learner
   # (fluxor-worker.yaml). A write is proposed to the group's log and
   # answered once it has applied here; reads are this replica's.
   # Paths are the working directory's (the service runs in its state
@@ -53,7 +54,7 @@ modules:
       tick_interval_ms: 1000
 
   # ── The group: clustor's consensus and durability, every peer link under
-  # mutual TLS. `nanocloud-graph.sh` renders this node's values from
+  # mutual TLS. `nanocloud-graph.sh` gives this node's values from
   # /etc/nanocloud.io/cluster.env: a server-mode `tls` carries the links
   # this replica accepts, a client-mode one the links it dials, and how a
   # peer is trusted is the node's NANOCLOUD_PEER_TRUST —
@@ -114,8 +115,8 @@ __PEER_CLIENT_TRUST__
   - name: operations
     params:
       __ADMIN_KEYS__
-  # Under `authority`, who certifies the link ends' keys (nanocloud-graph.sh
-  # renders them; nothing under `pins`).
+  # Under `authority`, who certifies the link ends' keys (nanocloud-compose.sh
+  # composes them; nothing under `pins`).
 __PEER_PKI_MODULES__
 
 wiring:

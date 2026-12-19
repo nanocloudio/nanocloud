@@ -4,9 +4,10 @@ description = "Chronicle connector for the workload contract — op records in, 
 type = "Transformer"
 entry = "mod.rs"
 edition = "2021"
-# A Linux node, because a sandbox's process, PTY and isolation are the host's
-# workload provider's (`linux_workload`), which only a Linux node graph carries.
-hardware_targets = ["linux"]
+# A Linux node, whose sandboxes (a process, its PTY and isolation) are the
+# host's workload provider's (`linux_workload`), and a Pi 5 node, whose
+# graph-backed and workload-image Pods are the kernel's own sandboxes.
+hardware_targets = ["bcm2712", "linux"]
 
 # The workload seam as a connector — what `store_effect` is to the store.
 #

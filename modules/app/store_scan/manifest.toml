@@ -79,4 +79,5 @@ heap_cap = 4194304
 demand_from_params = [
     { pool = "store_subs", tags = [1, 7] },
     { pool = "events", tags = [1, 7] },
+    { pool = "handles", tags = [1, 7] },
 ]

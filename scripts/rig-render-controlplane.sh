@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
-# Render the control plane for the bare-metal Pi 5 rig (no Linux): the SHIPPED
-# fluxor-controlplane.yaml, rendered as replica 0 of a one-voter group exactly
-# as the E2Es render it, then carried onto metal.
+# The control plane for the bare-metal Pi 5 rig (no Linux): the SHIPPED
+# fluxor-controlplane.yaml, composed as the package composes its role
+# (nanocloud-compose.sh: the plane, its peers trusted by the cluster's own
+# authority, NetworkPolicy on), then carried onto metal — the metal role.
+# Its image is the same for every board: what makes one board itself (its
+# name, address, replica, peers, labels, capacity, scope) is that board's
+# provisioning record, every value the role's params named turned into a
+# provisioned key (`${provision:nanocloud.<param>}`). This board's values
+# are written as one file per key (target/pi5/render/provision/<key>, from
+# nanocloud-graph.sh, as a Linux node's are), which the scenarios that boot
+# this graph name in their `[provision]` table; the render refuses a key a
+# scenario does not name.
 #
 #   rig-render-controlplane.sh [out.yaml]     (default: target/pi5/render/pi5-controlplane.yaml)
 #
@@ -71,13 +80,11 @@ mkdir -p "$WORK"
 # "id=host:port ..." line), as the pod plane's switch is.
 PEERS="${NANOCLOUD_RIG_PEERS:-$(cat "$WORK/peers" 2>/dev/null || echo 0=127.0.0.1:7450)}"
 
-# ── The shipped template, rendered as the E2Es render it (one voter), with
-# the cluster's own authority behind the peer links.
-# The packet-policy chain is on: `ip` enforces its table on metal.
-NANOCLOUD_CLUSTER_ENV=/nonexistent NANOCLOUD_PEER_TRUST=authority NANOCLOUD_NODE_NAME="$NODE" \
-  NANOCLOUD_NETPOLICY=1 NANOCLOUD_PEER_PORT=7450 NANOCLOUD_PEERS="$PEERS" \
-  NANOCLOUD_REPLICA_FRAGMENT="$NC_GRAPHS/debian/fluxor-replica.yaml" \
-  sh "$ROOT/packaging/debian/nanocloud-graph.sh" \
+# ── The shipped template, composed as the package composes the plane's role,
+# with the cluster's own authority behind the peer links. The packet-policy
+# chain is on: `ip` enforces its table on metal.
+NANOCLOUD_PEER_TRUST=authority NANOCLOUD_NETPOLICY=1 NANOCLOUD_PODS=0 \
+  sh "$ROOT/packaging/debian/nanocloud-compose.sh" \
   "$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$WORK/cp.linux.yaml"
 
 # ── Onto metal.
@@ -87,7 +94,7 @@ REGISTRY_CA="${NANOCLOUD_RIG_REGISTRY_CA:-/var/lib/nanocloud.io/secure_assets/ca
 if [ -r "$REGISTRY_CA" ]; then
   openssl x509 -in "$REGISTRY_CA" -outform DER -out "$WORK/registry-ca.der"
 fi
-NANOCLOUD_RIG_PEERS="$PEERS" python3 - "$WORK/cp.linux.yaml" "$OUT" "$ROOT" "$PKI" "$NODE" <<'PY'
+NANOCLOUD_RIG_PEERS="$PEERS" python3 - "$WORK/cp.linux.yaml" "$WORK/metal.role.yaml" "$ROOT" "$PKI" "$NODE" <<'PY'
 import json, os, re, sys
 
 src, out, root, pki, node = sys.argv[1:6]
@@ -175,9 +182,8 @@ volume = podplane and os.path.exists(os.path.join(volume_dir, "flxa.hex"))
 # A4) before the pod plane runs on this board.
 SCOPED = ("/pod-,/sandboxes/,/metal-sandboxes/,/sandbox-,/tty/,/probe-,"
           "/volume-binds/,/image-,/volume-ops/,/np-status/")
-if podplane:
-    sub('      scope: ""\n      scoped: ""\n',
-        f'      scope: "{node}"\n      scoped: "{SCOPED}"\n')
+# (The scope is the board's value: its record says it, the pod plane's or
+# not; below.)
 # A shorter watch-resume window on the board (past it a watch is answered
 # 410 and relists, as from any etcd that has compacted). Every block a
 # lookup walks on bare metal is a device read, and history is what the
@@ -212,9 +218,11 @@ board_ip = os.environ.get("NANOCLOUD_RIG_IP", "192.168.1.9")
 # not the board's DRAM.
 capacity = os.environ.get("NANOCLOUD_RIG_CAPACITY",
                           '"cpu":"4","memory":"1048576Ki","pods":"110"')
-lease = (m.group(1).replace("__NODE_NAME__", node).replace("__NODE_FACTS__", facts)
-         .replace("__NODE_CAPACITY__", capacity)
-         .replace("__NODE_ADDRESS__", board_ip).rstrip("\n") + "\n")
+# Each the board's value, a param of the metal role (its record, below).
+P = lambda n: "${param:" + n + "}"
+lease = (m.group(1).replace("__NODE_NAME__", P("node_name")).replace("__NODE_FACTS__", P("node_facts"))
+         .replace("__NODE_CAPACITY__", P("node_capacity")).replace("__NODE_WHERE__", P("node_where"))
+         .replace("__NODE_ADDRESS__", P("node_address")).rstrip("\n") + "\n")
 
 # The board's disk FIRST, as lattice's own pi5 graphs declare it: the store
 # opens its disk at construction, and a store constructed before its FS
@@ -229,13 +237,12 @@ disk = ("  # ── Metal: the board's disk under the store and the log ──�
 # board's default `fs`, not the host's `platform`), two 16 KiB slots. Not
 # over nvme.blocks: fat32 holds that channel, and a storage.block source
 # answers on one channel only (a second edge from it composes as a tee,
-# which carries no requests). `seal: hardware` seals under the board's OTP
-# device key (a board without one refuses to construct the vault over a
-# disk); NANOCLOUD_RIG_VAULT_SEAL=none keeps the keys readable on the disk
-# instead, for a development board.
-vault_seal = os.environ.get("NANOCLOUD_RIG_VAULT_SEAL", "hardware")
-if vault_seal not in ("hardware", "none"):
-    sys.exit(f"render: NANOCLOUD_RIG_VAULT_SEAL must be hardware or none, not {vault_seal!r}")
+# which carries no requests). The seal is each board's own record value
+# (`nanocloud.vault-seal`), with no default: `hardware` seals under the
+# board's OTP device key, `none` keeps the keys readable on the disk (pi5-a:
+# no OTP key, its fuses are left alone). A record without the key, or
+# `hardware` on a board without a device key, leaves the vault out and the
+# boot record names it.
 VAULT_TPL = ("  - name: key_vault\n    image: 8192\n    slots: 32\n    persisted: 32\n"
              "  - name: vault_disk\n    type: file_block\n    path: \"vault.img\"\n"
              "    # The host's file system, as the node reaches it.\n    volume: platform\n"
@@ -243,7 +250,7 @@ VAULT_TPL = ("  - name: key_vault\n    image: 8192\n    slots: 32\n    persisted
 if g.count(VAULT_TPL) != 1:
     sys.exit("render: the template's key_vault/vault_disk block is not the one this render adapts")
 g = g.replace(VAULT_TPL,
-              f"  - name: key_vault\n    image: 16384\n    slots: 32\n    persisted: 32\n    seal: {vault_seal}\n"
+              f"  - name: key_vault\n    image: 16384\n    slots: 32\n    persisted: 32\n    seal: " + P("vault_seal") + "\n"
               "  - name: vault_disk\n    type: file_block\n    path: /vault.img\n"
               "    block_size: 512\n    blocks: 64\n")
 # The node's IP stack, declared here so it takes the params below (the net
@@ -343,7 +350,7 @@ if podplane:
     if not m:
         sys.exit("render: fluxor-proxy.yaml has no px_apply")
     pod += m.group(1).replace('    table: "proxy"\n',
-                              f'    table: "proxy"\n    node_address: "{board_ip}"\n    node_name: "{node}"\n')
+                              f'    table: "proxy"\n    node_address: "{P("node_address")}"\n    node_name: "{P("node_name")}"\n')
     # NetworkPolicy's rows (fluxor-netpolicy.yaml's np_apply, spliced as
     # nanocloud-graph.sh splices it with NANOCLOUD_NETPOLICY=1): the board's
     # packet filter, which ip enforces (`policy_tables`).
@@ -359,9 +366,8 @@ if podplane:
     # HOLD_DELIVER: a Service it terminates itself; one backed by its
     # workloads reads `unsupported`). Its graph-backed Pods get addresses of
     # their own on it (`graph_pods`: ip attaches module workloads).
-    cluster_cidr = os.environ.get("NANOCLOUD_CLUSTER_CIDR", "10.244.0.0/16")
-    pod += (f'  - name: node_routes\n    type: node_routes\n    node_name: "{node}"\n'
-            f'    cluster_cidr: "{cluster_cidr}"\n    graph_pods: "1"\n')
+    pod += (f'  - name: node_routes\n    type: node_routes\n    node_name: "{P("node_name")}"\n'
+            f'    cluster_cidr: "{P("cluster_cidr")}"\n    graph_pods: "1"\n')
     if images:
         pod = pod.replace('    blobs: "/var/lib/nanocloud.io/image/blobs"\n', '    blobs: "/blobs"\n')
     # The workloads' roots, on the board's FAT32 beneath owner_fs.
@@ -376,9 +382,9 @@ else:
 if images:
     pull = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-imagepull.yaml").read()
     pull_mods = pull[pull.index("modules:\n") + len("modules:\n"):pull.index("\nwiring:")]
-    pull_mods = (pull_mods.replace('authority: "registry.nanocloud.io:5000"', f'authority: "{registry}"')
+    pull_mods = (pull_mods.replace('authority: "registry.nanocloud.io:5000"', f'authority: "{P("registry_addr")}"')
                  .replace('dir: "/var/lib/nanocloud.io/image/blobs"', 'dir: "/blobs"')
-                 .replace("__NODE_FACTS__", facts))
+                 .replace("__NODE_FACTS__", P("node_facts")))
     # No tree provider on metal: images run there as packs, never unpacked
     # into a root, so image_unpack is left out and image_effect answers an
     # assembly 501 (image_asm.plan: refused).
@@ -471,9 +477,125 @@ if podplane:
     g += "\nworkload_modules:\n  - churn_probe\n"
     if volume:
         g += "  - tls\n  - loam_volume\n  - stateful_probe\n"
+# The params the metal parts name beside the role's, declared as the
+# composer declares a node's values.
+DECL = {
+    "node_facts": '{ type: string, default: "" }',
+    "node_capacity": '{ type: string, default: "" }',
+    "node_where": '{ type: string, required: true, example: "metadata.name=node-a" }',
+    "node_address": '{ type: string, default: "" }',
+    "node_name": '{ type: string, required: true, example: "node-a" }',
+    "cluster_cidr": '{ type: string, default: "10.244.0.0/16" }',
+    "registry_addr": '{ type: string, default: "registry.nanocloud.io:5000" }',
+    "vault_seal": '{ type: string, required: true, allow: [none, hardware], example: "none" }',
+}
+declared = set(re.findall(r"(?m)^  ([a-z0-9_]+): \{ type: ", g.split("\nmodules:\n", 1)[0]))
+for n in sorted(set(re.findall(r"\$\{param:([a-z0-9_]+)\}", g)) - declared):
+    if n not in DECL:
+        sys.exit(f"render: the metal parts name a value {n} no declaration covers")
+    g = g.replace("\nparams:\n", f"\nparams:\n  {n}: {DECL[n]}\n", 1)
+open(out, "w").write(g)
+print(f"composed {out}: {g.count(chr(10) + '  - name:')} modules, "
+      f"{g.count(chr(10) + '  - from:')} edges")
+PY
+
+# ── This board's values: nanocloud-graph.sh, as a Linux node gives its own,
+# for the board's name, address, peers, labels (the os is fluxor, the ABI
+# its image is built against), capacity (the Pi 5's four cores and the
+# memory its Pods are given — the kernel's state arena, 1 GiB, not the
+# board's DRAM) and scope (its own, when it runs the pod plane). No
+# namespace's MQTT broker is placed on the board.
+PODS=0
+{ [ "${NANOCLOUD_RIG_PODPLANE:-0}" = 1 ] || [ -e "$WORK/.podplane" ]; } && PODS=1
+mkdir -p "$WORK/board-pki"
+env -i PATH="$PATH" HOME="$HOME" NANOCLOUD_CLUSTER_ENV=/nonexistent \
+  NANOCLOUD_ROLE=plane NANOCLOUD_PODS="$PODS" NANOCLOUD_PEER_TRUST=authority \
+  NANOCLOUD_NODE_NAME="$NODE" NANOCLOUD_NODE_OS=fluxor \
+  NANOCLOUD_DEVICE_BROKER_HOST= NANOCLOUD_DEVICE_BROKER_NODE= \
+  NANOCLOUD_NODE_ADDRESS="${NANOCLOUD_RIG_IP:-192.168.1.9}" \
+  NANOCLOUD_NODE_CAPACITY="${NANOCLOUD_RIG_CAPACITY:-\"cpu\":\"4\",\"memory\":\"1048576Ki\",\"pods\":\"110\"}" \
+  NANOCLOUD_FLUXOR_ABI="$(sh "$ROOT/scripts/fluxor-abi.sh" "$ROOT")" \
+  NANOCLOUD_PEER_PORT=7450 NANOCLOUD_PEERS="$PEERS" NANOCLOUD_PKI="$WORK/board-pki" \
+  NANOCLOUD_REGISTRY="registry.nanocloud.io:5000" \
+  NANOCLOUD_REGISTRY_ADDR="${NANOCLOUD_RIG_REGISTRY:-192.168.1.10:5000}" \
+  sh "$ROOT/packaging/debian/nanocloud-graph.sh" --params "$WORK/board.params" \
+  "$WORK/metal.role.yaml" "$WORK/board.graph.yaml"
+
+# ── The metal role's image: every value a provisioned key, and this board's
+# record, one file per key.
+python3 - "$WORK/metal.role.yaml" "$WORK/board.params" "$OUT" "$WORK/provision" "$ROOT/packaging/rig" <<'PY'
+import glob, os, re, sys, tomllib
+
+src, params, out, pdir, rig = sys.argv[1:]
+g = open(src).read()
+head, body = g.split("\nmodules:\n", 1)
+decls = dict(re.findall(r"(?m)^  ([a-z0-9_]+): (\{ type: .*\})$", head))
+values = tomllib.load(open(params, "rb"))
+key = lambda n: "nanocloud." + n.replace("_", "-")
+def ref(n):
+    d = decls[n]
+    # An enum's names a record may give it.
+    allow = re.search(r"allow: (\[[^\]]*\])", d)
+    allow = ", allow: " + allow.group(1) if allow else ""
+    if "required: true" in d:
+        if allow:
+            return "{ provision: " + key(n) + allow + " }"
+        return "${provision:" + key(n) + "}"
+    dv = re.search(r'default: ("[^"]*"|[^,}]+)', d).group(1).strip()
+    return "{ provision: " + key(n) + ", default: " + dv + allow + " }"
+def put(m):
+    return m.group(1) + ref(m.group(2))
+body, n = re.subn(r"""(?m)^( *[a-z0-9_]+: )["']?\$\{param:([a-z0-9_]+)\}["']?$""", put, body)
+if "${param:" in body:
+    sys.exit("render: a value is not a whole param: " + re.search(r".*\$\{param:.*", body).group(0))
+head = re.sub(r"(?m)^# This node's values .*\nparams:\n(?:  .*\n)*\n?", "", head + "\n")
 open(out, "w").write(
     "# GENERATED by scripts/rig-render-controlplane.sh from\n"
-    "# packaging/debian/fluxor-controlplane.yaml — do not edit; re-render.\n" + g)
-print(f"rendered {out}: {g.count(chr(10) + '  - name:')} modules, "
-      f"{g.count(chr(10) + '  - from:')} edges")
+    "# packaging/debian/fluxor-controlplane.yaml — do not edit; re-render.\n"
+    "# The metal role: every board's values are its provisioning record.\n"
+    + head.rstrip("\n") + "\nmodules:\n" + body)
+os.makedirs(pdir, exist_ok=True)
+for f in glob.glob(os.path.join(pdir, "*")):
+    os.remove(f)
+def default(p):
+    m = re.search(r'default: ("[^"]*"|[^,}]+)', decls.get(p, ""))
+    return None if not m else m.group(1).strip().strip('"')
+# The record holds every key a scenario that boots this graph names — this
+# board's value, or the default where it has none (a key the image names no
+# param for is kept in the record unread) — so one set of keys serves every
+# variant (the pod plane, the image plane, a worker slot). A value of this
+# board's that differs from its default and no scenario names is refused:
+# the board would boot with the default.
+named = None
+given = {}
+for sc in sorted(glob.glob(os.path.join(rig, "*.scenario.toml"))):
+    t = tomllib.load(open(sc, "rb"))
+    if t.get("config") != "pi5-controlplane.yaml":
+        continue
+    prov = t.get("provision") or {}
+    these = set(prov.get("set_file", {})) | set(prov.get("set", {}))
+    given.update(prov.get("set", {}))
+    if named is not None and these != named:
+        sys.exit(f"render: {os.path.basename(sc)} names other provisioned keys than its siblings")
+    named = these
+named = named or set()
+missing = [key(p) for p in decls
+           if p not in values and "required: true" in decls[p] and key(p) not in given]
+if missing:
+    sys.exit("render: the board has no value for " + ", ".join(missing))
+for p, v in values.items():
+    if p in decls and str(v) != default(p) and key(p) not in named:
+        sys.exit(f"render: this board's {key(p)} differs from its default, and no scenario names it")
+for k in sorted(named):
+    if k in given:
+        # The scenario gives this value itself (a fact of the board, not
+        # of the render): no file.
+        continue
+    p = k[len("nanocloud."):].replace("-", "_")
+    v = values.get(p, default(p) or "")
+    with open(os.path.join(pdir, k), "w") as f:
+        f.write(f"{v}\n")
+keys = sorted(named)
+print(f"rendered {out}: {n} values provisioned, "
+      f"{len(keys)} keys in this board's record ({pdir})")
 PY

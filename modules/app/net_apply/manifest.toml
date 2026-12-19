@@ -106,4 +106,5 @@ metrics = ["np_applied", "np_refused", "np_skipped_rows"]
 demand_from_params = [
     { pool = "store_subs", tags = [1] },
     { pool = "events", tags = [1] },
+    { pool = "handles", tags = [1] },
 ]

@@ -64,7 +64,7 @@ done
 D="$(mktemp -d /tmp/nc-dataplane-XXXXXX)"
 chmod 755 "$D"
 STORE="$D/store"
-mkdir -p "$STORE" "$D/etc/fluxor" "$D/lib" "$D/owners"
+mkdir -p "$STORE" "$D/roles" "$D/lib" "$D/owners"
 nc_lattice_prepare "$STORE"
 . "$ROOT/scripts/support/workload-node.sh"
 NS="nc-dp-$$"
@@ -106,30 +106,22 @@ fail() {
 DEB="$ROOT/packaging/debian"
 
 echo "== 1. the deb's tree and its fresh cluster.env =="
-python3 - "$DEB/build.sh" "$NC_GRAPHS/debian" "$D/etc/fluxor" <<'PY'
-import re, shutil, sys, os
-build, deb, out = sys.argv[1:]
-for src, dst in re.findall(r'install -Dm644 "\$\{GRAPHS\}/([^"]+)"\s+"\$\{STAGING_ROOT\}/etc/nanocloud\.io/fluxor/([^"]+)"',
-                           open(build).read()):
-    shutil.copy(os.path.join(deb, src), os.path.join(out, dst))
-for need in ("controlplane.yaml", "worker.yaml", "endpoints.yaml", "dns.yaml", "proxy.yaml", "netpolicy.yaml"):
-    if not os.path.exists(os.path.join(out, need)):
-        sys.exit(f"build.sh does not install {need}")
-print("   staged as installed: " + " ".join(sorted(os.listdir(out))))
-PY
-cp "$DEB/nanocloud-graph.sh" "$D/lib/nanocloud-graph.sh"
+# The package's role graphs, as its build composes them.
+bash "$DEB/nanocloud-roles.sh" "$NC_GRAPHS/debian" "$D/roles" || fail "the roles did not compose"
+echo "   $(ls "$D/roles"/*.yaml | wc -l) role graphs"
+cp "$DEB/nanocloud-graph.sh" "$DEB/nanocloud-compose.sh" "$D/lib/"
 sed -n '/cat >"\$ENV" <<EOF/,/^EOF$/p' "$DEB/postinst" | sed '1d;$d' | sed "s/\$HOST/node-a/g" >"$D/cluster.env"
 grep -qx 'NANOCLOUD_PODS=1' "$D/cluster.env" || fail "a fresh install's cluster.env does not run Pods"
 SVC_ENV="$( { sed -n 's/^Environment=//p' "$DEB/nanocloud.service"; grep -E '^[A-Z_]+=' "$DEB/nanocloud.default"; } )"
 nc_node_pki "$STORE"
 
-render() { # render <role> <out>: nanocloud-graph.sh on the installed tree, as the unit runs it
+render() { # render <role> <out>: nanocloud-graph.sh on the installed roles, its values written in
   env -i PATH="$PATH" HOME="$HOME" $(printf '%s\n' "$SVC_ENV" | grep -v '^FLUXOR_' | tr '\n' ' ') \
     NANOCLOUD_CLUSTER_ENV="$D/cluster.env" NANOCLOUD_ROLE="$1" \
     NANOCLOUD_PKI="$STORE/pki" NANOCLOUD_FLUXOR_ABI="$(sh "$ROOT/scripts/fluxor-abi.sh" "$ROOT")" \
     NANOCLOUD_NODE_ADDRESS="$NODE_IP" NANOCLOUD_DNS_UPSTREAM="" ${NP:+NANOCLOUD_NETPOLICY=$NP} \
     NANOCLOUD_LB_POOL=10.250.0.0/24 \
-    sh "$D/lib/nanocloud-graph.sh" "$D/etc/fluxor" "$2"
+    sh "$D/lib/nanocloud-graph.sh" "$D/roles" "$2"
 }
 has() { grep -qx "  - name: $2" "$1"; }
 

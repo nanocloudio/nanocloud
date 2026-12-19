@@ -6,8 +6,9 @@
 # this node's replica of the store (packaging/debian/fluxor-replica.yaml),
 # in the store's state directory, never while the node's service runs (one
 # process holds a replica at a time). Its writes are the group's, decided
-# through the log like the service's. A template: postinst renders it with
-# packaging/debian/nanocloud-graph.sh before installing the applet.
+# through the log like the service's. A template: the package composes it
+# into its role graphs (cli.*, nanocloud-compose.sh), and postinst writes
+# this node's values in (nanocloud-graph.sh) before installing the applet.
 target: linux
 tick_us: 100
 

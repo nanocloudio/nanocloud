@@ -191,7 +191,14 @@ fn step_read(s: &mut State) {
         let mut path = [0u8; MAX_PATH + 1];
         put(&mut path, 0, s.input.get(..s.input_len).unwrap_or(&[]));
         let file = unsafe {
-            (sys.provider_call)(-1, fs::OPEN, path.as_mut_ptr(), s.input_len, ptr::null_mut(), 0)
+            (sys.provider_call)(
+                -1,
+                fs::OPEN,
+                path.as_mut_ptr(),
+                s.input_len,
+                ptr::null_mut(),
+                0,
+            )
         };
         if file < 0 {
             return refuse(s, 0, b"cannot open the listing");
@@ -209,7 +216,11 @@ fn step_read(s: &mut State) {
         }
         close(s);
         if n > 0 {
-            return refuse(s, 0, b"the listing is larger than the 32768 bytes the step reads");
+            return refuse(
+                s,
+                0,
+                b"the listing is larger than the 32768 bytes the step reads",
+            );
         }
         if n < 0 {
             return refuse(s, 0, b"cannot read the listing");
@@ -361,7 +372,10 @@ fn statement(out: &mut [u8], mut n: usize, toks: &[&[u8]]) -> Result<usize, &'st
                 let mut byte = b;
                 if b == b'\\' {
                     i += 1;
-                    let e = body.get(i).copied().ok_or(b"a literal ends in a backslash" as &'static [u8])?;
+                    let e = body
+                        .get(i)
+                        .copied()
+                        .ok_or(b"a literal ends in a backslash" as &'static [u8])?;
                     byte = match e {
                         b'n' => b'\n',
                         b'r' => b'\r',
@@ -385,7 +399,7 @@ fn statement(out: &mut [u8], mut n: usize, toks: &[&[u8]]) -> Result<usize, &'st
                         }
                         // As Python's unicode_escape keeps it: both bytes.
                         _ => {
-                            emit(&mut n, &[b'\\'])?;
+                            emit(&mut n, b"\\")?;
                             e
                         }
                     };
@@ -469,7 +483,9 @@ fn step_asm(s: &mut State) {
         while end < src_len && !matches!(s.src.get(end).copied(), Some(b'\n') | Some(b'\r')) {
             end += 1;
         }
-        let next = if s.src.get(end).copied() == Some(b'\r') && s.src.get(end + 1).copied() == Some(b'\n') {
+        let next = if s.src.get(end).copied() == Some(b'\r')
+            && s.src.get(end + 1).copied() == Some(b'\n')
+        {
             end + 2
         } else {
             end + 1
@@ -507,7 +523,8 @@ fn step_asm(s: &mut State) {
 fn send(sys: &SyscallTable, chan: i32, buf: &[u8], sent: &mut usize) -> bool {
     while *sent < buf.len() {
         let left = buf.len() - *sent;
-        let w = unsafe { (sys.channel_write)(chan, buf.as_ptr().add(*sent), left.min(WRITE_CHUNK)) };
+        let w =
+            unsafe { (sys.channel_write)(chan, buf.as_ptr().add(*sent), left.min(WRITE_CHUNK)) };
         if w <= 0 {
             return false;
         }
@@ -574,9 +591,20 @@ pub unsafe extern "C" fn module_step(state: *mut c_void) -> StepReturn {
         }
         PH_WRITE => {
             let done = if s.code == 0 {
-                s.output < 0 || send(sys, s.output, s.out.get(..s.out_len).unwrap_or(&[]), &mut s.sent)
+                s.output < 0
+                    || send(
+                        sys,
+                        s.output,
+                        s.out.get(..s.out_len).unwrap_or(&[]),
+                        &mut s.sent,
+                    )
             } else if s.diagnostics >= 0 {
-                send(sys, s.diagnostics, s.diag.get(..s.diag_len).unwrap_or(&[]), &mut s.sent)
+                send(
+                    sys,
+                    s.diagnostics,
+                    s.diag.get(..s.diag_len).unwrap_or(&[]),
+                    &mut s.sent,
+                )
             } else {
                 dev_log(sys, 1, s.diag.as_ptr(), s.diag_len);
                 true

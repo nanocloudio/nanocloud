@@ -154,8 +154,8 @@ gen_peer_pki() {
         cp "$PKI/peer.pem" "$PKI/peers/0.pem"
         umask 022
         cat >"$ENV" <<EOF
-# This node in the store's group (nanocloud-graph.sh renders its graph from
-# these at each start). A single node: the control plane, replica 0, alone,
+# This node in the store's group (nanocloud-graph.sh picks its role's graph
+# and writes its values from these at each start). A single node: the control plane, replica 0, alone,
 # and its own node: it registers itself and runs Pods (NANOCLOUD_PODS=1).
 NANOCLOUD_ROLE=plane
 NANOCLOUD_PODS=1
@@ -209,8 +209,9 @@ install_cli_applet() {
     # /etc/profile.d/nanocloud.sh → FLUXOR_APPLETS). Best-effort + loud.
     [ -x /usr/bin/fluxor ] || return 0
     [ -f /usr/share/nanocloud/fluxor/cli/app.fluxor.toml ] || return 0
-    # The applet runs as this node's replica: its graph is rendered first.
-    /usr/lib/nanocloud/nanocloud-graph.sh /usr/share/nanocloud/fluxor/cli/linux.yaml.in \
+    # The applet runs as this node's replica: its role's graph (cli.*), with
+    # this node's values written in, first.
+    /usr/lib/nanocloud/nanocloud-graph.sh /usr/share/nanocloud/roles/cli.markers \
         /usr/share/nanocloud/fluxor/cli/linux.yaml \
         || { echo "nanocloud: the CLI applet's graph did not render" >&2; return 0; }
     mkdir -p /var/lib/nanocloud.io/fluxor

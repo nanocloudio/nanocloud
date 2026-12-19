@@ -64,10 +64,10 @@ done < <(sed -n 's#^Environment=##p' "$UNIT")
 # The unit has none of its own: a profile's drop-in supplies it.
 [ -z "$(unit_line ExecStart)" ] || fail "the unit runs an ExecStart of its own, whatever the privilege profile"
 read -r -a EXEC <<<"$(unit_line ExecStart "$USER_CONF")"
-[ "${EXEC[*]:0:3}" = "/usr/bin/fluxor run /run/nanocloud/graph.yaml" ] \
-  || fail "the unit does not run the graph it rendered: ${EXEC[*]}"
+[ "${EXEC[*]:0:5}" = "/usr/bin/fluxor run /run/nanocloud/graph.yaml --params /run/nanocloud/node.params" ] \
+  || fail "the unit does not run its role's graph with the values it wrote: ${EXEC[*]}"
 declare -a RFLAGS=()
-for f in "${EXEC[@]:3}"; do
+for f in "${EXEC[@]:5}"; do
   case "$f" in
     --runtime-flag=--*=*) RFLAGS+=("$(map "$f")") ;;
     *) fail "ExecStart carries '$f', not a runtime flag" ;;
@@ -117,8 +117,8 @@ with open(sys.argv[1], "ab") as f:
 PY
 
 echo "== 3. the shipped graph, rendered as the unit renders it, with a test certificate =="
-grep -q '^ExecStartPre=/usr/lib/nanocloud/nanocloud-graph.sh /etc/nanocloud.io/fluxor /run/nanocloud/graph.yaml$' "$UNIT" \
-  || fail "the unit does not render this node's graph before it runs"
+grep -q '^ExecStartPre=/usr/lib/nanocloud/nanocloud-graph.sh --params /run/nanocloud/node.params /usr/share/nanocloud/roles /run/nanocloud/graph.yaml$' "$UNIT" \
+  || fail "the unit does not give this node's values for its role's graph before it runs"
 # This node as postinst provisions it: the control plane, replica 0 of a
 # one-voter group, its peer PKI; and a reader for the test.
 nc_controlplane_graph "$STORE" "$D/controlplane.yaml" || fail "the control plane did not render"

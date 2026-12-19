@@ -154,7 +154,7 @@ modules:
     # broker record (/device-brokers/<ns>, device_broker's): empty.
     broker: ""
     # The API as a Device's claim tells its board: the address it dials
-    # (host:port, rendered per node by nanocloud-graph.sh from
+    # (host:port, the node's value from nanocloud-graph.sh, from
     # NANOCLOUD_DEVICE_ADDRESS, the node's own address by default, and the
     # `http` port above; no address, and the claim answers 503 rather than
     # hand out an empty one), the name the API's certificate carries (a DNS
@@ -173,7 +173,7 @@ modules:
   # quantum-tenant-broker as a graph pod in `broker_namespace`; recorded at
   # /device-brokers/<ns>, which device_pki reads. `broker_host` (the address
   # boards dial) and `broker_node` (the node it is, where the brokers' Pods
-  # run) are rendered per node by nanocloud-graph.sh: this node's
+  # run) are the node's values (nanocloud-graph.sh): this node's
   # NANOCLOUD_DEVICE_ADDRESS and name when it runs Pods; with no address
   # the module is idle and no namespace gets a broker.
   - name: device_broker
@@ -530,8 +530,8 @@ modules:
         params: { pipeline: encode, param: ir }
       encode: {hex: "010002010000006204010100020200000062020101000204000000620101600100106002000000646010006170706c69636174696f6e2f6a736f6e0100020300000061010002050000006101000206000000610100020700000061010002080000006101000209000000610100020a00000061650201f068"}
   # TLS 1.3 termination. Bearer-token clients (kubectl with a service-account
-  # token) and client certificates share this listener: nanocloud-graph.sh
-  # renders `verify_peer: 2` (a certificate is asked for, not required) with a
+  # token) and client certificates share this listener: nanocloud-compose.sh
+  # composes `verify_peer: 2` (a certificate is asked for, not required) with a
   # `ca_dns` profile over the cluster's authority (`trust_issuer`, under
   # NANOCLOUD_PEER_TRUST=authority) and NANOCLOUD_CLIENT_CA's bundle, or
   # `verify_peer: 0` when there is no anchor to verify one against.
@@ -542,7 +542,7 @@ modules:
   # a self-signed node cert if absent) — or, under NANOCLOUD_PEER_TRUST=
   # authority, none is: the key is born in this node's vault and certified by
   # its own authority (node_pki), which also mints the operator's join
-  # (nanocloud-graph.sh renders which).
+  # (nanocloud-compose.sh composes which).
   - name: tls
     mode: 1
 __API_IDENTITY__
@@ -2615,9 +2615,10 @@ __API_IDENTITY__
     # The namespace's own tomb, for a watch's DELETED.
     tomb: "/~tomb"
   # The node plane is not written here: it is spliced in (the KUBELET
-  # placeholders below) by the render (nanocloud-graph.sh) when this node
+  # placeholders below) by the composer (nanocloud-compose.sh) when the node
   # also runs Pods (NANOCLOUD_PODS=1, a fresh install's cluster.env) — the
-  # kubelet's chains (kubelet.yaml), the image pull (image.yaml) and this
+  # kubelet's chains (fluxor-podlifecycle.yaml), the image pull
+  # (fluxor-imagepull.yaml) and this
   # node's lease — as a worker's graph carries them. What the control plane
   # writes for any node is that node's ask, /~node/<node>/pod-specs/<uid>
   # (ps_* below, from the scheduled Pods).

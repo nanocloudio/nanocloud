@@ -16,10 +16,13 @@ EnvironmentFile=-/etc/nanocloud.io/seal.env
 # image pull and its sandbox runtime. There is no host binary. `fluxor run`
 # resolves the graph's modules from the project root (FLUXOR_PROJECT_ROOT).
 #
-# The graph is this node's, rendered at each start from its template by role
-# (/etc/nanocloud.io/cluster.env: the control plane, a voter of the
-# replicated store, or a worker, a learner of it) with this node's values and
-# peer PKI (/etc/nanocloud.io/pki). See nanocloud-graph.sh.
+# The graph is its role's, composed when the package was built
+# (/usr/share/nanocloud/roles: the control plane, a voter of the replicated
+# store, or a worker, a learner of it, with the features the node's
+# /etc/nanocloud.io/cluster.env names), and this node's values for it are
+# written at each start (/run/nanocloud/node.params, from cluster.env and
+# the peer PKI in /etc/nanocloud.io/pki), which `fluxor run --params` takes.
+# Nothing is composed or compiled on the node. See nanocloud-graph.sh.
 #
 # The store is lattice's (the graph's `kv_state_worker_store`), and it lives in
 # the state directory the graph runs in: `lattice/` holds it, and `store.log` —
@@ -72,7 +75,7 @@ Environment=FLUXOR_PROJECT_ROOT=/usr/lib/nanocloud/fluxor
 RuntimeDirectory=nanocloud
 RuntimeDirectoryMode=0750
 ExecStartPre=/usr/lib/nanocloud/nanocloud-layout.sh start
-ExecStartPre=/usr/lib/nanocloud/nanocloud-graph.sh /etc/nanocloud.io/fluxor /run/nanocloud/graph.yaml
+ExecStartPre=/usr/lib/nanocloud/nanocloud-graph.sh --params /run/nanocloud/node.params /usr/share/nanocloud/roles /run/nanocloud/graph.yaml
 StandardOutput=append:/var/log/nanocloud.log
 StandardError=append:/var/log/nanocloud.log
 Restart=on-failure

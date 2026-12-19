@@ -230,9 +230,12 @@ exempt = "a read-only projection at the graph edge — observed through the stor
 # instance (1..15 across the deb renders) and sums into the store's
 # subscription capacity, beside the reserve kept for the workloads a node
 # admits later. Each subscription's handle takes one kernel event, its
-# doorbell, so the same count is the instance's `events` demand.
+# doorbell, so the same count is the instance's `events` demand, and each
+# handle is the store provider's, a route in the kernel's table: the same
+# count again as its `handles` demand.
 [capacities]
 demand_from_params = [
     { pool = "store_subs", tags = [1, 7] },
     { pool = "events", tags = [1, 7] },
+    { pool = "handles", tags = [1, 7] },
 ]

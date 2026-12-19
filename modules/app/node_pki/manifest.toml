@@ -60,8 +60,10 @@ timer_class = "wall_clock"
 # binds node-bootstrap-<id> to patching and reading those two alone, so the
 # credential can certify that slot's keys and nothing else.
 #
-# REMOTE (`remote: <API path of a Device>`, `bearer: "${file:<the slot's
-# credential>}"` — a blob, from a file, never written into the graph). A
+# REMOTE (`remote: <API path of a Device>`, and the slot's credential:
+# `bearer_file: <its path>`, read where the node runs before the first ask,
+# or `bearer: "${file:<path>}"`, a blob embedded at build — never written
+# into the graph's text, and never in a graph built for every worker). A
 # worker holds no authority: its identity is certified through the control
 # plane's API, over this module's exchange pair (wave's HTTP client in front of a `tls`
 # client trusting the joined authority). Each ask tls makes is answered
@@ -128,6 +130,14 @@ name = "identity_cert_3"
 direction = "output"
 content_type = "OctetStream"
 buffer_size = 8192
+
+# `bearer_file`: the bootstrap credential read where the node runs, so a
+# worker's graph is built once for every worker and carries none. Only a
+# graph naming the path makes the call.
+[[resources]]
+requires_contract = "fs"
+access = "read"
+active_when_params = ["bearer_file"]
 
 [[resources]]
 requires_contract = "storage.object"

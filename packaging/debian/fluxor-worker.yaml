@@ -18,8 +18,9 @@
 # node's own, kept in the store under /~node/<this node>. The control plane
 # writes what it asks of the node there (/~node/<node>/pod-specs/<uid>), so
 # the pod plane reads its own asks by their plain names and no other
-# node's. A template: nanocloud-graph.sh renders it per node
-# (NANOCLOUD_ROLE=node in /etc/nanocloud.io/cluster.env).
+# node's. A template: the package composes it into the worker's role graphs
+# (nanocloud-compose.sh), and a node gives its values at each start
+# (nanocloud-graph.sh; NANOCLOUD_ROLE=node in /etc/nanocloud.io/cluster.env).
 target: linux
 tick_us: 1000
 
@@ -51,7 +52,7 @@ __KUBELET_MODULES__
   - name: nl_self
     type: store_source
     prefix: "/nodes/"
-    where: "metadata.name=__NODE_NAME__"
+    where: "__NODE_WHERE__"
     # Its Pod CIDR (svc_alloc's), restated by every renewal.
     paths: "status.ready,metadata.labels,spec.podCIDR"
     ints: "status.heartbeat"

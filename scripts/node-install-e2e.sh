@@ -3,9 +3,8 @@
 # rendered exactly as the deb renders it, registering itself and running a
 # Pod of an image pulled from a registry.
 #
-#   1. the deb's /etc/nanocloud.io/fluxor, staged from packaging/debian/
-#      build.sh's own install lines (templates + the replica, kubelet and
-#      image fragments by their installed names), and the cluster.env
+#   1. the deb's role graphs (/usr/share/nanocloud/roles), composed by the
+#      package build's own step (nanocloud-roles.sh), and the cluster.env
 #      postinst writes on a fresh install (extracted from postinst) — which
 #      says NANOCLOUD_PODS=1; the service's environment (nanocloud.service's
 #      Environment= and /etc/default/nanocloud) sets no variable the
@@ -16,8 +15,10 @@
 #      manifests, blob markers, fetch queue — is under a prefix the node's
 #      store scopes to the node; the registry's CA is named by path, no
 #      certificate or key is in the graph
-#   3. the plane's render (nanocloud-graph.sh on the installed directory, as
-#      the unit's ExecStartPre runs it): the kubelet, the pull behind a `tls`
+#   3. the plane's values for its role (nanocloud-graph.sh on the installed
+#      roles, as the unit's ExecStartPre runs it, --params: the role graph as
+#      built, and a params file; then its values written in, the graph the
+#      test inspects and runs): the kubelet, the pull behind a `tls`
 #      client that authenticates the registry as registry.nanocloud.io by
 #      the CA from the node's config, and the node's lease
 #   4. a registry stub over TLS (a cert for registry.nanocloud.io under a
@@ -45,7 +46,7 @@ command -v fluxor >/dev/null || { echo "FAIL: fluxor CLI not on PATH"; exit 1; }
 
 D="$(mktemp -d /tmp/nc-install-XXXXXX)"
 STORE="$D/store"
-mkdir -p "$STORE" "$D/blobs" "$D/etc/fluxor" "$D/lib"
+mkdir -p "$STORE" "$D/blobs" "$D/roles" "$D/lib"
 nc_lattice_prepare "$STORE"
 RUNTIME_PID=""
 REG_PID=""
@@ -59,21 +60,15 @@ fail() { echo "FAIL: $1"; tail -30 "$D/run.log" 2>/dev/null | grep -av MON_ || t
 DEB="$ROOT/packaging/debian"
 
 echo "== 1. the deb's tree, its fresh cluster.env and its service environment =="
-# Every graph build.sh installs under /etc/nanocloud.io/fluxor/ (lowered), by the name
-# it installs it as.
-python3 - "$DEB/build.sh" "$NC_GRAPHS/debian" "$D/etc/fluxor" <<'PY'
-import re, shutil, sys, os
-build, deb, out = sys.argv[1:]
-n = 0
-for src, dst in re.findall(r'install -Dm644 "\$\{GRAPHS\}/([^"]+)"\s+"\$\{STAGING_ROOT\}/etc/nanocloud\.io/fluxor/([^"]+)"',
-                           open(build).read()):
-    shutil.copy(os.path.join(deb, src), os.path.join(out, dst)); n += 1
-for need in ("controlplane.yaml", "worker.yaml", "replica.yaml", "kubelet.yaml", "image.yaml"):
-    if not os.path.exists(os.path.join(out, need)):
-        sys.exit(f"build.sh does not install {need}")
-print(f"   {n} graphs staged as installed: " + " ".join(sorted(os.listdir(out))))
-PY
-cp "$DEB/nanocloud-graph.sh" "$D/lib/nanocloud-graph.sh"
+# The package's role graphs, as its build composes them, and the scripts that
+# pick one and give it a node's values, as build.sh installs them.
+grep -q 'nanocloud-roles.sh" "${GRAPHS}" "${ROLES}"' "$DEB/build.sh" || fail "build.sh does not compose the roles"
+bash "$DEB/nanocloud-roles.sh" "$NC_GRAPHS/debian" "$D/roles" || fail "the roles did not compose"
+for need in controlplane.markers worker.markers cli.markers; do
+  [ -f "$D/roles/$need" ] || fail "the roles carry no $need"
+done
+echo "   $(ls "$D/roles"/*.yaml | wc -l) role graphs"
+cp "$DEB/nanocloud-graph.sh" "$DEB/nanocloud-compose.sh" "$D/lib/"
 # The cluster.env postinst writes on a fresh install, for this host.
 HOST=node-a
 sed -n '/cat >"\$ENV" <<EOF/,/^EOF$/p' "$DEB/postinst" | sed '1d;$d' | sed "s/\$HOST/$HOST/g" >"$D/cluster.env"
@@ -99,7 +94,7 @@ openssl x509 -req -in "$D/reg.csr" -CA "$D/regca.pem" -CAkey "$D/regca.key" -CAc
   -days 1 -extfile "$D/reg.ext" -out "$D/reg.pem" 2>/dev/null
 openssl x509 -in "$D/regca.pem" -outform DER -out "$D/ca.der"
 
-render() { # render <role> <out>: nanocloud-graph.sh on the installed tree, as the unit runs it
+render() { # render <role> <out> [<params>]: nanocloud-graph.sh on the installed roles, as the unit runs it
   local base=$((23000 + ($$ % 500) * 2))
   env -i PATH="$PATH" HOME="$HOME" $(printf '%s\n' "$SVC_ENV" | grep -v '^FLUXOR_' | tr '\n' ' ') \
     NANOCLOUD_CLUSTER_ENV="$D/cluster.env" NANOCLOUD_ROLE="$1" \
@@ -107,7 +102,7 @@ render() { # render <role> <out>: nanocloud-graph.sh on the installed tree, as t
     NANOCLOUD_PEER_PORT="$base" NANOCLOUD_PEERS="0=127.0.0.1:$base" \
     NANOCLOUD_REGISTRY_CA="$D/ca.der" NANOCLOUD_REGISTRY_ADDR="127.0.0.1:$REG_PORT" \
     NANOCLOUD_IMAGE_BLOBS="$D/blobs" \
-    sh "$D/lib/nanocloud-graph.sh" "$D/etc/fluxor" "$2"
+    sh "$D/lib/nanocloud-graph.sh" ${3:+--params "$3"} "$D/roles" "$2"
 }
 
 echo "== 2. a worker's render: the image pull, every record of it scoped to the node, no secret in the graph =="
@@ -144,6 +139,17 @@ nc_build_workload "$ROOT" "$D/worker.yaml" "$D/worker-node.img" \
 echo "   the worker's graph builds ($(grep -c '^  - name: ' "$D/worker.yaml") modules)"
 
 echo "== 3. the plane's render: a cluster of one — the kubelet, the pull behind tls, its own lease, its store scoped =="
+# As the unit: the role graph as built, and the node's values beside it.
+mkdir -p "$D/run"
+render plane "$D/run/graph.yaml" "$D/run/node.params" 2>"$D/render-unit.err" \
+  || { cat "$D/render-unit.err"; fail "the unit's render failed"; }
+ROLE_GRAPH="$(readlink "$D/run/graph.yaml")"
+[ "$(basename "$ROLE_GRAPH")" = controlplane.pods.pins.np.pull-tls.yaml ] \
+  || fail "a fresh install runs $(basename "$ROLE_GRAPH"), not controlplane.pods.pins.np.pull-tls"
+cmp -s "$ROLE_GRAPH" "$D/roles/$(basename "$ROLE_GRAPH")" || fail "the unit's graph is not the package's"
+grep -qx 'node_name = "node-a"' "$D/run/node.params" || fail "the params do not name the node: $(head -3 "$D/run/node.params")"
+grep -q '^  - name: ' "$D/run/node.params" && fail "the params file carries modules"
+echo "   unit: $(basename "$ROLE_GRAPH") as built, $(wc -l <"$D/run/node.params") values in node.params"
 render plane "$D/plane.rendered" 2>"$D/render-plane.err" || { cat "$D/render-plane.err"; fail "the plane did not render"; }
 for m in nl_self nl_renew pi_source fetch fetch_tls im_req ps_resolve sc_patch; do
   grep -qx "  - name: $m" "$D/plane.rendered" || fail "$m is not in the single node's graph"

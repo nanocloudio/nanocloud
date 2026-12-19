@@ -13,6 +13,8 @@ use fluxor_abi as abi;
 
 use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
+
+use abi::contracts::storage::fs;
 pub mod store {
     use super::*;
     include!("../_shared/store.rs");
@@ -73,6 +75,10 @@ const MAX_SLOTS: usize = 4;
 const PUB_MAX: usize = TOKEN_MAX * (1 + MAX_SLOTS) + CERT_MAX * 2 + 256;
 /// Between reads of the Device while its certificate is awaited.
 const REMOTE_POLL_MS: u64 = 1000;
+/// Between tries of a `bearer_file` not yet readable.
+const BEARER_RETRY_MS: u64 = 1000;
+/// A path: one TLV entry.
+const PATH_MAX: usize = 255;
 
 // Remote (worker) steps: what the next call asks.
 const R_IDLE: u8 = 0;
@@ -165,6 +171,17 @@ struct State {
     bearer_len: u16,
     /// The blob's stated length (u16::MAX: past TOKEN_MAX).
     bearer_total: u16,
+    /// `bearer_file`: where the credential is read from where the node
+    /// runs, before the first ask (`bearer` given at build instead).
+    bearer_path: [u8; PATH_MAX],
+    bearer_path_len: u8,
+    /// The open file while it is read; -1 between tries.
+    bearer_fd: i32,
+    /// 1 once the file is read whole; 2 when its reading failed this try.
+    bearer_read: u8,
+    bearer_next_at: u64,
+    /// 1 once an unreadable file was logged (said once, not each try).
+    bearer_said: u8,
     r_phase: u8,
     r_next_at: u64,
     /// The certificate the Device held when this ask began (FNV-1a): the
@@ -298,6 +315,17 @@ mod params_def {
         // A blob, from a file (`bearer: "${file:<path>}"`): a credential is
         // a secret kept beside the graph, never written into it. Chunks; the
         // first led by the total length (2 bytes LE).
+        // The credential read from a file where the node runs (a path, at
+        // most 255 bytes), so a graph built once for every worker carries
+        // none: read before the first ask, retried each second until it is
+        // there.
+        21, bearer_file, str, 0
+            => |s, d, len| {
+                if len <= super::PATH_MAX {
+                    core::ptr::copy_nonoverlapping(d, s.bearer_path.as_mut_ptr(), len);
+                    s.bearer_path_len = len as u8;
+                }
+            };
         11, bearer, blob, 0
             => |s, d, len| {
                 let (mut p, mut n) = (d, len);
@@ -455,12 +483,29 @@ pub unsafe extern "C" fn module_new(
     s.remote_len = 0;
     s.bearer_len = 0;
     s.bearer_total = 0;
+    s.bearer_path_len = 0;
+    s.bearer_fd = -1;
+    s.bearer_read = 0;
+    s.bearer_next_at = 0;
+    s.bearer_said = 0;
     s.r_phase = R_IDLE;
     s.r_next_at = 0;
     params_def::set_defaults(s);
     params_def::parse_tlv(s, params, params_len);
     let sys = &*s.syscalls;
-    if s.remote_len != 0 {
+    if s.remote_len != 0 && s.bearer_path_len != 0 {
+        if s.bearer_total != 0 {
+            let m = b"[node_pki] refusing to construct: bearer and bearer_file both name the credential";
+            dev_log(sys, 1, m.as_ptr(), m.len());
+            return -1;
+        }
+        if s.join != 0 {
+            let m =
+                b"[node_pki] refusing to construct: a remote identity's node does not mint joins";
+            dev_log(sys, 1, m.as_ptr(), m.len());
+            return -1;
+        }
+    } else if s.remote_len != 0 {
         if s.bearer_total == u16::MAX || s.bearer_len != s.bearer_total {
             let m = b"[node_pki] refusing to construct: the bearer credential is incomplete or past 2048 bytes";
             dev_log(sys, 1, m.as_ptr(), m.len());
@@ -543,6 +588,122 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             join_step(s, sys);
         }
         StepReturn::Continue
+    }
+}
+
+// ---- the credential's file ----
+
+/// One step of reading `bearer_file` into `bearer`: opened, read until its
+/// end (a provider answering RETRY is asked again next step), its trailing
+/// whitespace dropped. A file that cannot be opened or read, is empty or is
+/// past TOKEN_MAX is tried again each BEARER_RETRY_MS, logged once.
+unsafe fn read_bearer(s: &mut State, sys: &SyscallTable, now: u64) {
+    if s.bearer_fd < 0 {
+        if now < s.bearer_next_at {
+            return;
+        }
+        let mut path = [0u8; PATH_MAX + 1];
+        let n = s.bearer_path_len as usize;
+        for (d, c) in path.iter_mut().zip(s.bearer_path.iter()).take(n) {
+            *d = *c;
+        }
+        let fd = (sys.provider_call)(-1, fs::OPEN, path.as_mut_ptr(), n, core::ptr::null_mut(), 0);
+        if fd == abi::kernel_abi::answer::RETRY {
+            return;
+        }
+        if fd < 0 {
+            return bearer_failed(
+                s,
+                sys,
+                now,
+                b"[node_pki] bearer_file cannot be opened; retrying",
+            );
+        }
+        s.bearer_fd = fd;
+        s.bearer_len = 0;
+        return;
+    }
+    let at = s.bearer_len as usize;
+    if at >= TOKEN_MAX {
+        let mut one = [0u8; 1];
+        let n = (sys.provider_call)(
+            s.bearer_fd,
+            fs::READ,
+            core::ptr::null_mut(),
+            0,
+            one.as_mut_ptr(),
+            1,
+        );
+        if n == abi::kernel_abi::answer::RETRY {
+            return;
+        }
+        bearer_close(s, sys);
+        if n != 0 {
+            return bearer_failed(
+                s,
+                sys,
+                now,
+                b"[node_pki] bearer_file is past 2048 bytes or unreadable; retrying",
+            );
+        }
+    } else {
+        let n = (sys.provider_call)(
+            s.bearer_fd,
+            fs::READ,
+            core::ptr::null_mut(),
+            0,
+            s.bearer.as_mut_ptr().add(at),
+            TOKEN_MAX - at,
+        );
+        if n == abi::kernel_abi::answer::RETRY {
+            return;
+        }
+        if n > 0 {
+            s.bearer_len = (at + n as usize) as u16;
+            return;
+        }
+        bearer_close(s, sys);
+        if n < 0 {
+            return bearer_failed(
+                s,
+                sys,
+                now,
+                b"[node_pki] bearer_file cannot be read; retrying",
+            );
+        }
+    }
+    // A file's trailing newline is not the credential's.
+    while s.bearer_len > 0 && s.bearer[s.bearer_len as usize - 1].is_ascii_whitespace() {
+        s.bearer_len -= 1;
+    }
+    if s.bearer_len == 0 {
+        return bearer_failed(s, sys, now, b"[node_pki] bearer_file is empty; retrying");
+    }
+    s.bearer_read = 1;
+}
+
+unsafe fn bearer_close(s: &mut State, sys: &SyscallTable) {
+    if s.bearer_fd >= 0 {
+        (sys.provider_call)(
+            s.bearer_fd,
+            fs::CLOSE,
+            core::ptr::null_mut(),
+            0,
+            core::ptr::null_mut(),
+            0,
+        );
+        s.bearer_fd = -1;
+    }
+}
+
+unsafe fn bearer_failed(s: &mut State, sys: &SyscallTable, now: u64, why: &[u8]) {
+    bearer_close(s, sys);
+    s.bearer_len = 0;
+    s.bearer_read = 2;
+    s.bearer_next_at = now + BEARER_RETRY_MS;
+    if s.bearer_said == 0 {
+        s.bearer_said = 1;
+        dev_log(sys, 1, why.as_ptr(), why.len());
     }
 }
 
@@ -851,6 +1012,10 @@ fn fnv(b: &[u8]) -> u32 {
 /// Ask the API the current step's call, when one is due.
 unsafe fn remote_step(s: &mut State, sys: &SyscallTable) {
     let now = dev_millis(sys);
+    if s.bearer_path_len != 0 && s.bearer_read != 1 {
+        read_bearer(s, sys, now);
+        return;
+    }
     if !s.call.idle() || now < s.r_next_at {
         return;
     }

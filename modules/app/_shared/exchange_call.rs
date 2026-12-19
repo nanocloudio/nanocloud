@@ -318,6 +318,10 @@ pub fn call_head(
             resp_credit: CALL_BODY as u32,
             body,
         },
+        // The body goes inline whole, never as BODY records: these ports
+        // declare no `inline_body_param`, so the composer wires them only
+        // to providers that take `PAYLOAD_MAX` inline.
+        exch::PAYLOAD_MAX,
         out,
     )
 }

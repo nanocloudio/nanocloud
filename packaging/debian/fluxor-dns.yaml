@@ -5,9 +5,10 @@
 # to the node's resolver. Nothing is projected for it: an answer is read
 # where the Service is, so it is never staler than the Service.
 #
-# The control plane splices it in (nanocloud-graph.sh, installed as dns.yaml),
-# with the node's DNS port (NANOCLOUD_DNS_PORT, 53) and its upstream (the
-# first nameserver of its resolv.conf; NANOCLOUD_DNS_UPSTREAM).
+# The control plane's role graph splices it in (nanocloud-compose.sh), its
+# DNS port (NANOCLOUD_DNS_PORT, 53) and its upstream (the first nameserver
+# of its resolv.conf; NANOCLOUD_DNS_UPSTREAM) the node's values
+# (nanocloud-graph.sh).
 target: linux
 tick_us: 1000
 

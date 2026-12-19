@@ -132,26 +132,21 @@ if grep -l '^ *build: "@' "${GRAPHS}"/fluxor-*.yaml; then
     echo "a lowered graph still carries a build step" >&2; exit 1
 fi
 
+echo "==> Composing the role graphs (every role and feature, once, here)"
+# A node runs its role's graph as composed here and says only its own values
+# (nanocloud-graph.sh writes them at each start; `fluxor run --params` takes
+# them): no node composes or compiles. One graph per role key — the template
+# and the features it has a part for (nanocloud-compose.sh) — and, per
+# template, its markers, from which a node computes its key.
+ROLES="${STAGING_ROOT}/usr/share/nanocloud/roles"
+bash "${SCRIPT_DIR}/nanocloud-roles.sh" "${GRAPHS}" "${ROLES}"
+echo "    $(ls "${ROLES}"/*.yaml | wc -l) role graphs, $(du -sh "${ROLES}" | cut -f1)"
+
 echo "==> Staging graphs + service files"
-# The control-plane graph the systemd service runs (apiserver + reconcilers).
-install -Dm644 "${GRAPHS}/fluxor-controlplane.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/controlplane.yaml"
-# A worker's graph, and the store's replica both splice in: templates the
-# unit renders per node at each start (nanocloud-graph.sh), with the cluster
-# admin helper beside it.
-install -Dm644 "${GRAPHS}/fluxor-worker.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/worker.yaml"
-install -Dm644 "${GRAPHS}/fluxor-replica.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/replica.yaml"
-install -Dm644 "${GRAPHS}/fluxor-podlifecycle.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/kubelet.yaml"
-# The node's image pull, spliced beside the kubelet with this node's registry
-# (its CA by path, from cluster.env — never a certificate in the package).
-install -Dm644 "${GRAPHS}/fluxor-imagepull.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/image.yaml"
-# The Service plane, spliced into the control plane (endpoints, the cluster
-# DNS, the proxy's and NetworkPolicy's chains), and each node's enforcement of
-# it (the proxy's and NetworkPolicy's net_apply), spliced beside the kubelet.
-install -Dm644 "${GRAPHS}/fluxor-endpoints.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/endpoints.yaml"
-install -Dm644 "${GRAPHS}/fluxor-dns.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/dns.yaml"
-install -Dm644 "${GRAPHS}/fluxor-proxy.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/proxy.yaml"
-install -Dm644 "${GRAPHS}/fluxor-netpolicy.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/netpolicy.yaml"
+# The node's values for its role's graph, at each start, and the composer
+# whose role key it computes (the build's; a node never composes with it).
 install -Dm755 "${SCRIPT_DIR}/nanocloud-graph.sh" "${STAGING_ROOT}/usr/lib/nanocloud/nanocloud-graph.sh"
+install -Dm755 "${SCRIPT_DIR}/nanocloud-compose.sh" "${STAGING_ROOT}/usr/lib/nanocloud/nanocloud-compose.sh"
 install -Dm755 "${SCRIPT_DIR}/nanocloud-cluster.sh" "${STAGING_ROOT}/usr/sbin/nanocloud-cluster"
 # The node graph (dataplane workload substrate).
 install -Dm644 "${GRAPHS}/fluxor-node.yaml" "${STAGING_ROOT}/etc/nanocloud.io/fluxor/node.yaml"
@@ -167,9 +162,8 @@ install -Dm644 "${SCRIPT_DIR}/nanocloud.default" "${STAGING_ROOT}/etc/default/na
 # The `nanocloud` CLI applet package source (postinst runs `fluxor install`) + the
 # profile snippet that points interactive shells at the system applet registry.
 install -Dm644 "${SCRIPT_DIR}/fluxor-cli-app.fluxor.toml" "${STAGING_ROOT}/usr/share/nanocloud/fluxor/cli/app.fluxor.toml"
-# The applet's graph is a template (this node's replica): postinst renders
-# linux.yaml from it before installing the applet.
-install -Dm644 "${GRAPHS}/fluxor-cli.yaml"           "${STAGING_ROOT}/usr/share/nanocloud/fluxor/cli/linux.yaml.in"
+# The applet's graph is its role's (cli.*: this node's replica), postinst
+# writing this node's values into linux.yaml before installing the applet.
 install -Dm644 "${SCRIPT_DIR}/nanocloud-profile.sh"       "${STAGING_ROOT}/etc/profile.d/nanocloud.sh"
 
 # The fluxor ABI this package's runtime and modules are built against: the

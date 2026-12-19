@@ -20,11 +20,11 @@
 # used first (image_gc*.plan; its rootfs tree removed by the same module,
 # `iu.remove` on im_ie's second pair).
 #
-# A fragment: nanocloud-graph.sh splices it into a node's graph (installed as
-# /etc/nanocloud.io/fluxor/image.yaml) with the node's registry from its
-# cluster.env — `authority` (where it dials), `label` (the registry a bare
-# reference means), the credentials key, the blob directory, the node's
-# labels (`__NODE_FACTS__`, rendered with the rest) — and puts the `tls`
+# A fragment: nanocloud-compose.sh splices it into a role graph when the
+# package is built, the node's registry left as params the node gives from
+# its cluster.env at each start — `authority` (where it dials), `label` (the
+# registry a bare reference means), the credentials key, the blob
+# directory, the node's labels (`__NODE_FACTS__`) — and puts the `tls`
 # client the registry is authenticated through between `fetch` and the
 # network (fetch_tls: the registry's CA from the node's config, by path,
 # never in the graph). As written here it is plaintext, http_fetch straight
