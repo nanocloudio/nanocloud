@@ -32,8 +32,7 @@ plan nanocloud.webhookvalidator {
   // Order is the contract: a webhook with several faults reports the FIRST in
   // spec order, so the message a user sees does not change when an unrelated
   // field is fixed. The message TEXT is the contract too — it is what a user
-  // reads and what the E2E asserts — so these are the module's words, not a
-  // paraphrase.
+  // reads — so these are the module's words, not a paraphrase.
   //
   // The secret rules are guarded on `has_secret == "1"` rather than on the
   // fields being empty: a webhook that names no secret is complete, and

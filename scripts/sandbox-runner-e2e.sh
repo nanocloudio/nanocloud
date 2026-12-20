@@ -193,7 +193,7 @@ echo "   bound: $D6/mnt/data -> /data (ro) passed as a workload bind; refused wi
 # ── The ISOLATED sandbox through the same module→contract chain. Namespace
 # creation needs CAP_SYS_ADMIN over the namespaces the workload provider
 # runs in. A `user` node gets it without host privilege
-# (fluxor/docs/hosts/linux/runtime.md, "The node namespace"): the runtime
+# (fluxor's Linux host documentation, "The node namespace"): the runtime
 # maps a node namespace from the user's /etc/subuid and /etc/subgid ranges
 # (65536 ids at least) through newuidmap/newgidmap, and owns it. Otherwise
 # this process must hold it already (CapEff): root in a user namespace

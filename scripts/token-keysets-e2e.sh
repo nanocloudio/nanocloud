@@ -4,10 +4,10 @@
 #
 # The control plane as packaged, rendered as the rigs render it: a
 # provisioned ServiceAccount issuer's key seeded at /authn-keys/sa (the key
-# this test signs the operator's token with), and the cell's own mint
+# this test signs the operator's token with), and the cluster's own mint
 # announcing at /authn-keys/node, beside it. kagi_verify's `key_paths` holds
 # both as ONE keyset (MSG_KEYSET_SNAPSHOT), so:
-#   - a TokenRequest (`kubectl create token`) answers a token the cell's
+#   - a TokenRequest (`kubectl create token`) answers a token the cluster's
 #     mint signed, and that token reads /api/v1/…/services: 200;
 #   - the ServiceAccount renews with it (a TokenRequest for itself, granted
 #     by a Role restricted to its own name — resourceNames on the
@@ -128,7 +128,7 @@ grep -q 'key_paths: "/authn-keys/sa,/authn-keys/node"' "$D/graph.yaml" \
 # node's mint announces beside it.
 sed -i 's|announce_path: "/authn-keys/sa"|announce_path: "/authn-keys/node"|' "$D/graph.yaml"
 # A second configured issuer, and its key set — the verifier's (the mint
-# keeps signing as the cell's one issuer).
+# keeps signing as the cluster's one issuer).
 python3 - "$D/graph.yaml" "$ISS_A" "$ISS_B" <<'PY' || fail "the second issuer did not render"
 import sys
 path, a, b = sys.argv[1:]

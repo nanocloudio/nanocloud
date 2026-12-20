@@ -33,7 +33,7 @@
 //                          terminationGracePeriodSeconds, else 30 s)
 //           `gen` changes whenever the endpoint is REUSED — another IP,
 //           another Pod uid under the same name, or a slice that was
-//           draining and is ready again (§9.2: a late result for an older
+//           draining and is ready again (so a late result for an older
 //           generation cannot affect its replacement). `zone` is the node's
 //           `topology.kubernetes.io/zone` label (empty without one; the
 //           node name is beside it). The IP is status.podIP as the node

@@ -39,8 +39,7 @@ hardware_targets = ["bcm2712", "linux"]
 #        7 = expires_at (i64)    8 = suite (i64)
 #        30..=39 = carry, echoed
 #
-# THE CALL. kagi's typed-operation shape (`typed_exchange.rs`, compiled from
-# kagi-common): a request HEAD, method POST, empty target, headers and peer,
+# THE CALL. kagi's typed-operation shape (compiled from kagi-common): a request HEAD, method POST, empty target, headers and peer,
 # granting a whole answer's response credit, its body exactly one
 # `MSG_VERIFY_REQ` envelope; the answer a 200 whose body is one
 # `MSG_VERIFY_RESP` envelope, a refusal verdict included. The exchange id is
@@ -61,7 +60,7 @@ hardware_targets = ["bcm2712", "linux"]
 # `kagi_mint` stores the key kagi's `token_mint` announces as a `MSG_KEY_ADD`
 # frame (at `/authn-keys/sa` by default). `key_paths` names the key sets this
 # verifier trusts — up to four store keys, `,`-separated (default
-# `/authn-keys/sa`): a cell's own ServiceAccount issuer and the key its mint
+# `/authn-keys/sa`): a cluster's own ServiceAccount issuer and the key its mint
 # signs with, when the two are kept apart, and a provisioned issuer beside
 # them. Each frame is forwarded VERBATIM — never parsed, because the frame is
 # kagi's and the moment nanocloud interprets it there are two readings of it —

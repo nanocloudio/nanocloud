@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="548" viewBox="0 0 920 548"
+     role="img" aria-labelledby="t d"
+     font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="t">Device adoption</title>
+  <desc id="d">On the left, the customer, using kubectl, and below it the board, a microcontroller running the nanocloud_device stack, which makes its key in the vault. In the middle, a dashed frame for the control plane holds the request chain, device_pki (the claim and the signer), the cluster's authority (certificate_endpoint), device_broker (a port, a server certificate and a Pod for each namespace) and the store (Devices, claims and keys). The customer creates a Device and reads its claim, both through the request chain, which hands claims and signing requests to device_pki. device_pki writes the offer and claim to the store and asks the authority to certify a key. The customer writes the claim into the board with fluxor provision. On first boot the board sends a certificate signing request to the request chain, with the claim token or, later, by its key alone. device_broker writes its records to the store and makes the broker Pod, a graph-backed Pod below the control plane. The board then connects to the broker Pod over mutual TLS and publishes under its topic prefix.</desc>
+  <style>
+    /* Diagram palette. The canvas is transparent, so a diagram sits on the page it is shown on,
+       light or dark. Boxes are opaque, and text inside one is one neutral ink. Captions, labels,
+       frames and lines on the page itself use mid tones that hold at least 3.5:1 against white
+       and against a dark page (#0d1117). Each box's border is a deeper shade of its own fill;
+       colour otherwise lives in fills, lines and marks. */
+
+    /* Text: ink inside a box; a mid tone for captions and labels on the page */
+    .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+    .targets { fill: #1f2328; }
+    .band, .lab, .labr, .note, .tag, .tagl { fill: #737b85; }
+    .band, .lab, .labr { font-size: 11px; letter-spacing: 2.2px; }
+    .band  { text-anchor: middle; }
+    .lab   { text-anchor: start; }
+    .labr  { text-anchor: end; }
+    .name, .corename { font-size: 14px; font-weight: 600; letter-spacing: .5px; text-anchor: middle; }
+    .head, .headl, .headr { font-size: 12.5px; font-weight: 600; }
+    .head  { text-anchor: middle; }
+    .headl { text-anchor: start; }
+    .headr { text-anchor: end; font-weight: 400; }
+    .sub   { font-size: 11.5px; text-anchor: middle; }
+    .note  { font-size: 12px; text-anchor: middle; }
+    .cell  { font-size: 12.5px; text-anchor: middle; }
+    .key, .keyr { font-size: 12px; }
+    .key   { text-anchor: start; }
+    .keyr  { text-anchor: end; }
+    .tag, .tagl { font-size: 11px; }
+    .tag   { text-anchor: middle; }
+    .tagl  { text-anchor: start; }
+    .chip  { font-size: 10.5px; font-weight: 600; letter-spacing: 1px; text-anchor: middle; }
+    .btn, .btnl { font-size: 12.5px; font-weight: 600; text-anchor: middle; }
+    .targets { font-size: 12px; text-anchor: middle; }
+    .mono, .targets { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* Primary: neutrals and the accent */
+    .box   { fill: #ffffff; stroke: #8c959f; }
+    .core  { fill: #b6e3ff; stroke: #0969da; }
+    .frame { fill: none; stroke: #737b85; stroke-width: 1.4; }
+    .plat  { fill: none; stroke: #737b85; stroke-dasharray: 4 3; }
+    .wire  { fill: none; stroke: #6e7781; stroke-width: 1.4; }
+    .live  { fill: none; stroke: #1f6feb; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .fail  { fill: none; stroke: #6e7781; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .rule  { fill: none; stroke: #afb8c1; }
+    .lead  { fill: none; stroke: #afb8c1; }
+    .gut   { fill: #8c959f; }
+    .add   { fill: #eaeef2; }
+    .dot   { fill: #8c959f; }
+    .dotl  { fill: #1f6feb; }
+    .ring  { fill: none; stroke: #6e7781; stroke-width: 1.2; }
+    .arrow { fill: #6e7781; }
+    .arrowl { fill: #1f6feb; }
+
+    /* Secondary: hues for colour-coding categories. -box is a tinted fill with a matching edge;
+       -soft is a paler box that nests inside its -box; -line is a stroke, combined with .wire,
+       .live or .frame; -mark fills dots, gutters and arrowheads. */
+    .teal-box   { fill: #d3f0e9; stroke: #4ac2ae; } .teal-soft   { fill: #f3fbf9; stroke: #4ac2ae; } .teal-line   { stroke: #13897b; } .teal-mark   { fill: #13897b; }
+    .green-box  { fill: #d7f2de; stroke: #4ac26b; } .green-soft  { fill: #f4fbf6; stroke: #4ac26b; } .green-line  { stroke: #1a7f37; } .green-mark  { fill: #1a7f37; }
+    .amber-box  { fill: #fbefc0; stroke: #d4a72c; } .amber-soft  { fill: #fefbec; stroke: #d4a72c; } .amber-line  { stroke: #9a6700; } .amber-mark  { fill: #9a6700; }
+    .orange-box { fill: #fbe4d2; stroke: #fb8f44; } .orange-soft { fill: #fef8f2; stroke: #fb8f44; } .orange-line { stroke: #bc4c00; } .orange-mark { fill: #bc4c00; }
+    .red-box    { fill: #fbdcda; stroke: #ff8182; } .red-soft    { fill: #fef6f5; stroke: #ff8182; } .red-line    { stroke: #cf222e; } .red-mark    { fill: #cf222e; }
+    .pink-box   { fill: #f9dcec; stroke: #ff80c8; } .pink-soft   { fill: #fef6fa; stroke: #ff80c8; } .pink-line   { stroke: #bf3989; } .pink-mark   { fill: #bf3989; }
+    .purple-box { fill: #e9e0fb; stroke: #c297ff; } .purple-soft { fill: #f9f6fe; stroke: #c297ff; } .purple-line { stroke: #8250df; } .purple-mark { fill: #8250df; }
+
+    /* High contrast: darker ink and box edges; fills, and everything on the page, unchanged. */
+    @media (prefers-contrast: more) {
+      .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+      .targets { fill: #000000; }
+      .box, .core,
+      .teal-box, .green-box, .amber-box, .orange-box, .red-box, .pink-box, .purple-box,
+      .teal-soft, .green-soft, .amber-soft, .orange-soft, .red-soft, .pink-soft, .purple-soft { stroke: #24292f; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="as" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowl" d="M0 1 L9 5 L0 9 z"/></marker>
+  </defs>
+  <rect class="plat" x="290" y="40" width="590" height="290" rx="12"/>
+  <text class="labr" x="864" y="62">CONTROL PLANE</text>
+  <rect class="box" x="40" y="92" width="180" height="64" rx="6"/>
+  <text class="name" x="130.0" y="120.5">CUSTOMER</text>
+  <text class="sub" x="130.0" y="138.5">kubectl</text>
+  <rect class="plat" x="40" y="330" width="236" height="140" rx="12"/>
+  <text class="lab" x="56" y="352">BOARD</text>
+  <rect class="core" x="56" y="366" width="204" height="88" rx="6"/>
+  <text class="corename" x="158.0" y="398.0">NANOCLOUD_DEVICE</text>
+  <text class="sub" x="158.0" y="416.0">device_enroll · tls · mqtt</text>
+  <text class="sub" x="158.0" y="432.0">key made in its vault</text>
+  <rect class="purple-box" x="310" y="92" width="170" height="64" rx="6"/>
+  <text class="name" x="395.0" y="120.5">REQUEST CHAIN</text>
+  <text class="sub" x="395.0" y="138.5">authn · rbac · admit</text>
+  <rect class="core" x="520" y="92" width="160" height="64" rx="6"/>
+  <text class="corename" x="600.0" y="120.5">DEVICE_PKI</text>
+  <text class="sub" x="600.0" y="138.5">claim · signer</text>
+  <rect class="core" x="720" y="92" width="140" height="64" rx="6"/>
+  <text class="corename" x="790.0" y="120.5">AUTHORITY</text>
+  <text class="sub" x="790.0" y="138.5">certificate_endpoint</text>
+  <rect class="core" x="520" y="236" width="160" height="64" rx="6"/>
+  <text class="corename" x="600.0" y="264.5">DEVICE_BROKER</text>
+  <text class="sub" x="600.0" y="282.5">port · cert · Pod</text>
+  <rect class="teal-box" x="720" y="236" width="140" height="64" rx="6"/>
+  <text class="name" x="790.0" y="264.5">STORE</text>
+  <text class="sub" x="790.0" y="282.5">devices · claims · keys</text>
+  <rect class="box" x="520" y="400" width="160" height="70" rx="6"/>
+  <text class="name" x="600.0" y="423.0">BROKER POD</text>
+  <text class="sub" x="600.0" y="441.0">nanocloud-brokers/&lt;ns&gt;</text>
+  <text class="sub" x="600.0" y="457.0">graph-backed Pod</text>
+  <path class="wire" d="M220 124 L310 124" marker-end="url(#a)"/>
+  <text class="tag" x="255" y="100">create,</text>
+  <text class="tag" x="255" y="114">read claim</text>
+  <path class="wire" d="M480 124 L520 124" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M680 124 L720 124" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M640 156 L760 236" marker-end="url(#a)"/>
+  <path class="wire" d="M680 268 L720 268" marker-end="url(#a)"/>
+  <path class="wire" d="M600 300 L600 400" marker-end="url(#a)"/>
+  <path class="wire" d="M130 156 L130 330" marker-end="url(#a)"/>
+  <text class="tagl" x="138" y="248">fluxor provision</text>
+  <path class="wire" d="M260 380 L390 156" marker-end="url(#a)"/>
+  <text class="tagl" x="336" y="292">CSR, by token or key</text>
+  <path class="wire" d="M260 435 L520 435" marker-end="url(#a)"/>
+  <text class="tag" x="390" y="425">mutual TLS, topic prefix</text>
+  <rect class="box" x="40" y="512" width="22" height="16" rx="4"/>
+  <text class="tagl" x="70" y="524">Kubernetes client or object</text>
+  <rect class="core" x="265.4" y="512" width="22" height="16" rx="4"/>
+  <text class="tagl" x="295.4" y="524">device modules and the authority</text>
+  <rect class="purple-box" x="521.8" y="512" width="22" height="16" rx="4"/>
+  <text class="tagl" x="551.8" y="524">Chronicle program</text>
+  <rect class="teal-box" x="685.1999999999999" y="512" width="22" height="16" rx="4"/>
+  <text class="tagl" x="715.1999999999999" y="524">store</text>
+</svg>

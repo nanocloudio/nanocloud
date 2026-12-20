@@ -8,7 +8,7 @@
 # readiness flip, an uncordon, a Pod gone, a zone's last Node gone (its
 # summary with it). Discovered and watched; every client write is 405.
 # RBAC: a caller with no grant is 403; a caller granted zonesummaries reads
-# them and nothing else (docs/architecture/zone-summary.md).
+# them and nothing else (docs/architecture/resources.md, ZoneSummary).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

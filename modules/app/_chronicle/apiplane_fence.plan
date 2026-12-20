@@ -1,13 +1,13 @@
-// The API request path's AUTHORITY-EPOCH FENCE (spec §9: "the cell rejects
-// stale parent authority epochs after learning a newer committed epoch"),
+// The API request path's AUTHORITY-EPOCH FENCE (the cluster rejects a stale
+// parent authority epoch once it has committed a newer one),
 // between `ident` and `rbac` (apiplane.plan's chain):
 //
 //   ident -> fence (here; a store_effect COUNT) -> fenced (here) -> rbac
 //
-// A management plane reaches a managed cell under ONE credential per
+// A management plane reaches a managed cluster under ONE credential per
 // ManagementBinding — the ServiceAccount nanocloud-management/<binding>
 // (management.plan) — and every write it makes names the authority epoch it
-// acts under, in the `Nanocloud-Authority-Epoch` header. The epochs the cell
+// acts under, in the `Nanocloud-Authority-Epoch` header. The epochs the cluster
 // has COMMITTED for that credential are the keys under
 //
 //   /authority-epochs/<subject>/<epoch>
@@ -26,7 +26,7 @@
 //   header absent                 -> 403 Forbidden
 //   header not a decimal number   -> 400 BadRequest
 //   a newer epoch committed       -> 409 Conflict: a stale writer is stopped by
-//                                    the cell, whatever its client-side CAS did
+//                                    the cluster, whatever its client-side CAS did
 //   the fence could not be read   -> 503
 //
 // Reads are not fenced. A newer header is admitted and commits nothing: an
@@ -275,7 +275,7 @@ plan nanocloud.apiplane_fence {
                  c_answer: "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"reason\":\"BadRequest\",\"code\":400,\"message\":\"Nanocloud-Authority-Epoch is not a decimal number of at most 18 digits\"}",
                  c_watch: v.c_watch,
                  ctx: ApiCtx { group: v.ctx.group, nonres: v.ctx.nonres } };
-    // A stale writer: the cell has committed a newer epoch than it acts
+    // A stale writer: the cluster has committed a newer epoch than it acts
     // under. Conflict, as upstream answers a write against a moved object —
     // the writer re-reads its authority, not the object. (The variable tail
     // is joined first and the long head once: the head is copied once, which

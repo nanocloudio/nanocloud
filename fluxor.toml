@@ -1,13 +1,14 @@
-# Nanocloud project config consumed by the `fluxor` CLI. See
-# ~/Development/nanocloudio/standards/{ci,fluxor-modules,tests,lints,dependencies}.md
-# for the schema each table belongs to.
+# Nanocloud project config consumed by the `fluxor` CLI, which reads only
+# the keys it knows:
+# https://github.com/nanocloudio/.github/blob/master/standards/build/ci.md#ci-config-schema
 
-# Project identity (standards/dependencies.md §2.1).
+# Project identity.
 [project]
 name    = "nanocloud"
 version = "0.0.1"
 
-# Cross-project dependencies (standards/dependencies.md §2.2). Resolves
+# Cross-project dependencies
+# (https://github.com/nanocloudio/.github/blob/master/standards/packaging/dependencies.md#dep-declare-projects). Resolves
 # fluxor's published source crates and fmod palette via the local registry.
 # PIC modules in `modules/app/*/mod.rs` link the SDK crates `fluxor sync`
 # stages under `target/fluxor/` (`fluxor-abi`, `fluxor-rt`, `fluxor-sdk`).
@@ -65,6 +66,12 @@ rd_assembler = "rd_asm"
 # the `nanocloud_device` stack pins its dependencies' `rp2350` modules.
 targets = ["bcm2712", "rp2350"]
 
+# The register's path. Fluxor's default is docs/architecture/limit_register.md;
+# the docs name files with hyphens. Coverage of each file the register names
+# is reported, not failed, until every ceiling in those files has a row or an
+# exemption; then `limit_register_coverage = "fail"` holds it there.
+limit_register = "docs/architecture/limit-register.md"
+
 [ci.test]
 # The runtime test gate: graph E2Es that boot the built `.fmod` artefacts and
 # drive them (real HTTP, the store seam, mTLS). `fluxor ci` runs each after the
@@ -77,7 +84,7 @@ targets = ["bcm2712", "rp2350"]
 # The E2Es that start a node as root (a `rooted` node: passwordless sudo and
 # the nanocloud-provider and nanocloud-secret accounts) live in
 # `scripts/rooted/`, which this glob does not reach: the gate needs neither.
-# `scripts/rooted/run.sh` runs them on demand (scripts/rooted/README.md).
+# `scripts/rooted/run.sh` runs them on demand.
 scripts = ["scripts/*-e2e.sh"]
 
 [ci.hygiene]

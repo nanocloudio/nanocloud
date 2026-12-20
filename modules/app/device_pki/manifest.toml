@@ -29,7 +29,7 @@ timer_class = "wall_clock"
 # "authority","serverName","ca","port"}), once it is Ready, and the `broker`
 # param until then; the sweep rewrites it when the record changes.
 # `prefix` is `t/<opaque>/devices/<name>/`, `<opaque>` 16 hex digits of the
-# SHA-256 of the namespace's `metadata.uid`: unique across cells and
+# SHA-256 of the namespace's `metadata.uid`: unique across clusters and
 # namespaces, and naming neither. A Device recreated under its name (another
 # uid) is minted again and its earlier offer deleted.
 #

@@ -2,7 +2,7 @@
 # redis_edge_anchor on the node's network through a lane of the Pod's own
 # (its `node_net` wires), kv_request_router, the state machine with its disk
 # store and command log (`state_store: 1`, `command_log: 1`), and the TTL
-# clock: lattice's configs/single-minimal-disk-log.yaml, derived by
+# clock, derived from lattice's single-node disk-log graph by
 # scripts/support/to-workload.py.
 #
 # Its store lives in the workload's own storage: the node's workload `fs`

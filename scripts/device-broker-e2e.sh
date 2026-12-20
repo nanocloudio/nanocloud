@@ -16,7 +16,7 @@
 #      each namespace gets a port from `broker_ports` and
 #      /device-brokers/<ns> = {"phase","authority","serverName","ca","port"}
 #      (the contract device_pki reads), a Secret
-#      nanocloud-brokers/<ns>-tls under the cell CA (DNS:mqtt.<td> and
+#      nanocloud-brokers/<ns>-tls under the cluster CA (DNS:mqtt.<td> and
 #      IP:<broker_host>, the address rendered for the node), and a graph Pod
 #      nanocloud-brokers/<ns> of that one image on its own port, that runs;
 #      the record reads Ready; nothing is made in the customer's namespace;
@@ -182,7 +182,7 @@ PY
 WN_KEEP="vb_" wn_splice "$D/graph.yaml" node-1 "$D/blobs" "localhost:$REG_PORT" || fail "the splice did not apply"
 grep -q "type: volume_files" "$D/graph.yaml" || fail "the node has no volume chain"
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" || fail "the node did not build"
-# The vault keeps the cell CA across the power cut (step 4).
+# The vault keeps the cluster CA across the power cut (step 4).
 SEAL="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 # The Pod's volumes lie beneath the workload provider's source root, where a
 # runtime that hosts workloads in a provider process takes one.

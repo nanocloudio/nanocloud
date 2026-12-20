@@ -1,5 +1,5 @@
 //! The encrypted-volume pipelines' relay between the control plane and a
-//! node, carried by the replicated store (`docs/design/encrypted-volumes.md`,
+//! node, carried by the replicated store (`docs/architecture/volumes.md`,
 //! multi-node placement). See `manifest.toml` for the wire.
 //!
 //! As an effector it takes the effects its graph's chains issue that only

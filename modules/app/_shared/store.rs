@@ -49,7 +49,7 @@
 // caller has to handle.
 //
 // A VALUE PAST THE JOURNAL. The journal holds 16 KiB; an object the API
-// keeps may be 3 MiB. Its bytes are never recorded — only what tells the
+// keeps may be 1.5 MiB. Its bytes are never recorded — only what tells the
 // replay it saw the same object:
 //   * A whole read ([`read_whole`]) records the value's length, the
 //     revision its read handle observed and a 64-bit digest of its bytes.

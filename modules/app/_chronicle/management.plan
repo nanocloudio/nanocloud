@@ -1,17 +1,17 @@
-// ManagementBinding as params: what a managed cell derives from the record of
-// ONE management plane (spec §9, "Nanocloud cell lifecycle").
+// ManagementBinding as params: what a managed cluster derives from the record
+// of ONE management plane.
 //
-// A ManagementBinding (nanocloud.io/v1, cluster-scoped) is the cell's side of
-// a bootstrap envelope: the cell UID and the envelope digest the management
-// plane must prove, the one-time enrollment grant, the authority epoch the
-// envelope carries, the management plane's public identity, and the rules its
-// credential holds in this cell. It is written by the cell's administrator,
-// or by a managed cell's installer from the envelope — never by the
+// A ManagementBinding (nanocloud.io/v1, cluster-scoped) is the cluster's side
+// of a bootstrap envelope: the cluster UID and the envelope digest the
+// management plane must prove, the one-time enrollment grant, the authority
+// epoch the envelope carries, the management plane's public identity, and the
+// rules its credential holds in this cluster. It is written by the cluster's
+// administrator, or by a managed cluster's installer from the envelope — never by the
 // management plane, which holds no credential until it enrolls.
 //
 //   ns      the Namespace nanocloud-management (create-if-absent)
 //   sa      the ServiceAccount nanocloud-management/<b> — the management
-//           plane's identity in the cell
+//           plane's identity in the cluster
 //   cr      the ClusterRole nanocloud-management:<b>: the binding's own
 //           rules (read its ManagementBinding, commit its epoch) and
 //           spec.rules, SPLICED from the stored binding so rules of any size
@@ -27,7 +27,7 @@
 //           leaves no offer (made on the next pass) or the offer, never a
 //           grant marked and unoffered. A claimed offer STAYS, spent, so the
 //           grant is offered once, ever, whatever spec says later
-//   wd      (management_sweep.plan) an offer its binding no longer states — another grant, cell UID
+//   wd      (management_sweep.plan) an offer its binding no longer states — another grant, cluster UID
 //           or digest, the binding deleting or gone — is CLAIMED (withdrawn,
 //           spent): the new grant supersedes it, and it is never made again
 //   gc      (management_sweep.plan) a gone binding's ClusterRoleBinding, ClusterRole and
@@ -37,7 +37,7 @@
 //           (system:serviceaccount:nanocloud-management:<b>), not the
 //           binding's, so a binding made again under the same name must still
 //           fence its predecessor's credentials, and must not re-offer a grant
-//           that was spent (docs/design/managed-cells.md)
+//           that was spent
 //
 // A binding with a part that is empty or holds `/`, `"` or `\` is offered
 // nothing: its grant, UID and digest are key parts, and its name is spliced

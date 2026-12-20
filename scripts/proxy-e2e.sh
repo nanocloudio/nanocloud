@@ -137,7 +137,7 @@ read -r P0 P1 < <(python3 -c 'import json,sys; print(*[p.get("nodePort",0) for p
 [ "$P1" = 31443 ] || fail "np's own nodePort was not kept: $NP"
 [ "$P0" -ge 30000 ] && [ "$P0" -le 32767 ] && [ "$P0" != 31443 ] || fail "np's port 80 was given no nodePort in range: $NP"
 read -r LP SIP < <(python3 -c 'import json,sys; o=json.loads(sys.argv[1]); print(o["spec"]["ports"][0].get("nodePort",0), (o.get("status",{}).get("loadBalancer",{}).get("ingress") or [{}])[0].get("ip","-"))' "$LB")
-# The address is recorded by Service (/lb-addr/) and, the cell being its own
+# The address is recorded by Service (/lb-addr/) and, the cluster being its own
 # load balancer for a Service of no class, said in its status.
 LIP="$(np_last /lb-addr/default/lb)"; LIP="${LIP#ip=}"
 [ "$LIP" = 10.250.0.1 ] || fail "lb was given no address of the pool: /lb-addr/default/lb = '$(np_last /lb-addr/default/lb)'"

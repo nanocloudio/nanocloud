@@ -4947,7 +4947,7 @@ const EV_BUF: usize = 16384;
 /// line (a large object) goes across several records (`MORE`).
 const WIRE_CHUNK: usize = 2048;
 /// The largest object the watch connector reads whole (a request body may be
-/// 3 MiB; Kubernetes stores up to ~1.5 MiB).
+/// 3 MiB; a stored object is at most 1.5 MiB).
 const DOC_MAX: usize = 3 << 20;
 /// A tomb's wrapping past the object it holds (`{"deadline":<ms>,"obj":…}`):
 /// a tomb of an object at [`DOC_MAX`] is still read whole.

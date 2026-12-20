@@ -7,7 +7,7 @@ edition = "2021"
 hardware_targets = ["bcm2712", "linux"]
 
 # The image plane's connector to fluxor's `image_unpack` module
-# (`contracts/storage/image_unpack.rs`): a chain's record in, one FMP
+# (its image_unpack contract): a chain's record in, one FMP
 # request out to the module, its verdict back, the chain's record out. It
 # decides nothing; what to assemble or remove is the chain's
 # (image_asm.plan, image_gcd.plan).

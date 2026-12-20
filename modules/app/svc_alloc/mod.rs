@@ -48,7 +48,7 @@ const LB_CLAIMS: &[u8] = b"/ipam/lb/";
 /// The address a LoadBalancer Service was given, by Service:
 /// `/lb-addr/<ns>/<name>` = `ip=<a.b.c.d>` — this module's, and what the
 /// proxy and node_routes read. Its status says it too (`status.loadBalancer`,
-/// written here: the cell is its own load balancer for the Services of no
+/// written here: the cluster is its own load balancer for the Services of no
 /// loadBalancerClass; a class names an external controller, which writes
 /// its own).
 const LB_ADDRS: &[u8] = b"/lb-addr/";

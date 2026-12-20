@@ -7,11 +7,10 @@
 # Every engine and connector here declares timer_class = "agnostic" (a pure
 # store transform,
 # cadence-independent), so the whole group clears the mechanism-(b) attestation
-# gate in `validate_adaptive_tick`. The node/kubelet liveness modules
-# (pod_lifecycle and the probe chain, once modules) were timer_class = "tick_counted" — they count
-# ticks as time for probe periods, so they are DELIBERATELY excluded: fluxor's
-# build gate would reject this graph outright if one were added here (proven by
-# the negative control fluxor-reconcilers-adaptive-bad.yaml).
+# gate in `validate_adaptive_tick`. A module that counts ticks as time
+# (timer_class = "tick_counted") would make fluxor's build gate reject this
+# graph outright; the node liveness plane relaxes on its own domain
+# (fluxor-node-adaptive.yaml).
 #
 # Domain `main` enables adaptive tick:
 #   adaptive_flags = 3 = IDLE (bit 0) | CADENCE (bit 1)
@@ -248,7 +247,7 @@ modules:
   # projection (/nodes/ -> /ready-nodes/),
   # the placement (DaemonSets JOIN ready Nodes -> create-if-absent, node-pinned),
   # and the prune (a DaemonSet Pod whose Node is no longer ready). The cross
-  # product is the source's — `join` — as the count was for ReplicaSet.
+  # product is the source's — `join` — as the count is for ReplicaSet.
   # Params compiled from modules/app/_chronicle/daemonset.plan.
   - name: ds_source
     type: store_scan

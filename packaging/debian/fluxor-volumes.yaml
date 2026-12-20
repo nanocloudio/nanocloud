@@ -1,4 +1,4 @@
-# Encrypted volumes (docs/design/encrypted-volumes.md), as params, with the
+# Encrypted volumes (docs/architecture/volumes.md), as params, with the
 # effectors that answer them — the control plane and the node it runs on in
 # one graph (a co-resident node; conffile: operator edits survive upgrades).
 #

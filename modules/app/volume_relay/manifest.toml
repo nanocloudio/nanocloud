@@ -6,8 +6,8 @@ entry = "mod.rs"
 edition = "2021"
 hardware_targets = ["bcm2712", "linux"]
 
-# Multi-node placement of the encrypted-volume pipelines (docs/design/
-# encrypted-volumes.md). A chain issues an effect on its graph's effect bus;
+# Multi-node placement of the encrypted-volume pipelines
+# (docs/architecture/volumes.md). A chain issues an effect on its graph's effect bus;
 # the effects only the other side can answer are relayed through the store:
 #
 #   control plane -> node   the node-only effects (volume_host's: the

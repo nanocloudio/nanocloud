@@ -172,7 +172,7 @@ NANOCLOUD_PEERS="0=127.0.0.1:7450"
 # NetworkPolicy computed and enforced (nftables); on by default, 0 leaves
 # it out.
 #NANOCLOUD_NETPOLICY=0
-# Where a customer's Devices reach this cell: the API they enroll at and
+# Where a customer's Devices reach this cluster: the API they enroll at and
 # their namespaces' MQTT brokers, named in each Device's claim. Default:
 # this node's address (the source address of its default route).
 #NANOCLOUD_DEVICE_ADDRESS=192.168.1.20

@@ -72,7 +72,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/scripts/fluxor-env.sh"
 OUT="${1:-$ROOT/target/pi5/render/pi5-controlplane.yaml}"
 NODE="${NANOCLOUD_RIG_NODE:-pi5-a}"
-PKI="$ROOT/target/pi5/pki"   # no longer read: nothing is rendered from it
+PKI="$ROOT/target/pi5/pki"   # not read: nothing is rendered from it
 WORK="$(dirname "$OUT")"
 mkdir -p "$WORK"
 # The rig build renders without the caller's environment, so the group's

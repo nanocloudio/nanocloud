@@ -7,8 +7,8 @@
 // six of the ten fields a connector echoes.
 //
 // The shipped apiserver graph (`apiplane.plan`) carries this stage inline;
-// this file is the same two decisions standing alone, which is what lets
-// `scripts/apiplane-auth-e2e.sh` drive the seam without the rest of the plane.
+// this file is the same two decisions standing alone, so the seam can be
+// driven without the rest of the plane.
 plan nanocloud.apiplane {
 
   // kube_decode's projection. Fields 1..7 are the read path's `ns.Request`
@@ -68,7 +68,7 @@ plan nanocloud.apiplane {
     value: string = 3;
   }
 
-  // kagi's `verify_err` codes (auth_wire.rs), named rather than restated: a
+  // kagi's `verify_err` codes, named rather than restated: a
   // number written twice is a number that disagrees with itself eventually.
   enum V_OK = 0;
   enum V_MALFORMED = 1;

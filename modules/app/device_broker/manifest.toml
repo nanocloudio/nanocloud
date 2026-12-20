@@ -24,7 +24,7 @@ timer_class = "wall_clock"
 #      claim's mqtt.* values); `ca` is the PEM a board trusts the broker by.
 #   2. CERTIFICATE. A P-256 key drawn from the CSPRNG, certified by kagi's
 #      certificate_endpoint (`POST /pki/certificate`, over `request_out`)
-#      under the cell CA: `dns` mqtt.<td>, `ip` `broker_host` when that is
+#      under the cluster CA: `dns` mqtt.<td>, `ip` `broker_host` when that is
 #      an IPv4 address (an iPAddress SAN, for a client that dials the
 #      address and checks it; a board checks the name, `mqtt.server_name`),
 #      a SPIFFE URI spiffe://<td>/device/<broker_namespace>/<ns> (the

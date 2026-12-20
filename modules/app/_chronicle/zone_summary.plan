@@ -1,8 +1,8 @@
-// ZoneSummary (nanocloud.io/v1, cluster-scoped, read-only to clients): a
-// cell's facts for one zone, kept at /zonesummaries.nanocloud.io/<zone> from
+// ZoneSummary (nanocloud.io/v1, cluster-scoped, read-only to clients): the
+// cluster's facts for one zone, kept at /zonesummaries.nanocloud.io/<zone> from
 // the per-Node rows zone_node.plan keeps (/zone-node/<node>) — a zone's
 // Nodes, capacity and store voters at a glance, for any API client
-// (docs/architecture/zone-summary.md):
+// (docs/architecture/resources.md):
 //
 //   status.readinessGeneration   the store revision the zone's Nodes'
 //                                readiness was last written at (/zone-list/

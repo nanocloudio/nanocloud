@@ -1,9 +1,8 @@
 # A Nanocloud device on an RP2350 board (pico2w): adoption, its certificate,
-# and the namespace's MQTT broker, as one include. Acorn
-# `docs/design/device-provisioning.md` ("The customer's graph", "What the
-# stack contains") is the design; nanocloud `docs/design/devices.md` the API.
+# and the namespace's MQTT broker, as one include. The API it speaks is
+# docs/architecture/devices.md.
 #
-#   ip ⇄ tls_api  ⇄ enroll            HTTPS to the cell API, no client cert
+#   ip ⇄ tls_api  ⇄ enroll            HTTPS to the cluster's API, no client cert
 #   ip ⇄ tls_mqtt ⇄ mqtt ⇄ exports     mTLS to the broker, the vault's key
 #   ip ⇄ sntp                         the clock both sessions check
 #   flash_rp → key_vault              the device key, durable
@@ -13,7 +12,7 @@
 # board's provisioning record (`fluxor provision --values <claim.json>`):
 #
 #   device.name         the certificate request's CN
-#   enroll.authority    the cell API, host:port
+#   enroll.authority    the cluster's API, host:port
 #   enroll.server_name  the name its certificate carries (and the Host header)
 #   enroll.ca           its authority, PEM; also appended to the device's leaf
 #   enroll.token        the claim token, `<id>.<secret>`; "" once redeemed
@@ -33,7 +32,8 @@
 #   received  what arrives on `<prefix><command_topic>`, framed
 #             `[topic_len:u8][topic][payload]` with the topic relative
 #   publish   what the application publishes, the same frame, the topic
-#             relative (`state`); published retained
+#             relative (`state`); published retained (`mqtt`'s
+#             `publish_retain`)
 #   net_in    from the board's `ip.net_out`
 #   net_out   to the board's `ip.net_in`
 #
@@ -100,7 +100,7 @@ modules:
   # nothing else (no server role, DTLS or continuity), which is what lets
   # two of them fit a pico2w's state arena.
   #
-  # The cell API: server-authenticated only. A second instance, because
+  # The cluster's API: server-authenticated only. A second instance, because
   # the name a peer must carry is per instance.
   - name: tls_api
     type: tls

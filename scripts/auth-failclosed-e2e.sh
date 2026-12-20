@@ -5,7 +5,7 @@
 # kagi's OK is 0 — the answer convention, not this repo's number to choose. That
 # is safe only because Chronicle never lets an ABSENT field read as 0: absence
 # is a type error that fails the decision (and a decoder cannot synthesize a
-# value for input that is not there — chronicle docs/conformance.md). This
+# value for input that is not there, as Chronicle's conformance rules state). This
 # pins it on the two decisions that read the verdict — apiplane_auth.plan
 # `decide` and apiplane.plan `authz` — through `chronicle decide`, the
 # decision module's own evaluation path:

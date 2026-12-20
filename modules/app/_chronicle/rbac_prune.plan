@@ -2,8 +2,7 @@
 // for the rows). An index that only grows would keep granting what a deleted
 // binding or an edited role no longer grants, so every derived row is checked
 // against what it was derived from, and removed when that no longer produces
-// it. Revocation is therefore as fast as these chains, which is the property
-// the E2E measures.
+// it. Revocation is therefore as fast as these chains.
 //
 //   rule, bind   GET the source object with its digest; gone, or a different
 //                digest than the row was made from -> the row goes

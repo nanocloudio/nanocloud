@@ -201,7 +201,7 @@ required = true
 # partial read is illegal there and records vanish silently. A consumer that
 # reads whole records instead (`debug`, this repo's modules) needs mailbox and
 # says so on its own INPUT port; a graph feeding such a consumer sets
-# `buffer_group` on the edge, as store-source-e2e.sh does.
+# `buffer_group` on the edge.
 
 [[ports]]
 name = "status"

@@ -4,8 +4,9 @@ target
 .fluxor.lock.lock
 *.rmeta
 
-# Shadow-tracked (see ../standards/test-tracking.md) — versioned in
-# .git-shadow/, never pushed to this repo's remote.
+# Shadow-tracked, versioned in .git-shadow/ and never pushed to this repo's
+# remote:
+# https://github.com/nanocloudio/.github/blob/master/standards/build/test-tracking.md#shadow-trees
 /tests/
 /examples/
 /.git-shadow/

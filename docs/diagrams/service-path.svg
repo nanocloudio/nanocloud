@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="676" viewBox="0 0 920 676"
+     role="img" aria-labelledby="t d"
+     font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="t">The Service plane and the packet path</title>
+  <desc id="d">The Service plane. On the control plane, six parts read and write the store: the endpoints chain (endpoints.plan) joins Services with their Pods into endpoint rows; the proxy chain (proxy.plan) turns ready endpoint rows and host ports into DNAT rows; the NetworkPolicy chains (netpolicy plans) turn policies and Pods into allow and isolate rows; the ClusterIP allocator (ipam_svc.plan) claims each Service's address; the svc_alloc connector gives node ports, load-balancer addresses and each Node's Pod CIDR; and the cluster_dns connector answers names from Services and endpoint rows. The store holds /services/, /pods/, /endpoint-rows/, /np-rows/proxy/, /np-rows/hostport/, /np-rows/netpolicy/, /lb-addr/ and /nodes/. On each node, two net_apply connectors read the DNAT and policy rows and replace the node's proxy and netpolicy tables through Fluxor's net_policy contract, and node_routes reads Nodes and load-balancer claims and writes the segment, peer routes and held addresses through net_route. The platform applies both: nftables on a Linux node, the packet filter on bare metal. Below, the packet path: a client Pod sends to a ClusterIP and port, its own node's proxy table translates it to a ready backend, and the packet reaches the backend Pod, on this node or across a peer route. Key: purple, a Chronicle program; amber, a connector; teal, the store; green, a Fluxor contract; dashed outline, the platform.</desc>
+  <style>
+    /* Diagram palette. The canvas is transparent, so a diagram sits on the page it is shown on,
+       light or dark. Boxes are opaque, and text inside one is one neutral ink. Captions, labels,
+       frames and lines on the page itself use mid tones that hold at least 3.5:1 against white
+       and against a dark page (#0d1117). Each box's border is a deeper shade of its own fill;
+       colour otherwise lives in fills, lines and marks. */
+
+    /* Text: ink inside a box; a mid tone for captions and labels on the page */
+    .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+    .targets { fill: #1f2328; }
+    .band, .lab, .labr, .note, .tag, .tagl { fill: #737b85; }
+    .band, .lab, .labr { font-size: 11px; letter-spacing: 2.2px; }
+    .band  { text-anchor: middle; }
+    .lab   { text-anchor: start; }
+    .labr  { text-anchor: end; }
+    .name, .corename { font-size: 14px; font-weight: 600; letter-spacing: .5px; text-anchor: middle; }
+    .head, .headl, .headr { font-size: 12.5px; font-weight: 600; }
+    .head  { text-anchor: middle; }
+    .headl { text-anchor: start; }
+    .headr { text-anchor: end; font-weight: 400; }
+    .sub   { font-size: 11.5px; text-anchor: middle; }
+    .note  { font-size: 12px; text-anchor: middle; }
+    .cell  { font-size: 12.5px; text-anchor: middle; }
+    .key, .keyr { font-size: 12px; }
+    .key   { text-anchor: start; }
+    .keyr  { text-anchor: end; }
+    .tag, .tagl { font-size: 11px; }
+    .tag   { text-anchor: middle; }
+    .tagl  { text-anchor: start; }
+    .chip  { font-size: 10.5px; font-weight: 600; letter-spacing: 1px; text-anchor: middle; }
+    .btn, .btnl { font-size: 12.5px; font-weight: 600; text-anchor: middle; }
+    .targets { font-size: 12px; text-anchor: middle; }
+    .mono, .targets { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* Primary: neutrals and the accent */
+    .box   { fill: #ffffff; stroke: #8c959f; }
+    .core  { fill: #b6e3ff; stroke: #0969da; }
+    .frame { fill: none; stroke: #737b85; stroke-width: 1.4; }
+    .plat  { fill: none; stroke: #737b85; stroke-dasharray: 4 3; }
+    .wire  { fill: none; stroke: #6e7781; stroke-width: 1.4; }
+    .live  { fill: none; stroke: #1f6feb; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .fail  { fill: none; stroke: #6e7781; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .rule  { fill: none; stroke: #afb8c1; }
+    .lead  { fill: none; stroke: #afb8c1; }
+    .gut   { fill: #8c959f; }
+    .add   { fill: #eaeef2; }
+    .dot   { fill: #8c959f; }
+    .dotl  { fill: #1f6feb; }
+    .ring  { fill: none; stroke: #6e7781; stroke-width: 1.2; }
+    .arrow { fill: #6e7781; }
+    .arrowl { fill: #1f6feb; }
+
+    /* Secondary: hues for colour-coding categories. -box is a tinted fill with a matching edge;
+       -soft is a paler box that nests inside its -box; -line is a stroke, combined with .wire,
+       .live or .frame; -mark fills dots, gutters and arrowheads. */
+    .teal-box   { fill: #d3f0e9; stroke: #4ac2ae; } .teal-soft   { fill: #f3fbf9; stroke: #4ac2ae; } .teal-line   { stroke: #13897b; } .teal-mark   { fill: #13897b; }
+    .green-box  { fill: #d7f2de; stroke: #4ac26b; } .green-soft  { fill: #f4fbf6; stroke: #4ac26b; } .green-line  { stroke: #1a7f37; } .green-mark  { fill: #1a7f37; }
+    .amber-box  { fill: #fbefc0; stroke: #d4a72c; } .amber-soft  { fill: #fefbec; stroke: #d4a72c; } .amber-line  { stroke: #9a6700; } .amber-mark  { fill: #9a6700; }
+    .orange-box { fill: #fbe4d2; stroke: #fb8f44; } .orange-soft { fill: #fef8f2; stroke: #fb8f44; } .orange-line { stroke: #bc4c00; } .orange-mark { fill: #bc4c00; }
+    .red-box    { fill: #fbdcda; stroke: #ff8182; } .red-soft    { fill: #fef6f5; stroke: #ff8182; } .red-line    { stroke: #cf222e; } .red-mark    { fill: #cf222e; }
+    .pink-box   { fill: #f9dcec; stroke: #ff80c8; } .pink-soft   { fill: #fef6fa; stroke: #ff80c8; } .pink-line   { stroke: #bf3989; } .pink-mark   { fill: #bf3989; }
+    .purple-box { fill: #e9e0fb; stroke: #c297ff; } .purple-soft { fill: #f9f6fe; stroke: #c297ff; } .purple-line { stroke: #8250df; } .purple-mark { fill: #8250df; }
+
+    /* High contrast: darker ink and box edges; fills, and everything on the page, unchanged. */
+    @media (prefers-contrast: more) {
+      .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+      .targets { fill: #000000; }
+      .box, .core,
+      .teal-box, .green-box, .amber-box, .orange-box, .red-box, .pink-box, .purple-box,
+      .teal-soft, .green-soft, .amber-soft, .orange-soft, .red-soft, .pink-soft, .purple-soft { stroke: #24292f; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="as" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowl" d="M0 1 L9 5 L0 9 z"/></marker>
+  </defs>
+  <rect class="frame" x="40" y="40" width="320" height="456" rx="12"/>
+  <text class="lab" x="56" y="64">CONTROL PLANE</text>
+  <rect class="purple-box" x="56" y="82" width="288" height="52" rx="6"/>
+  <text class="head" x="200.0" y="104.5">ENDPOINTS CHAIN</text>
+  <text class="sub" x="200.0" y="122.5">endpoints.plan · endpoint rows</text>
+  <path class="wire" d="M346 108 L390 108" marker-end="url(#a)" marker-start="url(#as)"/>
+  <rect class="purple-box" x="56" y="150" width="288" height="52" rx="6"/>
+  <text class="head" x="200.0" y="172.5">PROXY CHAIN</text>
+  <text class="sub" x="200.0" y="190.5">proxy.plan · DNAT and hostPort rows</text>
+  <path class="wire" d="M346 176 L390 176" marker-end="url(#a)" marker-start="url(#as)"/>
+  <rect class="purple-box" x="56" y="218" width="288" height="52" rx="6"/>
+  <text class="head" x="200.0" y="240.5">NETWORKPOLICY CHAINS</text>
+  <text class="sub" x="200.0" y="258.5">netpolicy*.plan · allow, isolate</text>
+  <path class="wire" d="M346 244 L390 244" marker-end="url(#a)" marker-start="url(#as)"/>
+  <rect class="purple-box" x="56" y="286" width="288" height="52" rx="6"/>
+  <text class="head" x="200.0" y="308.5">CLUSTERIP ALLOCATOR</text>
+  <text class="sub" x="200.0" y="326.5">ipam_svc.plan · 10.96.0.0/16</text>
+  <path class="wire" d="M346 312 L390 312" marker-end="url(#a)" marker-start="url(#as)"/>
+  <rect class="amber-box" x="56" y="354" width="288" height="52" rx="6"/>
+  <text class="head" x="200.0" y="376.5">svc_alloc</text>
+  <text class="sub" x="200.0" y="394.5">node ports · pool addresses · Pod CIDRs</text>
+  <path class="wire" d="M346 380 L390 380" marker-end="url(#a)" marker-start="url(#as)"/>
+  <rect class="amber-box" x="56" y="422" width="288" height="52" rx="6"/>
+  <text class="head" x="200.0" y="444.5">cluster_dns</text>
+  <text class="sub" x="200.0" y="462.5">Service names, from the store</text>
+  <path class="wire" d="M346 448 L390 448" marker-end="url(#a)" marker-start="url(#as)"/>
+  <rect class="teal-box" x="392" y="40" width="184" height="456" rx="8"/>
+  <text class="head" x="484" y="64">STORE</text>
+  <rect class="teal-soft" x="404" y="80" width="160" height="36" rx="5"/>
+  <text class="cell mono" x="484" y="103">/services/</text>
+  <rect class="teal-soft" x="404" y="130" width="160" height="36" rx="5"/>
+  <text class="cell mono" x="484" y="153">/pods/</text>
+  <rect class="teal-soft" x="404" y="180" width="160" height="36" rx="5"/>
+  <text class="cell mono" x="484" y="203">/endpoint-rows/</text>
+  <rect class="teal-soft" x="404" y="230" width="160" height="36" rx="5"/>
+  <text class="cell mono" x="484" y="253">/np-rows/proxy/</text>
+  <rect class="teal-soft" x="404" y="280" width="160" height="36" rx="5"/>
+  <text class="cell mono" x="484" y="303">/np-rows/hostport/</text>
+  <rect class="teal-soft" x="404" y="330" width="160" height="36" rx="5"/>
+  <text class="cell mono" x="484" y="353">/np-rows/netpolicy/</text>
+  <rect class="teal-soft" x="404" y="380" width="160" height="36" rx="5"/>
+  <text class="cell mono" x="484" y="403">/lb-addr/</text>
+  <rect class="teal-soft" x="404" y="430" width="160" height="36" rx="5"/>
+  <text class="cell mono" x="484" y="453">/nodes/</text>
+  <rect class="frame" x="616" y="40" width="264" height="456" rx="12"/>
+  <text class="lab" x="632" y="64">EACH NODE</text>
+  <rect class="amber-box" x="632" y="82" width="232" height="52" rx="6"/>
+  <text class="head" x="748.0" y="104.5">net_apply ×2</text>
+  <text class="sub" x="748.0" y="122.5">the proxy and netpolicy tables</text>
+  <rect class="amber-box" x="712" y="170" width="152" height="64" rx="6"/>
+  <text class="head" x="788.0" y="190.0">node_routes</text>
+  <text class="sub" x="788.0" y="208.0">segment · peer routes</text>
+  <text class="sub" x="788.0" y="224.0">held addresses</text>
+  <path class="wire" d="M578 108 L630 108" marker-end="url(#a)"/>
+  <path class="wire" d="M578 202 L710 202" marker-end="url(#a)"/>
+  <rect class="green-box" x="632" y="280" width="80" height="44" rx="6"/>
+  <text class="head" x="672.0" y="307.0">net_policy</text>
+  <rect class="green-box" x="748" y="280" width="80" height="44" rx="6"/>
+  <text class="head" x="788.0" y="307.0">net_route</text>
+  <path class="wire" d="M672 136 L672 278" marker-end="url(#a)"/>
+  <path class="wire" d="M788 236 L788 278" marker-end="url(#a)"/>
+  <rect class="plat" x="632" y="362" width="232" height="114" rx="8"/>
+  <text class="note" x="748" y="386">PLATFORM</text>
+  <text class="note" x="748" y="410">nftables</text>
+  <text class="tag" x="748" y="426">on a Linux node</text>
+  <text class="note" x="748" y="450">the packet filter</text>
+  <text class="tag" x="748" y="466">on bare metal</text>
+  <path class="wire" d="M672 326 L672 360" marker-end="url(#a)"/>
+  <path class="wire" d="M788 326 L788 360" marker-end="url(#a)"/>
+  <text class="lab" x="40" y="540">THE PACKET PATH</text>
+  <rect class="box" x="40" y="560" width="170" height="56" rx="6"/>
+  <text class="head" x="125.0" y="584.5">client Pod</text>
+  <text class="sub" x="125.0" y="602.5">to ClusterIP:port</text>
+  <rect class="plat" x="300" y="556" width="320" height="64" rx="8"/>
+  <text class="note" x="460" y="582">its own node’s proxy table</text>
+  <text class="tag" x="460" y="600">DNAT to one ready backend</text>
+  <rect class="box" x="710" y="560" width="170" height="56" rx="6"/>
+  <text class="head" x="795.0" y="584.5">backend Pod</text>
+  <text class="sub" x="795.0" y="602.5">this node or a peer route</text>
+  <path class="live" d="M212 588 L298 588" marker-end="url(#al)"/>
+  <path class="live" d="M622 588 L708 588" marker-end="url(#al)"/>
+  <text class="lab" x="40" y="656">KEY</text>
+  <rect class="purple-box" x="90" y="644" width="22" height="16" rx="4"/>
+  <text class="tagl" x="120" y="656">Chronicle program</text>
+  <rect class="amber-box" x="246" y="644" width="22" height="16" rx="4"/>
+  <text class="tagl" x="276" y="656">connector</text>
+  <rect class="teal-box" x="358" y="644" width="22" height="16" rx="4"/>
+  <text class="tagl" x="388" y="656">store</text>
+  <rect class="green-box" x="444" y="644" width="22" height="16" rx="4"/>
+  <text class="tagl" x="474" y="656">Fluxor contract</text>
+  <rect class="plat" x="584" y="644" width="22" height="16" rx="4"/>
+  <text class="tagl" x="614" y="656">platform</text>
+  <path class="live" d="M684 652 L714 652" marker-end="url(#al)"/>
+  <text class="tagl" x="722" y="656">packets</text>
+</svg>

@@ -146,7 +146,7 @@ struct State {
     broker: [u8; PARAM_MAX],
     broker_len: u8,
     claim_ttl_s: u32,
-    /// The cell's bounds on a Device's `spec.certificate.lifetime`, seconds.
+    /// The cluster's bounds on a Device's `spec.certificate.lifetime`, seconds.
     min_lifetime_s: u32,
     max_lifetime_s: u32,
     /// What a Device's claim tells its board about the API: where it dials
@@ -656,7 +656,7 @@ fn rfc3339_unix(b: &[u8]) -> Option<u64> {
 }
 
 /// The lifetime a Device asks for (`spec.certificate.lifetime`, a day when
-/// absent or unreadable), within the cell's bounds.
+/// absent or unreadable), within the cluster's bounds.
 fn device_lifetime(s: &State, dev: &[u8]) -> u32 {
     let want = parse_duration(js3(dev, b"spec", b"certificate", b"lifetime"))
         .unwrap_or(DEFAULT_LIFETIME_S);

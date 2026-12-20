@@ -61,7 +61,7 @@ plan nanocloud.apiplane_reply {
     when w.c_verb == "join" && w.status != 200 ->
       Acted { cid: w.cid, status: w.status, value: "", c_cid: w.c_cid, c_status: 401,
               c_answer: "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"reason\":\"Unauthorized\",\"code\":401,\"message\":\"join secret not recognised\"}", c_stream: 0, c_key: w.c_key };
-    // An enrollment whose offer was not there to take: the grant, the cell
+    // An enrollment whose offer was not there to take: the grant, the cluster
     // UID or the envelope digest is not the offer's, or the grant was spent.
     // One answer for all of them — which part was wrong is not the caller's
     // to learn. A take the store could not decide leaves the grant unspent.

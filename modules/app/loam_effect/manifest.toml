@@ -6,8 +6,8 @@ entry = "mod.rs"
 edition = "2021"
 hardware_targets = ["bcm2712", "linux"]
 
-# The encrypted-volume pipelines' effector for Loam (docs/design/
-# encrypted-volumes.md). It decides nothing: it runs the op a record names as
+# The encrypted-volume pipelines' effector for Loam
+# (docs/architecture/volumes.md). It decides nothing: it runs the op a record names as
 # a job of Loam admin-wire exchanges (`_shared/loam_ops.rs`, over loam-common's
 # own codecs) and answers the outcome the pipeline maps.
 #
@@ -81,7 +81,7 @@ hardware_targets = ["bcm2712", "linux"]
 # a job unanswered for `timeout_ms` is answered `unavailable`.
 timer_class = "wall_clock"
 
-# Loam's capacity profile (loam-common `mechanics/loam_limits.rs`): the admin
+# Loam's capacity profile (loam-common's limits): the admin
 # wire and volume-map codecs this module compiles size themselves from it, so
 # it builds one variant per profile, as Loam's own modules do. `node` — a
 # single host daemon, the profile Loam's Linux service runs — is the default;

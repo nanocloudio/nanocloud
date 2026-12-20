@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Live E2E: kubectl with a client certificate from an authority outside the
-# cell — the shape a managed cell takes when its customers' certificates are
-# issued by a management plane (Acorn) and kubectl goes straight to the cell.
+# cluster — the shape a managed cluster takes when its customers' certificates
+# are issued by a management plane (Acorn) and kubectl goes straight to the
+# cluster.
 #
 #   - the API's `tls` trusts a BUNDLE: the cluster's own authority and the
 #     outside one, side by side (`trust`, up to MAX_ANCHORS);
@@ -11,7 +12,7 @@
 #   - a customer's access is one RoleBinding to that subject, written through
 #     the API by the operator: before it, 403; with it, 200; after it is
 #     deleted, 403 again on the next requests — which is how the outside
-#     authority revokes while no console stands in front of the cell;
+#     authority revokes while no console stands in front of the cluster;
 #   - a certificate from neither authority never reaches the API.
 #
 # Every client here is real kubectl (client-go) reading the certificate and key
@@ -139,7 +140,7 @@ for _ in $(seq 80); do
 done
 
 # kubeconfig <who>: what the customer's snippet writes with `kubectl config`:
-# the cell's authority, the API's name, and the certificate and key by path.
+# the cluster's authority, the API's name, and the certificate and key by path.
 kubeconfig() {
   local kc="$D/$1.kubeconfig"
   KUBECONFIG="$kc" kubectl config set-cluster cell --server "https://127.0.0.1:$PORT" \

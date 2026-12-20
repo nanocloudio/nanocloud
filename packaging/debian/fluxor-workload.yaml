@@ -153,7 +153,7 @@ modules:
   # projection (/nodes/ -> /ready-nodes/),
   # the placement (DaemonSets JOIN ready Nodes -> create-if-absent, node-pinned),
   # and the prune (a DaemonSet Pod whose Node is no longer ready). The cross
-  # product is the source's — `join` — as the count was for ReplicaSet.
+  # product is the source's — `join` — as the count is for ReplicaSet.
   # Params compiled from modules/app/_chronicle/daemonset.plan.
 
 wiring:

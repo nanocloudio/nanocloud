@@ -8,8 +8,8 @@
 #      postinst writes on a fresh install (extracted from postinst) — which
 #      says NANOCLOUD_PODS=1; the service's environment (nanocloud.service's
 #      Environment= and /etc/default/nanocloud) sets no variable the
-#      runtime no longer reads: its settings are runtime flags, and a
-#      retired variable would be a setting silently dropped
+#      runtime does not read: its settings are runtime flags, and such a
+#      variable would be a setting silently dropped
 #   2. a worker's render of the same tree (NANOCLOUD_ROLE=node): the image
 #      pull is in it, and every record it writes — its requests, digests,
 #      manifests, blob markers, fetch queue — is under a prefix the node's

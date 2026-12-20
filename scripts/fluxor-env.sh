@@ -5,7 +5,8 @@
 #  1. Runtime resolution — `fluxor sync` materialises the fluxor-linux
 #     runtime into the CONSUMING project's tree at
 #     <project>/target/<host-triple>/release/fluxor-linux
-#     (standards/fluxor-modules.md). That synced path is the only
+#     (https://github.com/nanocloudio/.github/blob/master/standards/packaging/dependencies.md#dep-update-vs-sync).
+#     That synced path is the only
 #     runtime the e2es use; nothing here reads ~/.fluxor/registry.
 #
 #  2. Workload assembly — `fluxor build <app.fluxor.toml>` emits the
@@ -65,11 +66,12 @@ if ! nc_lower_graphs; then
   return 1 2>/dev/null || exit 1
 fi
 
-# The environment variables the runtime no longer reads (an ERE, anchored by
-# the caller): each became a `fluxor-linux` flag (`--state-dir`, `--mount-root`,
-# `--run-dir`, `--instance`, `--plan`, `--cgroup-root`, `--proc-allow`, …), a
-# graph-declared `trust_store` (the CA bundle), or went with fluxor's host
-# store. A unit or environment file setting one has a setting silently dropped.
+# The environment variables the runtime does not read (an ERE, anchored by
+# the caller): each setting is a `fluxor-linux` flag (`--state-dir`,
+# `--mount-root`, `--run-dir`, `--instance`, `--plan`, `--cgroup-root`,
+# `--proc-allow`, …), a graph-declared `trust_store` (the CA bundle), or has
+# no equivalent. A unit or environment file setting one has a setting
+# silently dropped.
 NC_RETIRED_RUNTIME_ENV='FLUXOR_(STORE_DIR|STATE_DIR|MOUNT_ROOT|RUN_DIR|INSTANCE|PLAN|TUNABLE_DIR|NET_POLICY_DRYRUN|FACTS_DIR|HOST_CGROUP_ROOT|PARAM_STORE|DRAIN_MS|PROC_[A-Z_]+|EXEC|EXEC_LOG_STDERR|CA_BUNDLE)='
 
 # What a `capabilities.add` may grant: every capability nanocloud's Pod API
@@ -126,7 +128,7 @@ nc_node_roots() {
 # nc_node_users
 #   Whether this host has the accounts a runtime started as root splits root
 #   across: a `rooted` node's providers' (`nanocloud-provider`) and secret
-#   holders' (`nanocloud-secret`) (fluxor/.context/rfc_rootless_workloads.md).
+#   holders' (`nanocloud-secret`).
 #   A runtime started as root refuses to share them with its own identity,
 #   so an e2e that starts one as root needs them, as the package's `rooted`
 #   profile creates them. Says how to make them when they are missing.

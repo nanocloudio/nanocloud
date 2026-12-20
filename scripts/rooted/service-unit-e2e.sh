@@ -37,7 +37,7 @@ trap cleanup EXIT
 fail() { echo "FAIL: $1"; tail -30 "$D/run.log" 2>/dev/null || true; exit 1; }
 
 echo "== 1. the unit's store settings =="
-# The runtime's settings are its flags; a variable it no longer reads would be
+# The runtime's settings are its flags; a variable it does not read would be
 # a setting silently dropped.
 grep -En "^Environment=$NC_RETIRED_RUNTIME_ENV" "$UNIT" \
   && fail "the unit sets a variable the runtime no longer reads: its settings are runtime flags"

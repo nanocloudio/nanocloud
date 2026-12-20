@@ -45,8 +45,8 @@
 // (`%25`, `%2C`, `%3B`), and `!argv` renders them in the argv grammar
 // (_shared/argv.rs), which escapes `;`, `,`, `%` and whitespace inside each
 // token — `cmd=nginx -g daemon%20off%3B` — so the record's own `;` stays the
-// only separator and workload_effect's spawn decodes each token
-// (scripts/image-chronicle-e2e.sh step 3b). `cmd=` is still written last.
+// only separator and workload_effect's spawn decodes each token.
+// `cmd=` is still written last.
 //
 // The registry/repo/tag/digest split and the store-key spelling are `!`
 // projection modifiers on the source (Docker's normalization, _shared/

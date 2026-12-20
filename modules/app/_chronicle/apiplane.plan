@@ -36,7 +36,7 @@ plan nanocloud.apiplane {
 
   // ---- wire vocabularies, named rather than restated ----
 
-  // the request's HTTP verb (fluxor's `contracts/exchange_http.rs`)
+  // the request's HTTP verb (fluxor's HTTP exchange contract)
   enum M_GET = 1;
   enum M_POST = 3;
   enum M_PUT = 4;
@@ -95,7 +95,7 @@ plan nanocloud.apiplane {
   enum JOIN = 2;
   /// An ENROLLMENT (apiplane_admit.plan): the bearer credential is a
   /// ManagementBinding's one-time grant, `c_key` the offer the grant, the
-  /// cell UID and the envelope digest name together (management.plan). The
+  /// cluster UID and the envelope digest name together (management.plan). The
   /// offer is CLAIMED — spent by the answer, and left spent — and the answer is the binding's
   /// credential, minted as a TokenRequest's (apiplane_token.plan). Not
   /// authenticated by kagi and not authorized by RBAC: matching the offer IS
@@ -291,10 +291,10 @@ plan nanocloud.apiplane {
   // which of the two authenticated it, so selecting the identity HERE keeps one
   // verb ladder instead of one per identity source.
   //
-  // That is not only tidier. Duplicating the ladder made the decision silently
+  // That is not only tidier. A duplicated ladder makes the decision silently
   // stop producing records — no author error, no load error, just a request
-  // that never came back — so the duplicated form is also the one that does not
-  // work (.context/chronicle.md §32).
+  // that never comes back — so the duplicated form is also the one that does
+  // not work.
   decision d_ident(v: Verified) -> Verified {
     when v.c_verdict == PEER_OK ->
       Verified { corr: v.corr, status: V_OK, subject: v.c_answer,

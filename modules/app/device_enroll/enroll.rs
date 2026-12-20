@@ -1,11 +1,11 @@
-// device_enroll's core: what it asks the cell API, in which order, and what
+// device_enroll's core: what it asks the cluster's API, in which order, and what
 // it does with each answer. No syscalls, no channels and no clock: `mod.rs`
 // moves the bytes and keeps the time, and the host suite
 // (`tests/harness/tests/device_enroll.rs`) drives this file against recorded
 // answers. Mounted by `include!`, so no inner attributes and no `crate::`.
 //
-// The sequence (Acorn `docs/design/device-provisioning.md`, "Enrollment on
-// the board"; the API is nanocloud `docs/design/devices.md`):
+// The sequence (Acorn's enrollment on the board; the API is nanocloud's
+// Device API, `docs/architecture/devices.md`):
 //
 //   1. RE-ENROLL  POST …/certificatesigningrequests  `device-<fp16>`, no bearer
 //                 201 → the certificate.  401/403 → 2 when a token is held.

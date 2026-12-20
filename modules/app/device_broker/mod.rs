@@ -1,5 +1,5 @@
 //! A namespace's MQTT broker for its customer Devices: a port, a server
-//! certificate under the cell CA, and Quantum's `quantum-tenant-broker` run
+//! certificate under the cluster CA, and Quantum's `quantum-tenant-broker` run
 //! as a graph pod.
 //!
 //! See `manifest.toml` for what is written where and why.

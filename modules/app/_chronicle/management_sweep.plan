@@ -2,7 +2,7 @@
 // back what a binding no longer states):
 //
 //   wd      an enrollment offer (/enrollment-offers/<b>/<grant>/<uid>/<digest>)
-//           its binding no longer states — another grant, cell UID or
+//           its binding no longer states — another grant, cluster UID or
 //           digest, the binding deleting or gone — is CLAIMED: withdrawn and
 //           spent, as an enrollment leaves it, so a superseded grant can
 //           neither enroll nor be offered again

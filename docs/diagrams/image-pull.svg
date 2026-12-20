@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="450" viewBox="0 0 920 450"
+     role="img" aria-labelledby="t d"
+     font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="t">Pulling and assembling an image</title>
+  <desc id="d">A Pod's image reference becomes a request. The resolve chain turns a tag into a manifest digest, through an index for the node's platform. The fetch chain asks for the config and every missing layer. Both go through the connector http_fetch, which asks the registry, offering credentials when it asks for them, and lands each layer in the blob cache through the Fluxor fs contract. Once every layer is cached, the assemble chain asks the connector image_effect, which asks Fluxor's image_unpack module to unpack the cached layers into a root, ready for the Pod's sandbox. A failed resolve, fetch or assembly goes to the backoff chain (a dashed line from each of the three), which retries it and says so on the Pod. Image GC removes unused images and their roots through image_effect.</desc>
+  <style>
+    /* Diagram palette. The canvas is transparent, so a diagram sits on the page it is shown on,
+       light or dark. Boxes are opaque, and text inside one is one neutral ink. Captions, labels,
+       frames and lines on the page itself use mid tones that hold at least 3.5:1 against white
+       and against a dark page (#0d1117). Each box's border is a deeper shade of its own fill;
+       colour otherwise lives in fills, lines and marks. */
+
+    /* Text: ink inside a box; a mid tone for captions and labels on the page */
+    .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+    .targets { fill: #1f2328; }
+    .band, .lab, .labr, .note, .tag, .tagl { fill: #737b85; }
+    .band, .lab, .labr { font-size: 11px; letter-spacing: 2.2px; }
+    .band  { text-anchor: middle; }
+    .lab   { text-anchor: start; }
+    .labr  { text-anchor: end; }
+    .name, .corename { font-size: 14px; font-weight: 600; letter-spacing: .5px; text-anchor: middle; }
+    .head, .headl, .headr { font-size: 12.5px; font-weight: 600; }
+    .head  { text-anchor: middle; }
+    .headl { text-anchor: start; }
+    .headr { text-anchor: end; font-weight: 400; }
+    .sub   { font-size: 11.5px; text-anchor: middle; }
+    .note  { font-size: 12px; text-anchor: middle; }
+    .cell  { font-size: 12.5px; text-anchor: middle; }
+    .key, .keyr { font-size: 12px; }
+    .key   { text-anchor: start; }
+    .keyr  { text-anchor: end; }
+    .tag, .tagl { font-size: 11px; }
+    .tag   { text-anchor: middle; }
+    .tagl  { text-anchor: start; }
+    .chip  { font-size: 10.5px; font-weight: 600; letter-spacing: 1px; text-anchor: middle; }
+    .btn, .btnl { font-size: 12.5px; font-weight: 600; text-anchor: middle; }
+    .targets { font-size: 12px; text-anchor: middle; }
+    .mono, .targets { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* Primary: neutrals and the accent */
+    .box   { fill: #ffffff; stroke: #8c959f; }
+    .core  { fill: #b6e3ff; stroke: #0969da; }
+    .frame { fill: none; stroke: #737b85; stroke-width: 1.4; }
+    .plat  { fill: none; stroke: #737b85; stroke-dasharray: 4 3; }
+    .wire  { fill: none; stroke: #6e7781; stroke-width: 1.4; }
+    .live  { fill: none; stroke: #1f6feb; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .fail  { fill: none; stroke: #6e7781; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .rule  { fill: none; stroke: #afb8c1; }
+    .lead  { fill: none; stroke: #afb8c1; }
+    .gut   { fill: #8c959f; }
+    .add   { fill: #eaeef2; }
+    .dot   { fill: #8c959f; }
+    .dotl  { fill: #1f6feb; }
+    .ring  { fill: none; stroke: #6e7781; stroke-width: 1.2; }
+    .arrow { fill: #6e7781; }
+    .arrowl { fill: #1f6feb; }
+
+    /* Secondary: hues for colour-coding categories. -box is a tinted fill with a matching edge;
+       -soft is a paler box that nests inside its -box; -line is a stroke, combined with .wire,
+       .live or .frame; -mark fills dots, gutters and arrowheads. */
+    .teal-box   { fill: #d3f0e9; stroke: #4ac2ae; } .teal-soft   { fill: #f3fbf9; stroke: #4ac2ae; } .teal-line   { stroke: #13897b; } .teal-mark   { fill: #13897b; }
+    .green-box  { fill: #d7f2de; stroke: #4ac26b; } .green-soft  { fill: #f4fbf6; stroke: #4ac26b; } .green-line  { stroke: #1a7f37; } .green-mark  { fill: #1a7f37; }
+    .amber-box  { fill: #fbefc0; stroke: #d4a72c; } .amber-soft  { fill: #fefbec; stroke: #d4a72c; } .amber-line  { stroke: #9a6700; } .amber-mark  { fill: #9a6700; }
+    .orange-box { fill: #fbe4d2; stroke: #fb8f44; } .orange-soft { fill: #fef8f2; stroke: #fb8f44; } .orange-line { stroke: #bc4c00; } .orange-mark { fill: #bc4c00; }
+    .red-box    { fill: #fbdcda; stroke: #ff8182; } .red-soft    { fill: #fef6f5; stroke: #ff8182; } .red-line    { stroke: #cf222e; } .red-mark    { fill: #cf222e; }
+    .pink-box   { fill: #f9dcec; stroke: #ff80c8; } .pink-soft   { fill: #fef6fa; stroke: #ff80c8; } .pink-line   { stroke: #bf3989; } .pink-mark   { fill: #bf3989; }
+    .purple-box { fill: #e9e0fb; stroke: #c297ff; } .purple-soft { fill: #f9f6fe; stroke: #c297ff; } .purple-line { stroke: #8250df; } .purple-mark { fill: #8250df; }
+
+    /* High contrast: darker ink and box edges; fills, and everything on the page, unchanged. */
+    @media (prefers-contrast: more) {
+      .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+      .targets { fill: #000000; }
+      .box, .core,
+      .teal-box, .green-box, .amber-box, .orange-box, .red-box, .pink-box, .purple-box,
+      .teal-soft, .green-soft, .amber-soft, .orange-soft, .red-soft, .pink-soft, .purple-soft { stroke: #24292f; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="as" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowl" d="M0 1 L9 5 L0 9 z"/></marker>
+  </defs>
+  <rect class="box" x="40" y="60" width="152" height="70" rx="6"/>
+  <text class="name" x="116.0" y="91.5">POD</text>
+  <text class="sub" x="116.0" y="109.5">image reference</text>
+  <rect class="purple-box" x="212" y="60" width="152" height="70" rx="6"/>
+  <text class="name" x="288.0" y="83.0">RESOLVE</text>
+  <text class="sub" x="288.0" y="101.0">tag to digest</text>
+  <text class="sub" x="288.0" y="117.0">index: the platform</text>
+  <rect class="purple-box" x="384" y="60" width="152" height="70" rx="6"/>
+  <text class="name" x="460.0" y="91.5">FETCH</text>
+  <text class="sub" x="460.0" y="109.5">config and layers</text>
+  <rect class="purple-box" x="556" y="60" width="152" height="70" rx="6"/>
+  <text class="name" x="632.0" y="91.5">ASSEMBLE</text>
+  <text class="sub" x="632.0" y="109.5">every layer cached</text>
+  <rect class="box" x="728" y="60" width="152" height="70" rx="6"/>
+  <text class="name" x="804.0" y="91.5">ROOT</text>
+  <text class="sub" x="804.0" y="109.5">ready for the sandbox</text>
+  <path class="wire" d="M192 95 L210 95" marker-end="url(#a)"/>
+  <path class="wire" d="M364 95 L382 95" marker-end="url(#a)"/>
+  <path class="wire" d="M536 95 L554 95" marker-end="url(#a)"/>
+  <path class="wire" d="M708 95 L726 95" marker-end="url(#a)"/>
+  <rect class="purple-box" x="40" y="200" width="152" height="70" rx="6"/>
+  <text class="name" x="116.0" y="223.0">BACKOFF</text>
+  <text class="sub" x="116.0" y="241.0">10 s doubling to 300 s</text>
+  <text class="sub" x="116.0" y="257.0">said on the Pod</text>
+  <path class="fail" d="M596 130 V150 H116 V198" marker-end="url(#a)"/>
+  <path class="fail" d="M420 130 V150"/>
+  <path class="fail" d="M240 130 V150"/>
+  <rect class="amber-box" x="212" y="200" width="324" height="70" rx="6"/>
+  <text class="head" x="374.0" y="223.0">HTTP_FETCH</text>
+  <text class="sub" x="374.0" y="241.0">one GET at a time, behind tls</text>
+  <text class="sub" x="374.0" y="257.0">offers credentials when asked</text>
+  <rect class="amber-box" x="556" y="200" width="152" height="70" rx="6"/>
+  <text class="head" x="632.0" y="231.5">IMAGE_EFFECT</text>
+  <text class="sub" x="632.0" y="249.5">assemble, remove</text>
+  <rect class="purple-box" x="728" y="200" width="152" height="70" rx="6"/>
+  <text class="name" x="804.0" y="223.0">IMAGE GC</text>
+  <text class="sub" x="804.0" y="241.0">unused images</text>
+  <text class="sub" x="804.0" y="257.0">past gc_high</text>
+  <path class="wire" d="M288 132 L288 198" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M460 132 L460 198" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M632 132 L632 198" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M726 235 L710 235" marker-end="url(#a)"/>
+  <rect class="box" x="212" y="330" width="152" height="70" rx="6"/>
+  <text class="name" x="288.0" y="361.5">REGISTRY</text>
+  <text class="sub" x="288.0" y="379.5">OCI distribution</text>
+  <rect class="green-box" x="384" y="330" width="152" height="70" rx="6"/>
+  <text class="head" x="460.0" y="361.5">BLOB CACHE</text>
+  <text class="sub" x="460.0" y="379.5">Fluxor fs contract</text>
+  <rect class="green-box" x="556" y="330" width="152" height="70" rx="6"/>
+  <text class="head" x="632.0" y="361.5">IMAGE_UNPACK</text>
+  <text class="sub" x="632.0" y="379.5">Fluxor module</text>
+  <path class="wire" d="M288 272 L288 328" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M460 272 L460 328" marker-end="url(#a)"/>
+  <path class="wire" d="M632 272 L632 328" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M536 365 L554 365" marker-end="url(#a)"/>
+  <text class="note" x="460" y="432">The dashed line is the failure path: a resolve, a fetch or an assembly that fails backs off.</text>
+</svg>

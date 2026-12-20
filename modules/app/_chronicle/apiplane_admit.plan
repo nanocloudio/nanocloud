@@ -104,7 +104,7 @@ plan nanocloud.apiplane_admit {
     // nanocloud.io/v1: a Graph is a module subgraph a bare-metal node runs as
     // a Pod (spec.flxa, hex) — stored at /graphs.nanocloud.io/<name>, where the
     // node's workload_effect reads it.
-    // A ZoneSummary is the cell's facts for one zone (zone_summary.plan
+    // A ZoneSummary is the cluster's facts for one zone (zone_summary.plan
     // writes it from /nodes/ and /pods/): get, list and watch only — every
     // write is refused 405 MethodNotAllowed (apiplane.plan `probe`).
     // A Device's claim (`devices/<name>/claim`, a DeviceClaim) is read
@@ -183,11 +183,11 @@ plan nanocloud.apiplane_admit {
       VerifyCall { credential: "", c_cid: r.cid, c_method: r.method, c_key: "/join/" + r.credential,
                    c_resource: "", c_name: "", c_body: "", c_namespace: "",
                    c_verdict: JOIN, c_answer: "", c_watch: 0, ctx: ApiCtx { group: r.group, nonres: "" } };
-    // A managed cell's ENROLLMENT (`POST /apis/nanocloud.io/v1/
-    // managementbindings/<b>/enroll`, spec §9): the bearer credential is the
-    // binding's one-time grant and the body names the cell UID and the
+    // A managed cluster's ENROLLMENT (`POST /apis/nanocloud.io/v1/
+    // managementbindings/<b>/enroll`): the bearer credential is the
+    // binding's one-time grant and the body names the cluster UID and the
     // bootstrap-envelope digest. Not a token, so never verified as one: the
-    // offer the cell made for that binding (management.plan) is keyed by
+    // offer the cluster made for that binding (management.plan) is keyed by
     // exactly the grant, the UID and the digest, and `probe` TAKES that key —
     // any one of the three wrong, or the grant spent, and there is nothing
     // to take (403). A grant or a digest cannot name a key part of its own:

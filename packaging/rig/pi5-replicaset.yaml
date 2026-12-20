@@ -135,7 +135,7 @@ modules:
   # projection (/nodes/ -> /ready-nodes/),
   # the placement (DaemonSets JOIN ready Nodes -> create-if-absent, node-pinned),
   # and the prune (a DaemonSet Pod whose Node is no longer ready). The cross
-  # product is the source's — `join` — as the count was for ReplicaSet.
+  # product is the source's — `join` — as the count is for ReplicaSet.
   # Params compiled from modules/app/_chronicle/daemonset.plan.
   # The observer: whatever the chain materialised under /pods/, logged. Without
   # it the run is silent even on success — the store is in RAM and there is no

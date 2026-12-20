@@ -41,12 +41,8 @@
 # `watch` is checked as its OWN RBAC verb, which is what Kubernetes does — a
 # role granting `list` does not grant it.
 #
-# WHAT THIS GRAPH DOES NOT DO, and why `fluxor-apiserver.yaml` still exists:
-# Swapping this in for the full apiserver before those land would trade a
-# working surface for a cleaner one, which is not a trade worth making.
-#
-# Proven end to end by scripts/apiplane-e2e.sh — 21 cases: discovery, authn,
-# authz, admission, CRUD, and the Kubernetes List/Status envelopes.
+# The path covers discovery, authn, authz, admission, CRUD, and the
+# Kubernetes List/Status envelopes.
 #
 # mTLS: put fluxor's `tls` in front and wire `tls.peer_identity` to
 # `http.peer_identity`. wave then carries the verified peer on the exchange,
@@ -58,7 +54,7 @@
 # The identity is `peer:<fingerprint-hex>`, distinct by construction from a
 # ServiceAccount's `system:serviceaccount:…`: two authentication methods that
 # could produce the same subject string would let a binding written for one
-# silently grant the other. See scripts/apiplane-mtls-e2e.sh.
+# silently grant the other.
 #
 # Probe:
 #   curl -H "Authorization: Bearer <sa-token>" \
@@ -212,10 +208,10 @@ modules:
     audience: "nanocloud"
     issuer: "https://kubernetes.default.svc"
     # The key sets a token may be signed under (up to four): the
-    # ServiceAccount issuer's, which this cell's mint announces at
+    # ServiceAccount issuer's, which this cluster's mint announces at
     # /authn-keys/sa, and /authn-keys/node — where the mint announces when a
     # provisioned issuer holds /authn-keys/sa (the rigs' seeded key), so the
-    # tokens the cell mints itself (TokenRequest, `kubectl create token`)
+    # tokens the cluster mints itself (TokenRequest, `kubectl create token`)
     # verify beside the provisioned issuer's.
     key_paths: "/authn-keys/sa,/authn-keys/node"
 
@@ -238,8 +234,8 @@ modules:
   # The authority-epoch FENCE (apiplane_fence.plan), between `ident` and
   # `rbac`: a managed credential's (a ManagementBinding's, management.plan)
   # write must name its authority epoch (header Nanocloud-Authority-Epoch),
-  # and one behind an epoch the cell has committed is refused 409 — a stale
-  # management writer is stopped by the cell, not only by its own CAS.
+  # and one behind an epoch the cluster has committed is refused 409 — a stale
+  # management writer is stopped by the cluster, not only by its own CAS.
   # `fence` COUNTs the caller's committed epochs newer than the header's
   # (/authority-epochs/<subject>/<epoch>, `count_where`); `fenced` decides
   # and hands `rbac` the record `ident` made.

@@ -1,7 +1,7 @@
 # Chronicle as a workload image: wave's `http` terminating HTTP/1.1 on the
 # node's network through a lane of the Pod's own (its `node_net` wires), and
-# a Chronicle `pipeline` answering every request — the http_bench one-node page
-# (chronicle/examples/http_bench/one_node.yaml), its programs as blob params.
+# a Chronicle `pipeline` answering every request — chronicle's one-node HTTP
+# benchmark page, its programs as blob params.
 #
 # Plain HTTP: a published image carries no key. TLS for a Pod's listener is
 # the node's to certify (a vault-born key and the cluster's authority), which

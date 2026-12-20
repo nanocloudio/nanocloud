@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="540" viewBox="0 0 920 540"
+     role="img" aria-labelledby="t d"
+     font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="t">Trust: two roots, one authority</title>
+  <desc id="d">Top row, left to right. The key vault, a Fluxor contract, holds two keys: the seal key, generated once at install, and nanocloud.ca, born in the vault and kept sealed under the seal key. Two kagi issuers in the cluster's authority sign under nanocloud.ca: certificate_endpoint and token_mint. The certificate endpoint issues the API certificate for the edge's tls, the peer link certificates of store voters and learners, and Device certificates through the nanocloud.io/device signer. The token mint signs ServiceAccount tokens, ES256 JWS. Bottom row, a request: a client presents a certificate or a token; authentication verifies it against the same authority, or a certificate against the node's client CA, shown by a dashed line from the issuers; the fence refuses a managed write under a stale authority epoch; authorisation probes the grant index and runs the escalation check; admission applies defaults and quotas; the request is written to the store's replicated log.</desc>
+  <style>
+    /* Diagram palette. The canvas is transparent, so a diagram sits on the page it is shown on,
+       light or dark. Boxes are opaque, and text inside one is one neutral ink. Captions, labels,
+       frames and lines on the page itself use mid tones that hold at least 3.5:1 against white
+       and against a dark page (#0d1117). Each box's border is a deeper shade of its own fill;
+       colour otherwise lives in fills, lines and marks. */
+
+    /* Text: ink inside a box; a mid tone for captions and labels on the page */
+    .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+    .targets { fill: #1f2328; }
+    .band, .lab, .labr, .note, .tag, .tagl { fill: #737b85; }
+    .band, .lab, .labr { font-size: 11px; letter-spacing: 2.2px; }
+    .band  { text-anchor: middle; }
+    .lab   { text-anchor: start; }
+    .labr  { text-anchor: end; }
+    .name, .corename { font-size: 14px; font-weight: 600; letter-spacing: .5px; text-anchor: middle; }
+    .head, .headl, .headr { font-size: 12.5px; font-weight: 600; }
+    .head  { text-anchor: middle; }
+    .headl { text-anchor: start; }
+    .headr { text-anchor: end; font-weight: 400; }
+    .sub   { font-size: 11.5px; text-anchor: middle; }
+    .note  { font-size: 12px; text-anchor: middle; }
+    .cell  { font-size: 12.5px; text-anchor: middle; }
+    .key, .keyr { font-size: 12px; }
+    .key   { text-anchor: start; }
+    .keyr  { text-anchor: end; }
+    .tag, .tagl { font-size: 11px; }
+    .tag   { text-anchor: middle; }
+    .tagl  { text-anchor: start; }
+    .chip  { font-size: 10.5px; font-weight: 600; letter-spacing: 1px; text-anchor: middle; }
+    .btn, .btnl { font-size: 12.5px; font-weight: 600; text-anchor: middle; }
+    .targets { font-size: 12px; text-anchor: middle; }
+    .mono, .targets { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* Primary: neutrals and the accent */
+    .box   { fill: #ffffff; stroke: #8c959f; }
+    .core  { fill: #b6e3ff; stroke: #0969da; }
+    .frame { fill: none; stroke: #737b85; stroke-width: 1.4; }
+    .plat  { fill: none; stroke: #737b85; stroke-dasharray: 4 3; }
+    .wire  { fill: none; stroke: #6e7781; stroke-width: 1.4; }
+    .live  { fill: none; stroke: #1f6feb; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .fail  { fill: none; stroke: #6e7781; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .rule  { fill: none; stroke: #afb8c1; }
+    .lead  { fill: none; stroke: #afb8c1; }
+    .gut   { fill: #8c959f; }
+    .add   { fill: #eaeef2; }
+    .dot   { fill: #8c959f; }
+    .dotl  { fill: #1f6feb; }
+    .ring  { fill: none; stroke: #6e7781; stroke-width: 1.2; }
+    .arrow { fill: #6e7781; }
+    .arrowl { fill: #1f6feb; }
+
+    /* Secondary: hues for colour-coding categories. -box is a tinted fill with a matching edge;
+       -soft is a paler box that nests inside its -box; -line is a stroke, combined with .wire,
+       .live or .frame; -mark fills dots, gutters and arrowheads. */
+    .teal-box   { fill: #d3f0e9; stroke: #4ac2ae; } .teal-soft   { fill: #f3fbf9; stroke: #4ac2ae; } .teal-line   { stroke: #13897b; } .teal-mark   { fill: #13897b; }
+    .green-box  { fill: #d7f2de; stroke: #4ac26b; } .green-soft  { fill: #f4fbf6; stroke: #4ac26b; } .green-line  { stroke: #1a7f37; } .green-mark  { fill: #1a7f37; }
+    .amber-box  { fill: #fbefc0; stroke: #d4a72c; } .amber-soft  { fill: #fefbec; stroke: #d4a72c; } .amber-line  { stroke: #9a6700; } .amber-mark  { fill: #9a6700; }
+    .orange-box { fill: #fbe4d2; stroke: #fb8f44; } .orange-soft { fill: #fef8f2; stroke: #fb8f44; } .orange-line { stroke: #bc4c00; } .orange-mark { fill: #bc4c00; }
+    .red-box    { fill: #fbdcda; stroke: #ff8182; } .red-soft    { fill: #fef6f5; stroke: #ff8182; } .red-line    { stroke: #cf222e; } .red-mark    { fill: #cf222e; }
+    .pink-box   { fill: #f9dcec; stroke: #ff80c8; } .pink-soft   { fill: #fef6fa; stroke: #ff80c8; } .pink-line   { stroke: #bf3989; } .pink-mark   { fill: #bf3989; }
+    .purple-box { fill: #e9e0fb; stroke: #c297ff; } .purple-soft { fill: #f9f6fe; stroke: #c297ff; } .purple-line { stroke: #8250df; } .purple-mark { fill: #8250df; }
+
+    /* High contrast: darker ink and box edges; fills, and everything on the page, unchanged. */
+    @media (prefers-contrast: more) {
+      .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+      .targets { fill: #000000; }
+      .box, .core,
+      .teal-box, .green-box, .amber-box, .orange-box, .red-box, .pink-box, .purple-box,
+      .teal-soft, .green-soft, .amber-soft, .orange-soft, .red-soft, .pink-soft, .purple-soft { stroke: #24292f; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="as" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowl" d="M0 1 L9 5 L0 9 z"/></marker>
+  </defs>
+  <text class="lab" x="40" y="62">ROOTS</text>
+  <text class="lab" x="330" y="62">THE CLUSTER'S AUTHORITY</text>
+  <text class="lab" x="600" y="62">WHAT IT ISSUES</text>
+  <rect class="green-box" x="40" y="76" width="250" height="228" rx="6"/>
+  <text class="name" x="165" y="104">KEY VAULT</text>
+  <text class="sub" x="165" y="122">Fluxor contract</text>
+  <rect class="green-soft" x="58" y="138" width="214" height="64" rx="6"/>
+  <text class="head" x="165.0" y="166.5">SEAL KEY</text>
+  <text class="sub" x="165.0" y="184.5">generated once at install</text>
+  <rect class="green-soft" x="58" y="222" width="214" height="64" rx="6"/>
+  <text class="head" x="165.0" y="250.5">NANOCLOUD.CA</text>
+  <text class="sub" x="165.0" y="268.5">born here, kept sealed</text>
+  <path class="wire" d="M165 202 L165 222" marker-end="url(#a)"/>
+  <text class="key" x="174" y="216">seals</text>
+  <rect class="core" x="330" y="100" width="220" height="72" rx="6"/>
+  <text class="corename" x="440.0" y="132.5">CERTIFICATE_ENDPOINT</text>
+  <text class="sub" x="440.0" y="150.5">kagi · issues certificates</text>
+  <rect class="core" x="330" y="212" width="220" height="72" rx="6"/>
+  <text class="corename" x="440.0" y="244.5">TOKEN_MINT</text>
+  <text class="sub" x="440.0" y="262.5">kagi · signs tokens</text>
+  <path class="wire" d="M272 248 L330 248" marker-end="url(#a)"/>
+  <path class="wire" d="M272 248 L330 140" marker-end="url(#a)"/>
+  <rect class="box" x="600" y="76" width="280" height="48" rx="6"/>
+  <text class="head" x="740.0" y="96.5">API CERTIFICATE</text>
+  <text class="sub" x="740.0" y="114.5">the edge's tls</text>
+  <rect class="box" x="600" y="136" width="280" height="48" rx="6"/>
+  <text class="head" x="740.0" y="156.5">PEER LINK CERTIFICATES</text>
+  <text class="sub" x="740.0" y="174.5">store voters and learners</text>
+  <rect class="box" x="600" y="196" width="280" height="48" rx="6"/>
+  <text class="head" x="740.0" y="216.5">DEVICE CERTIFICATES</text>
+  <text class="sub" x="740.0" y="234.5">nanocloud.io/device signer</text>
+  <rect class="box" x="600" y="256" width="280" height="48" rx="6"/>
+  <text class="head" x="740.0" y="276.5">SERVICEACCOUNT TOKENS</text>
+  <text class="sub" x="740.0" y="294.5">ES256 JWS</text>
+  <path class="wire" d="M550 136 L600 100" marker-end="url(#a)"/>
+  <path class="wire" d="M550 136 L600 160" marker-end="url(#a)"/>
+  <path class="wire" d="M550 136 L600 220" marker-end="url(#a)"/>
+  <path class="wire" d="M550 248 L600 280" marker-end="url(#a)"/>
+  <text class="lab" x="40" y="366">A REQUEST</text>
+  <path class="rule" d="M40 374 L880 374"/>
+  <rect class="box" x="40" y="400" width="130" height="64" rx="6"/>
+  <text class="name" x="105.0" y="428.5">CLIENT</text>
+  <text class="sub" x="105.0" y="446.5">certificate or token</text>
+  <rect class="purple-box" x="188" y="400" width="140" height="64" rx="6"/>
+  <text class="name" x="258.0" y="428.5">AUTHENTICATE</text>
+  <text class="sub" x="258.0" y="446.5">chain or signature</text>
+  <rect class="purple-box" x="346" y="400" width="116" height="64" rx="6"/>
+  <text class="name" x="404.0" y="428.5">FENCE</text>
+  <text class="sub" x="404.0" y="446.5">authority epoch</text>
+  <rect class="purple-box" x="480" y="400" width="132" height="64" rx="6"/>
+  <text class="name" x="546.0" y="420.0">AUTHORISE</text>
+  <text class="sub" x="546.0" y="438.0">grant index</text>
+  <text class="sub" x="546.0" y="454.0">escalation check</text>
+  <rect class="purple-box" x="630" y="400" width="116" height="64" rx="6"/>
+  <text class="name" x="688.0" y="428.5">ADMIT</text>
+  <text class="sub" x="688.0" y="446.5">defaults · quotas</text>
+  <rect class="teal-box" x="764" y="400" width="116" height="64" rx="6"/>
+  <text class="name" x="822.0" y="428.5">STORE</text>
+  <text class="sub" x="822.0" y="446.5">replicated log</text>
+  <path class="wire" d="M170 432 L188 432" marker-end="url(#a)"/>
+  <path class="wire" d="M328 432 L346 432" marker-end="url(#a)"/>
+  <path class="wire" d="M462 432 L480 432" marker-end="url(#a)"/>
+  <path class="wire" d="M612 432 L630 432" marker-end="url(#a)"/>
+  <path class="wire" d="M746 432 L764 432" marker-end="url(#a)"/>
+  <path class="live" d="M440 284 L270 398" marker-end="url(#al)"/>
+  <text class="tagl" x="372" y="344">verified against the authority or the client CA</text>
+  <rect class="green-box" x="40" y="504" width="22" height="16" rx="4"/>
+  <text class="tagl" x="70" y="516">Fluxor contract</text>
+  <rect class="core" x="191.0" y="504" width="22" height="16" rx="4"/>
+  <text class="tagl" x="221.0" y="516">the cluster's authority</text>
+  <rect class="box" x="391.6" y="504" width="22" height="16" rx="4"/>
+  <text class="tagl" x="421.6" y="516">credential or client</text>
+  <rect class="purple-box" x="573.6" y="504" width="22" height="16" rx="4"/>
+  <text class="tagl" x="603.6" y="516">Chronicle program</text>
+  <rect class="teal-box" x="737.0" y="504" width="22" height="16" rx="4"/>
+  <text class="tagl" x="767.0" y="516">store</text>
+</svg>

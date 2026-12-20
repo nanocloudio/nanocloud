@@ -3,8 +3,8 @@
 # scripts/metal-plane-e2e.sh (the control plane AND the kubelet's graph-pod
 # slice in ONE graph over ONE node-scoped lattice store) runs with the store
 # provider's TEST-ONLY fault knob on: `fault_read_eagain_every: N`
-# (kv_state_worker_store, lattice docs/architecture/limit_register.md
-# "Test-only fault injection") makes one store step in N busy: every read in
+# (kv_state_worker_store; lattice's limit register, "Test-only fault
+# injection") makes one store step in N busy: every read in
 # it — GET, HEAD, RANGE_GET, LIST, CHANGES, an initial-listing SUBSCRIBE, by
 # any module — answers RETRY with nothing moved, as the Pi 5's store answers
 # while its device is taken by a write.

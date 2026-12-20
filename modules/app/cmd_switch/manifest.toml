@@ -8,8 +8,8 @@ hardware_targets = ["rp2350", "bcm2712", "linux"]
 # It answers each command as it arrives and keeps no timer.
 timer_class = "agnostic"
 
-# The example application of Acorn `docs/design/device-provisioning.md`
-# ("The customer's graph"), behind the `nanocloud_device` stack's exports:
+# The example customer application of the device stack
+# (docs/architecture/devices.md), behind the `nanocloud_device` stack's exports:
 #
 #   dev.received ─▶ cmd     state ─▶ dev.publish     led ─▶ cyw43.led
 #
@@ -20,8 +20,9 @@ timer_class = "agnostic"
 # Every command, a repeated one too, is answered on `state` with a publish
 # frame `[topic_len:u8][topic][payload]` whose topic is `topic` (relative:
 # mqtt_client puts the board's provisioned prefix in front) and whose
-# payload is `on` or `off`. The broker keeps no state for it unless the
-# publish is retained, which mqtt_client's frame cannot yet ask for.
+# payload is `on` or `off`. The frame cannot ask for retain; the device
+# stack's `mqtt` instance sets `publish_retain`, so the broker keeps the
+# latest state for a subscriber that arrives later.
 #
 # `led` (optional) carries the FMP `on`/`off` messages the cyw43 driver's
 # `led` port takes (the Pico 2 W's LED is on the radio's GPIO 0). Unwired —

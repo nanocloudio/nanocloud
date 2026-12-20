@@ -280,7 +280,7 @@ plan nanocloud.podreport {
     // tenant may never hold. Nothing about the image is broken and no fetch
     // can mend it — the image would have to be built with other grants — so
     // this is a config error and it is said once, not retried as a cache
-    // fault. It used to land on CorruptImageLayer and re-pull every layer.
+    // fault. As CorruptImageLayer it would re-pull every layer, forever.
     when r.phase == "Restarting" && r.code == "-13" ->
       pr.St { cid: r.seq, op: PUT, key: "podstatus/", k2: r.key,
                v1: "phase=", v2: "Pending", v3: ";pod=", v4: r.pod,

@@ -13,7 +13,7 @@
 //!       from: ../../modules/app/_chronicle/kube.rd
 //! ```
 //!
-//! Chronicle defines the `rd` opcodes (its `rd_core.rs` and `vm_core.rs`) and
+//! Chronicle defines the `rd` opcodes and
 //! no text syntax for them; this is nanocloud's, one statement per opcode:
 //!
 //! ```text

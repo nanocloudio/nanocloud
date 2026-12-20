@@ -8,11 +8,10 @@ hardware_targets = ["rp2350", "bcm2712", "linux"]
 # Attempts, backoff and the ten-minute retry read the wall clock.
 timer_class = "wall_clock"
 
-# The board side of nanocloud `docs/design/devices.md` (the API) and Acorn
-# `docs/design/device-provisioning.md`, "Enrollment on the board" (the
-# sequence). Sits between a client `tls` instance whose identity is in the
+# The board side of device adoption (docs/architecture/devices.md: the API
+# and the sequence). Sits between a client `tls` instance whose identity is in the
 # vault (`identity_label`, `identity_request: csr`) and a second client
-# `tls` instance that reaches the cell API:
+# `tls` instance that reaches the cluster's API:
 #
 #   tls_mqtt.identity_req ─▶ csr        cert ─▶ tls_mqtt.identity_cert
 #   tls_api.clear_out     ─▶ net_in     net_out ─▶ tls_api.clear_in

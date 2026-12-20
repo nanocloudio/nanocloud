@@ -21,7 +21,7 @@ hardware_targets = ["bcm2712", "linux"]
 #             InternalIP (status.addresses).
 #   HOLD      the addresses of LoadBalancer Services
 #             (svc_alloc's pool, `/lb-addr/<ns>/<name>` = `ip=…`, the
-#             record the cell writes before their status), each
+#             record the cluster writes before their status), each
 #             answered by ONE node: the node holding its claim
 #             `/net-hold/<address as u32>` (created under ABSENT, value
 #             `node=<name>`) arms it, every other node fences it. A node
@@ -101,7 +101,7 @@ content_type = "OctetStream"
 
 # An address controller on this node — any module that moves the node's
 # load-balancer addresses between nodes (optional, both wired or neither):
-# Fluxor's `addr_ctl` contract (contracts/net/identity.rs) — ADDR_ADD
+# Fluxor's `addr_ctl` contract — ADDR_ADD
 # (disarmed), ADDR_ARM and ADDR_FENCE under the install token node_routes
 # mints, ADDR_DEL — realised over the HOLD table, answered on `addr_evt`
 # (MSG_ADDR_ADDED/ARMED/FENCED/REFUSED; a fence's cutoff is the hand-off to

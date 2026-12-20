@@ -6,7 +6,7 @@ timer_class = "agnostic"
 #
 # The API's WRITER, as store_big is, but the document semantics are not
 # here: a create, replace, patch, apply or delete leaves on `doc_out` as ONE
-# MSG_JSON_DOC_REQUEST (lattice's `doc_json.rs`) to `doc_json_dialect`, whose
+# MSG_JSON_DOC_REQUEST (lattice's JSON document wire) to `doc_json_dialect`, whose
 # schema says what Kubernetes stamps, keeps, guards, owns and merges, and
 # whose executor writes the object as JSON at its own key (`codec=path`) —
 # the key every other connector reads. The answer (`doc_in`) becomes the

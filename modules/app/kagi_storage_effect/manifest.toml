@@ -6,8 +6,8 @@ entry = "mod.rs"
 edition = "2021"
 hardware_targets = ["bcm2712", "linux"]
 
-# The encrypted-volume pipelines' control-plane effector for Kagi (docs/design/
-# encrypted-volumes.md). It decides nothing: each key effect becomes Kagi
+# The encrypted-volume pipelines' control-plane effector for Kagi
+# (docs/architecture/volumes.md). It decides nothing: each key effect becomes Kagi
 # storage-key requests (`_shared/kagi_storage_ops.rs`, over kagi-common's own
 # codecs), and Kagi's decision becomes the outcome the pipeline maps.
 #

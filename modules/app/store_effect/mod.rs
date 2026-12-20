@@ -896,7 +896,7 @@ fn reply_projected_from(
             // same rule store_source applies, so a projection reads the same
             // bytes on the way back that it read on the way in. `j_path`
             // reads scalars and would hand back a subtree cut at its first
-            // comma: `{"replicas":5` — which is what a rollout archived once.
+            // comma: `{"replicas":5` — which a rollout would then archive.
             // `a[k=v].b` SELECTS (and `a[].b` collects) as store_source's
             // `paths` do (`_shared/jsonq.rs`), the modifier applied to the
             // element: a Pod read for its readiness asks for

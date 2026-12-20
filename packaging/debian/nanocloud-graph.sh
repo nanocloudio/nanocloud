@@ -64,7 +64,7 @@
 #                         API accepts beside bearer tokens, a DER bundle
 #                         (default: /etc/nanocloud.io/certs/client-ca.der
 #                         when present): a management plane's, whose
-#                         customers reach this cell with kubectl directly
+#                         customers reach this cluster with kubectl directly
 #
 # Under `authority` a control plane also holds no API key: its API's TLS
 # key is born in the vault too and certified by the same authority, and
@@ -103,8 +103,8 @@
 #                         (10.96.0.0/16) — what a Pod's resolv.conf names
 #                         (default: 10.96.0.10; empty: no Service, Pods name
 #                         the control plane's address)
-#   NANOCLOUD_DEVICE_ADDRESS  where a customer's Devices reach this cell
-#                         (docs/design/devices.md): the API a board enrolls
+#   NANOCLOUD_DEVICE_ADDRESS  where a customer's Devices reach this cluster
+#                         (docs/architecture/devices.md): the API a board enrolls
 #                         at, `<it>:<the API's port>` (device_pki
 #                         `enroll_authority`), and — when this node runs
 #                         Pods — the namespaces' MQTT brokers (device_broker
@@ -321,7 +321,7 @@ case "$SOURCE" in
         ;;
 esac
 
-# Where a customer's Devices reach this cell: the API's endpoint in their
+# Where a customer's Devices reach this cluster: the API's endpoint in their
 # claim, and the node their namespaces' brokers run on and its address.
 DEVICE_ADDRESS="${NANOCLOUD_DEVICE_ADDRESS-$NODE_ADDRESS}"
 case "$DEVICE_ADDRESS" in

@@ -93,7 +93,7 @@ struct State {
 fluxor_rt::define_params! {
     State;
 
-    // The cell API, `host[:port]` (443 when it names none): a literal, or
+    // The cluster's API, `host[:port]` (443 when it names none): a literal, or
     // a name the network provider resolves. The name the API's certificate
     // must carry is the tls instance's `verify_hostname`.
     1, authority, str, 0

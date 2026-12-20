@@ -48,7 +48,7 @@ const MAX_AUD: usize = 128;
 const MAX_ISS: usize = 128;
 const MAX_KEY_PATH: usize = 128;
 /// How many key sets one verifier trusts (`key_paths`), and how many issuers
-/// (`issuer`): a cell's own ServiceAccount issuer and the key it mints with,
+/// (`issuer`): the cluster's own ServiceAccount issuer and the key it mints with,
 /// and room for a provisioned one or two beside them.
 const MAX_KEY_PATHS: usize = 4;
 const MAX_ISSUERS: usize = 4;
@@ -79,7 +79,7 @@ const KEY_REFRESH_STEPS: u32 = 1024;
 const NO_ANSWER: i64 = 255;
 
 // The control-plane store, via the standard fluxor storage contracts:
-// storage.object (0x14) keyed bytes, storage.namespace (0x13) prefix LIST.
+// storage.object keyed bytes, storage.namespace prefix LIST.
 // Named here because `_shared/store.rs` is an `include!` fragment and takes
 // its opcodes from whoever mounts it.
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;

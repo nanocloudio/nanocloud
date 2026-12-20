@@ -29,8 +29,8 @@ modules:
     # segment and store run) is walked past the provider's scan budget
     # on every open — RETRY forever, the store never serving
     # (2026-10-10, after ~30k log entries). Truncate it to one cluster.
-    # Gated on the volume id (pi5-a's NVMe: `vol=2F97-3681`, since its
-    # reformat; it was AD8B-FACC); a different disk refuses, by design, and
+    # Gated on the volume id (pi5-a's NVMe: `vol=2F97-3681`); a different
+    # disk refuses, by design, and
     # fs_clean then reports `last_rc=-19`. A reformat draws a new id: read
     # it from fat32's `hb … vol=` line and update it here.
     expect_volume_id: 798439041

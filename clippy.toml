@@ -1,4 +1,5 @@
-# Project-shared clippy configuration. Per standards/lints.md §6, this file
+# Project-shared clippy configuration
+# (https://github.com/nanocloudio/.github/blob/master/standards/build/lints.md#lint-clippy-toml). This file
 # holds lints that take *config values* (paths, thresholds), not levels —
 # levels live in the build flags `fluxor ci` passes to clippy-driver, since
 # nanocloud has no cargo crate to carry a [workspace.lints] table.

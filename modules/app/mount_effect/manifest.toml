@@ -8,8 +8,8 @@ edition = "2021"
 # (`host_mount`, served by `linux_volume`), which only a Linux node graph carries.
 hardware_targets = ["linux"]
 
-# The privileged mount actuator of `volume_claim.plan` (docs/design/
-# encrypted-volumes.md, "The mount effect"). It decides nothing: the chain's
+# The privileged mount actuator of `volume_claim.plan`
+# (docs/architecture/volumes.md). It decides nothing: the chain's
 # `done` decision maps what it answers to a typed outcome.
 #
 # MOUNT (50): dev, fs, mkfs ("1" or "").

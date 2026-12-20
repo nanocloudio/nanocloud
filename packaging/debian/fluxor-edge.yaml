@@ -2,9 +2,8 @@
 # anchor. External HTTPS terminates at `tls` (transport.anchor.stream.secure)
 # and reaches the `http` proxy anchor (transport.anchor.stream) in cleartext.
 #
-# The proxy RELAY is now live: the http module dials
-# the matched backend and streams the request/response through — not just a
-# route table. Routes are programmed dynamically:
+# The proxy relays: the http module dials the matched backend and streams
+# the request/response through. Routes are programmed dynamically:
 # `routes_prefix` points the http table_consumer at /dataplane/edge/, which
 # the route compiler (fluxor-route-compiler.yaml) populates from validated Routes.
 # Backend hops are cleartext within the host/cluster segment in v1;
@@ -62,7 +61,7 @@ modules:
     # built, where http drives linux_net directly. `listeners_prefix` stays
     # unset here, leaving the subsystem inert. A
     # CLEARTEXT edge sets `listeners_prefix: "/dataplane/edge-listeners/"`
-    # and mid-life-binds pooled ports directly (see the dynamic-listener e2e).
+    # and mid-life-binds pooled ports directly.
     # listeners_prefix: "/dataplane/edge-listeners/"
     routes:
       - path: "/healthz"

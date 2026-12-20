@@ -17,7 +17,7 @@ hardware_targets = ["bcm2712", "linux"]
 #       `/lb-addr/<ns>/<name>` = `ip=<a.b.c.d>` — what the proxy and node_routes
 #       read — and said in its `status.loadBalancer` as
 #       `{"ingress":[{"ip":"<a.b.c.d>"}]}` (`{}` while it has none): the
-#       cell is its own load balancer, as k3s's ServiceLB is. A Service
+#       cluster is its own load balancer, as k3s's ServiceLB is. A Service
 #       whose status already names an address (a cluster from before) has
 #       it recorded and claimed rather than replaced. Without a pool the
 #       Service stays pending, as it does upstream with no load-balancer
@@ -29,7 +29,7 @@ hardware_targets = ["bcm2712", "linux"]
 #       controller, which watches Services through the API, allocates an
 #       address itself and writes `status.loadBalancer` through the
 #       `/status` subresource — upstream's `spec.loadBalancerClass` hook
-#       (README, "Services and the network": External load balancers)
+#       (docs/architecture/networking.md)
 #
 # Uniqueness is the store's: a port is held by the key
 # `/ipam/nodeport/<port>`, an address by `/ipam/lb/<address as u32>` (and,

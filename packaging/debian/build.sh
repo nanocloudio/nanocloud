@@ -34,7 +34,7 @@ mkdir -p "${DEBIAN_DIR}"
 
 # ── fluxor CLI (sibling checkout — bootstrap-only) + synced-tree artefacts ──
 # The runtime binary and the foundation fmods come from THIS project's tree,
-# materialised by `fluxor sync` (standards/fluxor-modules.md) — never
+# materialised by `fluxor sync` — never
 # from the fluxor checkout or ~/.fluxor/registry. The checkout is still the
 # source of the CLI binary and the project scaffolding (fluxor.toml, stacks,
 # targets, module manifests) staged below.

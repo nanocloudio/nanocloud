@@ -8,8 +8,8 @@ edition = "2021"
 # provider (`host_mount`, served by `linux_volume`), which only a Linux node graph carries.
 hardware_targets = ["linux"]
 
-# The node half of the encrypted-volume pipelines (docs/design/
-# encrypted-volumes.md). It decides nothing: each effect is run on this node
+# The node half of the encrypted-volume pipelines
+# (docs/architecture/volumes.md). It decides nothing: each effect is run on this node
 # and its raw outcome answered for the pipeline to map.
 #
 # GRAPH_START stages the volume's subgraph (`_shared/volume_graph.rs`: tls,

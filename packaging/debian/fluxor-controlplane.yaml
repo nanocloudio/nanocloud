@@ -187,13 +187,13 @@ modules:
     # asked of certificate_endpoint).
     enroll_authority: "__DEVICE_ENROLL_AUTHORITY__"
     enroll_server_name: "kubernetes.default.svc.cluster.local"
-    # The cell's bounds on a Device's spec.certificate.lifetime: an hour to
+    # The cluster's bounds on a Device's spec.certificate.lifetime: an hour to
     # 90 days. The authority clamps again by its own (certificate_endpoint).
     min_lifetime_s: 3600
     max_lifetime_s: 7776000
   # A namespace's MQTT broker for its customer Devices (modules/app/
   # device_broker): a port from `broker_ports`, a server certificate from
-  # the cell CA (certificate_endpoint, below), and
+  # the cluster CA (certificate_endpoint, below), and
   # quantum-tenant-broker as a graph pod in `broker_namespace`; recorded at
   # /device-brokers/<ns>, which device_pki reads. `broker_host` (the address
   # boards dial) and `broker_node` (the node it is, where the brokers' Pods
@@ -215,10 +215,10 @@ modules:
     audience: "nanocloud"
     issuer: "https://kubernetes.default.svc"
     # The key sets a token may be signed under (up to four): the
-    # ServiceAccount issuer's, which this cell's mint announces at
+    # ServiceAccount issuer's, which this cluster's mint announces at
     # /authn-keys/sa, and /authn-keys/node — where the mint announces when a
     # provisioned issuer holds /authn-keys/sa (the rigs' seeded key), so the
-    # tokens the cell mints itself (TokenRequest, `kubectl create token`)
+    # tokens the cluster mints itself (TokenRequest, `kubectl create token`)
     # verify beside the provisioned issuer's.
     key_paths: "/authn-keys/sa,/authn-keys/node"
   - name: token_verify
@@ -239,8 +239,8 @@ modules:
   # The authority-epoch FENCE (apiplane_fence.plan), between `ident` and
   # `rbac`: a managed credential's (a ManagementBinding's, management.plan)
   # write must name its authority epoch (header Nanocloud-Authority-Epoch),
-  # and one behind an epoch the cell has committed is refused 409 — a stale
-  # management writer is stopped by the cell, not only by its own CAS.
+  # and one behind an epoch the cluster has committed is refused 409 — a stale
+  # management writer is stopped by the cluster, not only by its own CAS.
   # `fence` COUNTs the caller's committed epochs newer than the header's
   # (/authority-epochs/<subject>/<epoch>, `count_where`); `fenced` decides
   # and hands `rbac` the record `ident` made.
@@ -654,7 +654,7 @@ modules:
   # Client certs must be CA-issued with EKU clientAuth; the wired
   # peer_identity below carries the accepted leaf's identity to `http`,
   # where an RBAC (Cluster)RoleBinding with a User subject `peer:<hex>` grants
-  # it. See scripts/kubectl-client-cert-e2e.sh for the whole shape end to end. Certs are provisioned by the package (postinst generates
+  # it. Certs are provisioned by the package (postinst generates
   # a self-signed node cert if absent) — or, under NANOCLOUD_PEER_TRUST=
   # authority, none is: the key is born in this node's vault and certified by
   # its own authority (node_pki), which also mints the operator's join
@@ -1801,7 +1801,7 @@ __API_IDENTITY__
   # projection (/nodes/ -> /ready-nodes/),
   # the placement (DaemonSets JOIN ready Nodes -> create-if-absent, node-pinned),
   # and the prune (a DaemonSet Pod whose Node is no longer ready). The cross
-  # product is the source's — `join` — as the count was for ReplicaSet.
+  # product is the source's — `join` — as the count is for ReplicaSet.
   # Params compiled from modules/app/_chronicle/daemonset.plan.
   # Node leases (modules/app/_chronicle/node_lease.plan): each node renews
   # its own /nodes/<name>; the plane notes when it last saw each change, by
@@ -2984,8 +2984,8 @@ __API_IDENTITY__
       from: ../../modules/app/_chronicle/hpa.plan
       params: { pipeline: ap, param: plan }
     key_prefix: "/deployments.apps/"
-  # ManagementBinding (management.plan): what a managed cell derives from
-  # the record of one management plane (spec §9) — the Namespace
+  # ManagementBinding (management.plan): what a managed cluster derives from
+  # the record of one management plane — the Namespace
   # nanocloud-management, the plane's ServiceAccount, its ClusterRole (its
   # own rules + spec.rules, spliced) and ClusterRoleBinding, the committed
   # authority epoch the fence counts, and the enrollment offer, made once per
@@ -2994,7 +2994,7 @@ __API_IDENTITY__
   # no longer states is claimed, spent (mb_wd_*, management_sweep.plan). A
   # gone binding's ClusterRoleBinding, ClusterRole and ServiceAccount are
   # collected (mb_gc_*, mb_gcr_*, mb_gcs_*), revoking the plane's grants;
-  # its committed epochs and spent offers stay (docs/design/managed-cells.md).
+  # its committed epochs and spent offers stay (docs/architecture/management.md).
   - name: mb_src
     type: store_source
     prefix: "/managementbindings.nanocloud.io/"

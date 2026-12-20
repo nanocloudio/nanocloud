@@ -31,7 +31,7 @@
 #      certificate's notAfter and when it was last seen, the token is gone
 #      from the plane, and the claim provisions the same board without it;
 #   7. a certificate is asked for the Device's `spec.certificate.lifetime`
-#      (24h by default), clamped by the cell, and the status reports what the
+#      (24h by default), clamped by the cluster, and the status reports what the
 #      certificate it got lasts;
 #   8. the enrolled key re-enrolls with no token and no certificate (201),
 #      and the Device's lastSeen follows —
@@ -51,7 +51,7 @@
 #      (`verify_peer: 2`) — and once that certificate has REALLY expired, the
 #      handshake refuses it and the device re-enrolls by its key alone.
 #
-# For 12 the cell's and the authority's floors are lowered in this graph
+# For 12 the cluster's and the authority's floors are lowered in this graph
 # (device_pki and certificate_endpoint `min_lifetime_s: 60`) so a 90 s
 # certificate can expire while the test waits; the shipped floor is an hour.
 #
@@ -171,7 +171,7 @@ claim_of() { echo "/apis/nanocloud.io/v1/namespaces/$1/devices/$2/claim"; }
 
 # broker <ns> <phase> [authority]: the namespace's broker record, as
 # device_broker writes it, through the store's RESP edge. Its CA is the
-# cell's (the broker is certified under it).
+# cluster's (the broker is certified under it).
 broker() {
   python3 - "$2" "$D/ca.pem" "${3-127.0.0.1:18831}" >"$D/broker.json" <<'PY'
 import json, sys

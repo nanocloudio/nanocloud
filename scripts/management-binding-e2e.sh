@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Live E2E: managed-cell enrollment and authority-epoch admission (spec §9) —
-# a management plane enrolls with a cell through the cell's API, and a stale
-# management writer is stopped by the cell.
+# Live E2E: managed-cluster enrollment and authority-epoch admission
+# (docs/architecture/management.md) — a management plane enrolls with a
+# cluster through the cluster's API, and a stale management writer is
+# stopped by the cluster.
 #
-# The control plane as packaged. The cell's administrator records ONE
-# management plane — a ManagementBinding: the cell UID and bootstrap-envelope
+# The control plane as packaged. The cluster's administrator records ONE
+# management plane — a ManagementBinding: the cluster UID and bootstrap-envelope
 # digest the plane must prove, its one-time grant, the authority epoch the
 # envelope carries (3), its public identity, its rules (ConfigMaps) — and the
-# cell derives the rest (management.plan). Then, as the management plane:
-#   1. the offer is made: wrong grant, wrong cell UID, wrong digest -> 403,
+# cluster derives the rest (management.plan). Then, as the management plane:
+#   1. the offer is made: wrong grant, wrong cluster UID, wrong digest -> 403,
 #      the offer untouched; the right three -> 201, a TokenRequest for
 #      nanocloud-management/parent;
 #   2. the grant is spent: the same three again -> 403, and so is another
-#      cell UID; the offer stays, as its claim (spent, never made again);
+#      cluster UID; the offer stays, as its claim (spent, never made again);
 #   3. the credential works under its rules: it reads its own binding, and a
 #      ConfigMap write naming epoch 3 is created; one outside its rules (a
 #      Secret) is 403;

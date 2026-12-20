@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Live E2E: LoadBalancer Services through the API of the SHIPPED control
-# plane, its pool set (NANOCLOUD_LB_POOL) — the cell as its own load
+# plane, its pool set (NANOCLOUD_LB_POOL) — the cluster as its own load
 # balancer, and the external load-balancer hook (`spec.loadBalancerClass`).
 #
 #   - a LoadBalancer Service of NO class is given an address of the pool
 #     (/lb-addr/<ns>/<svc>) and its status.loadBalancer names it (svc_alloc);
 #   - a LoadBalancer Service of class `example.com/external-lb` is given node
-#     ports and nothing else: no address of the pool, no status from the cell;
+#     ports and nothing else: no address of the pool, no status from the cluster;
 #   - its controller — this test, an ordinary API client — writes its
-#     status through the Service's `/status` subresource; the cell leaves it
+#     status through the Service's `/status` subresource; the cluster leaves it
 #     as written, the classless Service's own status unchanged beside it;
 #   - a status write through `/status` changes status only (a spec in it is
 #     ignored), and a write of the Service itself keeps the status it carries.
@@ -164,7 +164,7 @@ for name, cls in (("own", None), ("ext", "example.com/external-lb")):
     c in (200, 201) or fail(f"create {name}: {c} {str(b)[:300]}")
 ok("POST services own (no class) and ext (loadBalancerClass example.com/external-lb)")
 
-# The cell is own's load balancer: an address of the pool, said in its status.
+# The cluster is the load balancer of `own`: an address of the pool, said in its status.
 def own_ready():
     o = get("own")
     ip = ((ingress(o) or {}).get("ingress") or [{}])[0].get("ip")
@@ -175,7 +175,7 @@ own_ip = ingress(own)["ingress"][0]["ip"]
 own_ip.startswith("10.250.0.") or fail(f"own's address is not of the pool: {own_ip}")
 ok(f"own: nodePort {nodeport(own)}, /lb-addr/default/own = ip={own_ip}, status.loadBalancer.ingress[0].ip {own_ip}")
 
-# ext: node ports, and nothing else from the cell.
+# ext: node ports, and nothing else from the cluster.
 until("ext given a node port", lambda: bool(nodeport(get("ext"))) or get("ext"))
 time.sleep(4)
 ext = get("ext")

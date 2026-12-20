@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="700" viewBox="0 0 920 700"
+     role="img" aria-labelledby="t d"
+     font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="t">Encrypted volume lifecycle</title>
+  <desc id="d">At the top, the store holds one record per claim for each lifecycle: provision, attachment, key and claim records. Below it, five lifecycle stages, carried by Chronicle programs, run in order: provision (LOAM_CREATE, KAGI_CREATE, VAULT_SPLIT, KAGI_GRANT and PV_BIND), attach (LEASE_ACQUIRE, GRAPH_START, KAGI_RELEASE, NBD_START and the mount), renew (LEASE_RENEW and KAGI_RENEW, 20 s and 60 s ahead of expiry; a lapse forces teardown), detach (unmount and FLUSH, NBD_STOP, GRAPH_DESTROY, LEASE_RELEASE) and erase (CB_ERASE during detach, KAGI_ERASE, LOAM_DELETE, VOLUME_FORGET). Each stage has a two-headed line to the store: the write-ahead step and the recorded outcome. Two two-headed lines labelled typed effect and typed outcome run from the stages down to two dashed frames. The control plane frame holds three connectors: volume_relay on the plane side, serving /volume-asks/ and sending node effects to /~node/&lt;node&gt;/volume-ops/; kagi_storage_effect, for kagi's policy verbs and the key split in the vault; and loam_effect, for volume create, snapshot, restore and delete. The Linux node frame holds volume_relay on the node side, serving /volume-ops/ and sending kagi effects to /volume-asks/; volume_host, which holds the instance, the share set and the NBD device, with a line down to the volume subgraph of loam_volume, crypt_block and nbd_serve, the subject of the diagram; and mount_effect, for fsck, mkfs and mount, with a line down to the Linux volume provider, linux_volume, a Fluxor provider serving host_mount, NBD devices and mounts. The subgraph has a line to linux_volume labelled NBD. A two-headed line labelled store joins the two relays. A caption says attach, renewal and detach run on the node that holds the claim, and the rest on the control plane. A key along the bottom names the box styles: store, lifecycle stage, nanocloud module, volume subgraph and Fluxor provider.</desc>
+  <style>
+    /* Diagram palette. The canvas is transparent, so a diagram sits on the page it is shown on,
+       light or dark. Boxes are opaque, and text inside one is one neutral ink. Captions, labels,
+       frames and lines on the page itself use mid tones that hold at least 3.5:1 against white
+       and against a dark page (#0d1117). Each box's border is a deeper shade of its own fill;
+       colour otherwise lives in fills, lines and marks. */
+
+    /* Text: ink inside a box; a mid tone for captions and labels on the page */
+    .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+    .targets { fill: #1f2328; }
+    .band, .lab, .labr, .note, .tag, .tagl { fill: #737b85; }
+    .band, .lab, .labr { font-size: 11px; letter-spacing: 2.2px; }
+    .band  { text-anchor: middle; }
+    .lab   { text-anchor: start; }
+    .labr  { text-anchor: end; }
+    .name, .corename { font-size: 14px; font-weight: 600; letter-spacing: .5px; text-anchor: middle; }
+    .head, .headl, .headr { font-size: 12.5px; font-weight: 600; }
+    .head  { text-anchor: middle; }
+    .headl { text-anchor: start; }
+    .headr { text-anchor: end; font-weight: 400; }
+    .sub   { font-size: 11.5px; text-anchor: middle; }
+    .note  { font-size: 12px; text-anchor: middle; }
+    .cell  { font-size: 12.5px; text-anchor: middle; }
+    .key, .keyr { font-size: 12px; }
+    .key   { text-anchor: start; }
+    .keyr  { text-anchor: end; }
+    .tag, .tagl { font-size: 11px; }
+    .tag   { text-anchor: middle; }
+    .tagl  { text-anchor: start; }
+    .chip  { font-size: 10.5px; font-weight: 600; letter-spacing: 1px; text-anchor: middle; }
+    .btn, .btnl { font-size: 12.5px; font-weight: 600; text-anchor: middle; }
+    .targets { font-size: 12px; text-anchor: middle; }
+    .mono, .targets { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* Primary: neutrals and the accent */
+    .box   { fill: #ffffff; stroke: #8c959f; }
+    .core  { fill: #b6e3ff; stroke: #0969da; }
+    .frame { fill: none; stroke: #737b85; stroke-width: 1.4; }
+    .plat  { fill: none; stroke: #737b85; stroke-dasharray: 4 3; }
+    .wire  { fill: none; stroke: #6e7781; stroke-width: 1.4; }
+    .live  { fill: none; stroke: #1f6feb; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .fail  { fill: none; stroke: #6e7781; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .rule  { fill: none; stroke: #afb8c1; }
+    .lead  { fill: none; stroke: #afb8c1; }
+    .gut   { fill: #8c959f; }
+    .add   { fill: #eaeef2; }
+    .dot   { fill: #8c959f; }
+    .dotl  { fill: #1f6feb; }
+    .ring  { fill: none; stroke: #6e7781; stroke-width: 1.2; }
+    .arrow { fill: #6e7781; }
+    .arrowl { fill: #1f6feb; }
+
+    /* Secondary: hues for colour-coding categories. -box is a tinted fill with a matching edge;
+       -soft is a paler box that nests inside its -box; -line is a stroke, combined with .wire,
+       .live or .frame; -mark fills dots, gutters and arrowheads. */
+    .teal-box   { fill: #d3f0e9; stroke: #4ac2ae; } .teal-soft   { fill: #f3fbf9; stroke: #4ac2ae; } .teal-line   { stroke: #13897b; } .teal-mark   { fill: #13897b; }
+    .green-box  { fill: #d7f2de; stroke: #4ac26b; } .green-soft  { fill: #f4fbf6; stroke: #4ac26b; } .green-line  { stroke: #1a7f37; } .green-mark  { fill: #1a7f37; }
+    .amber-box  { fill: #fbefc0; stroke: #d4a72c; } .amber-soft  { fill: #fefbec; stroke: #d4a72c; } .amber-line  { stroke: #9a6700; } .amber-mark  { fill: #9a6700; }
+    .orange-box { fill: #fbe4d2; stroke: #fb8f44; } .orange-soft { fill: #fef8f2; stroke: #fb8f44; } .orange-line { stroke: #bc4c00; } .orange-mark { fill: #bc4c00; }
+    .red-box    { fill: #fbdcda; stroke: #ff8182; } .red-soft    { fill: #fef6f5; stroke: #ff8182; } .red-line    { stroke: #cf222e; } .red-mark    { fill: #cf222e; }
+    .pink-box   { fill: #f9dcec; stroke: #ff80c8; } .pink-soft   { fill: #fef6fa; stroke: #ff80c8; } .pink-line   { stroke: #bf3989; } .pink-mark   { fill: #bf3989; }
+    .purple-box { fill: #e9e0fb; stroke: #c297ff; } .purple-soft { fill: #f9f6fe; stroke: #c297ff; } .purple-line { stroke: #8250df; } .purple-mark { fill: #8250df; }
+
+    /* High contrast: darker ink and box edges; fills, and everything on the page, unchanged. */
+    @media (prefers-contrast: more) {
+      .name, .corename, .head, .headl, .headr, .sub, .cell, .key, .keyr, .chip, .btn, .btnl,
+      .targets { fill: #000000; }
+      .box, .core,
+      .teal-box, .green-box, .amber-box, .orange-box, .red-box, .pink-box, .purple-box,
+      .teal-soft, .green-soft, .amber-soft, .orange-soft, .red-soft, .pink-soft, .purple-soft { stroke: #24292f; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="as" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 1 L9 5 L0 9 z"/></marker>
+    <marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowl" d="M0 1 L9 5 L0 9 z"/></marker>
+  </defs>
+  <rect class="teal-box" x="40" y="40" width="840" height="56" rx="6"/>
+  <text class="name" x="460.0" y="64.5">STORE</text>
+  <text class="sub" x="460.0" y="82.5">one record per claim and lifecycle: /volume-provisions/, /volume-attachments/, /volume-keys/, /volumes/, …</text>
+  <rect class="purple-box" x="40" y="140" width="152" height="104" rx="6"/>
+  <text class="name" x="116.0" y="163.0">PROVISION</text>
+  <text class="sub" x="116.0" y="181.0">LOAM_CREATE</text>
+  <text class="sub" x="116.0" y="197.0">KAGI_CREATE</text>
+  <text class="sub" x="116.0" y="213.0">VAULT_SPLIT</text>
+  <text class="sub" x="116.0" y="229.0">KAGI_GRANT, PV_BIND</text>
+  <rect class="purple-box" x="212" y="140" width="152" height="104" rx="6"/>
+  <text class="name" x="288.0" y="163.0">ATTACH</text>
+  <text class="sub" x="288.0" y="181.0">LEASE_ACQUIRE</text>
+  <text class="sub" x="288.0" y="197.0">GRAPH_START</text>
+  <text class="sub" x="288.0" y="213.0">KAGI_RELEASE</text>
+  <text class="sub" x="288.0" y="229.0">NBD_START, mount</text>
+  <rect class="purple-box" x="384" y="140" width="152" height="104" rx="6"/>
+  <text class="name" x="460.0" y="163.0">RENEW</text>
+  <text class="sub" x="460.0" y="181.0">LEASE_RENEW</text>
+  <text class="sub" x="460.0" y="197.0">KAGI_RENEW</text>
+  <text class="sub" x="460.0" y="213.0">20 s and 60 s ahead</text>
+  <text class="sub" x="460.0" y="229.0">a lapse: teardown</text>
+  <rect class="purple-box" x="556" y="140" width="152" height="104" rx="6"/>
+  <text class="name" x="632.0" y="163.0">DETACH</text>
+  <text class="sub" x="632.0" y="181.0">unmount, FLUSH</text>
+  <text class="sub" x="632.0" y="197.0">NBD_STOP</text>
+  <text class="sub" x="632.0" y="213.0">GRAPH_DESTROY</text>
+  <text class="sub" x="632.0" y="229.0">LEASE_RELEASE</text>
+  <rect class="purple-box" x="728" y="140" width="152" height="104" rx="6"/>
+  <text class="name" x="804.0" y="163.0">ERASE</text>
+  <text class="sub" x="804.0" y="181.0">CB_ERASE (in detach)</text>
+  <text class="sub" x="804.0" y="197.0">KAGI_ERASE</text>
+  <text class="sub" x="804.0" y="213.0">LOAM_DELETE</text>
+  <text class="sub" x="804.0" y="229.0">VOLUME_FORGET</text>
+  <path class="wire" d="M192 192.0 L210 192.0" marker-end="url(#a)"/>
+  <path class="wire" d="M364 192.0 L382 192.0" marker-end="url(#a)"/>
+  <path class="wire" d="M536 192.0 L554 192.0" marker-end="url(#a)"/>
+  <path class="wire" d="M708 192.0 L726 192.0" marker-end="url(#a)"/>
+  <path class="wire" d="M116.0 98 L116.0 138" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M288.0 98 L288.0 138" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M460.0 98 L460.0 138" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M632.0 98 L632.0 138" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M804.0 98 L804.0 138" marker-end="url(#a)" marker-start="url(#as)"/>
+  <text class="tagl" x="124.0" y="116">write-ahead step,</text>
+  <text class="tagl" x="124.0" y="130">outcome recorded</text>
+  <path class="wire" d="M240 246 L240 310" marker-end="url(#a)" marker-start="url(#as)"/>
+  <path class="wire" d="M680 246 L680 310" marker-end="url(#a)" marker-start="url(#as)"/>
+  <text class="tagl" x="250" y="278">typed effect,</text>
+  <text class="tagl" x="250" y="292">typed outcome</text>
+  <text class="tagl" x="690" y="278">typed effect,</text>
+  <text class="tagl" x="690" y="292">typed outcome</text>
+  <rect class="plat" x="40" y="312" width="390" height="296" rx="12"/>
+  <rect class="plat" x="490" y="312" width="390" height="296" rx="12"/>
+  <text class="lab" x="56" y="334">CONTROL PLANE</text>
+  <text class="lab" x="506" y="334">NODE (LINUX)</text>
+  <rect class="amber-box" x="56" y="348" width="358" height="62" rx="6"/>
+  <text class="name" x="235.0" y="367.0">VOLUME_RELAY</text>
+  <text class="sub" x="235.0" y="385.0">side plane: serves /volume-asks/</text>
+  <text class="sub" x="235.0" y="401.0">sends node effects to /~node/&lt;node&gt;/volume-ops/</text>
+  <rect class="amber-box" x="56" y="428" width="358" height="56" rx="6"/>
+  <text class="name" x="235.0" y="452.5">KAGI_STORAGE_EFFECT</text>
+  <text class="sub" x="235.0" y="470.5">kagi's policy verbs; the key split in the vault</text>
+  <rect class="amber-box" x="56" y="508" width="358" height="56" rx="6"/>
+  <text class="name" x="235.0" y="532.5">LOAM_EFFECT</text>
+  <text class="sub" x="235.0" y="550.5">loam volumes: create, snapshot, restore, delete</text>
+  <path class="wire" d="M235 410 L235 426" marker-end="url(#a)"/>
+  <rect class="amber-box" x="506" y="348" width="358" height="62" rx="6"/>
+  <text class="name" x="685.0" y="367.0">VOLUME_RELAY</text>
+  <text class="sub" x="685.0" y="385.0">side node: serves /volume-ops/</text>
+  <text class="sub" x="685.0" y="401.0">sends kagi effects to /volume-asks/</text>
+  <rect class="amber-box" x="506" y="428" width="176" height="56" rx="6"/>
+  <text class="name" x="594.0" y="452.5">VOLUME_HOST</text>
+  <text class="sub" x="594.0" y="470.5">instance, share set, NBD</text>
+  <rect class="amber-box" x="722" y="428" width="142" height="56" rx="6"/>
+  <text class="name" x="793.0" y="452.5">MOUNT_EFFECT</text>
+  <text class="sub" x="793.0" y="470.5">fsck, mkfs, mount</text>
+  <rect class="core" x="506" y="508" width="176" height="84" rx="6"/>
+  <text class="corename" x="594.0" y="529.5">VOLUME SUBGRAPH</text>
+  <text class="sub" x="594.0" y="547.5">loam_volume</text>
+  <text class="sub" x="594.0" y="563.5">crypt_block</text>
+  <text class="sub" x="594.0" y="579.5">nbd_serve</text>
+  <rect class="green-box" x="722" y="508" width="142" height="84" rx="6"/>
+  <text class="name" x="793.0" y="529.5">LINUX_VOLUME</text>
+  <text class="sub" x="793.0" y="547.5">Fluxor provider</text>
+  <text class="sub" x="793.0" y="563.5">host_mount:</text>
+  <text class="sub" x="793.0" y="579.5">NBD devices, mounts</text>
+  <path class="wire" d="M594 410 L594 426" marker-end="url(#a)"/>
+  <path class="wire" d="M594 484 L594 506" marker-end="url(#a)"/>
+  <path class="wire" d="M793 484 L793 506" marker-end="url(#a)"/>
+  <path class="wire" d="M682 550 L720 550" marker-end="url(#a)"/>
+  <text class="tag" x="702" y="542">NBD</text>
+  <path class="wire" d="M416 379 L504 379" marker-end="url(#a)" marker-start="url(#as)"/>
+  <text class="tag" x="460" y="372">store</text>
+  <text class="note" x="460" y="638">Attach, renewal and detach run on the node that holds the claim; the rest on the control plane.</text>
+  <rect class="teal-box" x="40" y="664" width="22" height="16" rx="4"/>
+  <text class="tagl" x="70" y="676">store</text>
+  <rect class="purple-box" x="130" y="664" width="22" height="16" rx="4"/>
+  <text class="tagl" x="160" y="676">lifecycle stage</text>
+  <rect class="amber-box" x="280" y="664" width="22" height="16" rx="4"/>
+  <text class="tagl" x="310" y="676">nanocloud module</text>
+  <rect class="core" x="436" y="664" width="22" height="16" rx="4"/>
+  <text class="tagl" x="466" y="676">volume subgraph</text>
+  <rect class="green-box" x="586" y="664" width="22" height="16" rx="4"/>
+  <text class="tagl" x="616" y="676">Fluxor provider</text>
+</svg>

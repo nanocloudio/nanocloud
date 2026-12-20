@@ -1162,7 +1162,7 @@ fn pr_fsg_tail(x: &PrScratch, out: &mut PrOut) {
 
 /// The longest volume list entry a node record carries: one element of the
 /// node's `volumes[]` expansion, which the volume chain's decision splits
-/// in its 512-byte scratch (volume.plan).
+/// into its claim and mount (volume.plan `get`).
 const PR_VOL_MAX: usize = 400;
 
 /// A projected file's text for a node record: every byte but the plainest

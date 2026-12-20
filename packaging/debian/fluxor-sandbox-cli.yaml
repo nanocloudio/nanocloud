@@ -7,14 +7,14 @@
 # container — for exec/logs — from the SAME runtime that spawned it. A separate
 # `fluxor exec nanocloud` process can neither share the store nor see the slots.
 #
-# Proven: `-- get pods` lists workloads; `-- exec <id> -- <cmd>` runs a command
+# Through it, `-- get pods` lists workloads; `-- exec <id> -- <cmd>` runs a command
 # inside the live container and returns its output; `-- logs <id>` streams it.
 #
 # Caveat (run-to-completion vs persistent): nanocloud_cli is run-to-completion
 # while the sandbox runtime is long-lived, so with a running container the runtime
-# does not self-exit (the CLI's output still prints). The clean persistent model
-# -- one long-lived control-plane runtime + CLI-over-apiserver-HTTP -- is the
-# production target; this graph proves the in-runtime CLI<->sandbox seam.
+# does not self-exit (the CLI's output still prints). The persistent model is
+# one long-lived control-plane runtime with the CLI over the API's HTTP; this
+# graph carries the in-runtime CLI<->sandbox seam.
 target: linux
 tick_us: 1000
 scheduler:

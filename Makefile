@@ -2,8 +2,9 @@
 # apiserver (api_ingress), every controller/reconciler, and the CLI are PIC
 # fmods in `modules/app/*`, composed into fluxor graphs in `packaging/`. Each
 # lifecycle target delegates to its `fluxor` CLI verb, which reads this
-# project's shape (fluxor.toml) — a make body that re-implements the verb is
-# drift, not convenience (cli.md §1).
+# project's shape (fluxor.toml); a make body that re-implements the verb is
+# drift, not convenience:
+# https://github.com/nanocloudio/.github/blob/master/standards/build/make.md#make-canonical-bodies
 
 .PHONY: help build test lint ci publish clean
 SHELL       := /bin/bash

@@ -3,14 +3,14 @@
 # `make ci` and `make test` (fluxor.toml's `[ci.test] scripts` glob,
 # `scripts/*-e2e.sh`, does not reach this directory).
 #
-# A node started as root is a `rooted` node
-# (fluxor/.context/rfc_rootless_workloads.md): it splits root across its own
+# A node started as root is a `rooted` node: it splits root across its own
 # identity and the `nanocloud-provider` and `nanocloud-secret` accounts, and
 # these E2Es drive what only such a node has (block-device volumes, the
 # host's network, cgroup limits, the service unit). They need passwordless
 # sudo and those accounts, so they run on a host set up for them, never as
 # part of the ordinary gate.
 #
+#   sudo packaging/debian/nanocloud-layout.sh accounts rooted   once per host
 #   scripts/rooted/run.sh                    every scripts/rooted/*-e2e.sh
 #   scripts/rooted/run.sh pod-spec volumes   only these (names without -e2e.sh)
 #
@@ -19,6 +19,11 @@
 # failure. Each one's output goes to $NC_ROOTED_LOGS (default a fresh
 # directory under /tmp); the summary names the log of every failure. Exit 0
 # only when every E2E passed.
+#
+# An E2E belongs here only while it needs `rooted`. A `user` node (the
+# default profile) runs isolated workloads and declares TUN devices, routes
+# and egress without root, so an E2E that can run on one moves back to
+# scripts/.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

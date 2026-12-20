@@ -9,7 +9,7 @@
 # pruned. So a revocation is not instant (the derivation is a few chained
 # store writes after the write that revoked), but it is BOUNDED, and once a
 # request is denied every later one is (the index never re-grants what was
-# removed). docs/architecture/modules.md states the bound this proves:
+# removed). The bound this proves:
 # NC_RBAC_REVOKE_MS (default 2000 ms) from the revoking write's answer to the
 # first 403, for each way a grant is revoked —
 #   1. the ClusterRole's rules emptied (PUT `rules: []`)
