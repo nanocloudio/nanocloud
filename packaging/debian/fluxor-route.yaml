@@ -30,6 +30,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/route_validator.plan
       params: { pipeline: check, stage: out }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/route_validator.plan
+      params: { pipeline: check, param: plan }
     key_prefix: "/route-status/"
 
 wiring:

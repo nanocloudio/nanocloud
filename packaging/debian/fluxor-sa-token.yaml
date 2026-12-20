@@ -39,6 +39,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sa_token.plan
         params: { pipeline: tk_mint, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sa_token.plan
+        params: { pipeline: tk_mint, param: plan }
   - name: tk_mint
     type: kagi_mint
     issuer: "https://kubernetes.default.svc"
@@ -52,6 +56,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/sa_token.plan
       params: { pipeline: tk_store, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: tk_store, param: plan }
     key_prefix: "/token-resp/"
 
 wiring:

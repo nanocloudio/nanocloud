@@ -75,6 +75,10 @@ modules:
         build: "@plan_compiler"
         from: "$ROOT/modules/app/_chronicle/kube.plan"
         params: { pipeline: kd_facts, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_facts, param: plan }
   - name: kube_route
     type: decision
     params:
@@ -82,6 +86,10 @@ modules:
         build: "@plan_compiler"
         from: "$ROOT/modules/app/_chronicle/kube.plan"
         params: { pipeline: kd_route, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_route, param: plan }
   - name: debug
     mode: 1        # plaintext: log the bytes verbatim, not a hash of them
 wiring:

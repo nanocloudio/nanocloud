@@ -99,6 +99,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: ak, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: ak, param: plan }
     key_prefix: "/probe-status/"
     flat: 1
     paths: "ready"
@@ -108,6 +112,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: dl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: dl, param: plan }
     key_prefix: "/pod-probes/"
     flat: 1
     paths: "rp_cmd"
@@ -117,6 +125,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: pd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: pd, param: plan }
     key_prefix: "/pods/"
     ints: "spec.terminationGracePeriodSeconds,metadata.deletionGracePeriodSeconds"
   - name: node
@@ -125,6 +137,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: nd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: nd, param: plan }
     key_prefix: "/nodes/"
     paths: "metadata.labels.\"topology.kubernetes.io/zone\""
   - name: prev
@@ -133,6 +149,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: pv, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: pv, param: plan }
     key_prefix: "/endpoint-rows/"
     flat: 1
     paths: "ip,state,uid,at"
@@ -143,6 +163,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: sl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: sl, param: plan }
     key_prefix: "/endpoint-rows/"
     wall: 2
   - name: sl_source
@@ -158,6 +182,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: ex, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: ex, param: plan }
     key_prefix: "/pods/"
   - name: collect
     type: store_effect
@@ -165,6 +193,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: pr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: pr, param: plan }
     key_prefix: "/endpoint-rows/"
     wall: 2
   - name: expiry_src
@@ -180,6 +212,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/ttl.plan"
       params: { pipeline: ex, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/ttl.plan"
+      params: { pipeline: ex, param: plan }
     key_prefix: "/endpoint-rows/"
   - name: svcs
     type: store_source
@@ -194,6 +230,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
       params: { pipeline: dc, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: dc, param: plan }
     key_prefix: "/endpoint-lists/"
   - name: docs
     type: store_source
@@ -207,6 +247,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
       params: { pipeline: gn, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: gn, param: plan }
     key_prefix: "/endpoint-lists/"
   - name: api_src
     type: store_scan
@@ -218,6 +262,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
       params: { pipeline: ad, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: ad, param: plan }
     ep_docs: "/services/|/endpoint-rows/|/pods/|/endpointslices/|/endpoints/"
   - name: api_slices
     type: store_scan
@@ -231,6 +279,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
       params: { pipeline: ag, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: ag, param: plan }
     ep_docs: "/services/|/endpoint-rows/|/pods/|/endpointslices/|/endpoints/"
   - name: api_eps
     type: store_scan
@@ -244,6 +296,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
       params: { pipeline: ag, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: ag, param: plan }
     ep_docs: "/services/|/endpoint-rows/|/pods/|/endpointslices/|/endpoints/"
 wiring:
   - from: pairs.record_out

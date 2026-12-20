@@ -334,7 +334,7 @@ to the hex params a graph carries.
 | `zn_`, `zl_`, `zc_`, `zs_` | `zone_node.plan`, `zone_summary.plan` | each Node → `/zone-node/<node>` (its zone, readiness, schedulability, voter label, allocatable, its Pods' requests) → per zone the sums → `/zonesummaries.nanocloud.io/<zone>`, rewritten only when a figure moves, deleted with the zone's last Node ([zone-summary.md](zone-summary.md)) |
 | `te_` | `scheduler.plan` | the taint manager: NoExecute evictions, now or after `tolerationSeconds` |
 | `hp_` | `hpa.plan` | `desired = ceil(R × currentCPU / targetCPU)` clamped `[min,max]`, patched onto the target |
-| `gc_` | `gc.plan` | the ownerRef cascade, plus the Event count cap |
+| `gc_` | `gc.plan` | the ownerRef cascade (an object is collected only when its owner's probe answers 404; any other answer keeps it until a later pass), plus the Event count cap |
 | `ns_` | `namespace.plan` | sweep every namespaced prefix of a Terminating namespace, then finalize |
 | `sc_` | `scheduler.plan` | bind the first placeable Pod of the highest priority to the node the source's pick (`sched`, `_shared/sched.rs`: cordon, affinity, taints, resources, pod (anti-)affinity, spread) chose, one per pass; FailedScheduling; preemption |
 | `rb_` | `rbac_rules.plan`, `rbac_grants.plan`, `rbac_prune.plan` | Kubernetes RBAC: roles → per-rule and per-(verb × resource) rows, bindings → per-subject rows, their join → the grant index the API plane probes; stale rows pruned by the source object's digest |
@@ -365,11 +365,23 @@ something else:
     build: "@plan_compiler"          # Chronicle's chronicle_compile
     from: ../../modules/app/_chronicle/replicaset.plan
     params: { pipeline: rec, stage: y }
+  plan:
+    build: "@plan_compiler"
+    from: ../../modules/app/_chronicle/replicaset.plan
+    params: { pipeline: rec, param: plan }
   key_prefix: "/events/"
 ```
 
 `stage` names the stage (`call y = …`) when the pipeline has more than one,
 and `param` the program when it is not the stage's own (`ir`, `stage_kinds`).
+`param: plan` gives the 32-byte digest of the sealed Plan instead, the one
+`chronicle author` prints: every node that runs a plan's program carries it as
+its `plan` param and logs it at load (`[store_effect] init plan sha256:…`),
+so a running node names the Plan it runs. A Plan digest is the whole
+document's, so a node with programs from two pipelines of one plan carries
+one stamp; the five status nodes whose `count_where` comes from another plan
+(`dss_cur`, `dss_rdy`, `sss_all`, `sss_rdy`, `im_gd1`) carry their
+`decision`'s.
 A decode program builds the same way from its `.rd` listing (`build:
 "@rd_assembler"`, nanocloud's `modules/app/rd_asm`). A hand-assembled `encode`
 program has no source language (Chronicle's wire-codec guide) and is written

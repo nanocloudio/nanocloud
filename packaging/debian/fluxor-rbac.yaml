@@ -21,6 +21,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_rules.plan
       params: { pipeline: ro_rule, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_rules.plan
+      params: { pipeline: ro_rule, param: plan }
     key_prefix: "/rbac-rule/"
   - name: rb_croles
     type: store_source
@@ -34,6 +38,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_rules.plan
       params: { pipeline: cr_rule, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_rules.plan
+      params: { pipeline: cr_rule, param: plan }
     key_prefix: "/rbac-rule/"
   - name: rb_rules
     type: store_source
@@ -46,6 +54,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_rules.plan
       params: { pipeline: ru_perm, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_rules.plan
+      params: { pipeline: ru_perm, param: plan }
     key_prefix: "/rbac-perm/"
   - name: rb_rbs
     type: store_source
@@ -59,6 +71,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: rb_row, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: rb_row, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_crbs
     type: store_source
@@ -72,6 +88,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: crb_row, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: crb_row, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_perms
     type: store_source
@@ -87,6 +107,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: gr_src, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: gr_src, param: plan }
     key_prefix: "/rbac-src/"
   - name: rb_g_e
     type: store_effect
@@ -94,6 +118,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: gr_g, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: gr_g, param: plan }
     key_prefix: "/rbac-g/"
   - name: rb_prule
     type: store_source
@@ -106,6 +134,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_prule_del
     type: store_effect
@@ -113,6 +145,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-rule/"
   - name: rb_pbind
     type: store_source
@@ -125,6 +161,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_pbind_del
     type: store_effect
@@ -132,6 +172,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_pperm
     type: store_source
@@ -144,12 +188,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_chk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_chk, param: plan }
   - name: rb_pperm_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_drop, param: plan }
     key_prefix: "/rbac-perm/"
   # aggregationRule as params (rbac_agg.plan): each binding of an aggregating
   # ClusterRole mirrored as a binding of every role its selectors match.
@@ -165,6 +217,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_agg.plan
       params: { pipeline: ag_sel, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_agg.plan
+      params: { pipeline: ag_sel, param: plan }
     key_prefix: "/rbac-aggsel/"
   - name: rb_aggsrc
     type: store_source
@@ -184,12 +240,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/rbac_agg.plan
         params: { pipeline: ag_map, param: stage_kinds }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/rbac_agg.plan
+        params: { pipeline: ag_map, param: plan }
   - name: rb_agg
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_agg.plan
       params: { pipeline: ag_agg, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_agg.plan
+      params: { pipeline: ag_agg, param: plan }
     key_prefix: "/rbac-agg/"
   - name: rb_mirrorsrc
     type: store_source
@@ -205,6 +269,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_agg.plan
       params: { pipeline: ag_mirror, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_agg.plan
+      params: { pipeline: ag_mirror, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_paggsel
     type: store_source
@@ -217,6 +285,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_paggsel_del
     type: store_effect
@@ -224,6 +296,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-aggsel/"
   - name: rb_pagg
     type: store_source
@@ -236,6 +312,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_pagg_del
     type: store_effect
@@ -243,6 +323,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-agg/"
   - name: rb_paggrole
     type: store_source
@@ -255,12 +339,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_chk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_chk, param: plan }
   - name: rb_paggrole_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_drop, param: plan }
     key_prefix: "/rbac-agg/"
   - name: rb_pmirror
     type: store_source
@@ -273,12 +365,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_chk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_chk, param: plan }
   - name: rb_pmirror_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_drop, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_psrc
     type: store_source
@@ -292,18 +392,30 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: sr_perm, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: sr_perm, param: plan }
   - name: rb_psrc_bp
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: sr_bind, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: sr_bind, param: plan }
   - name: rb_psrc_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: sr_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: sr_drop, param: plan }
     key_prefix: "/rbac-src/"
   - name: rb_pg
     type: store_source
@@ -317,6 +429,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: gr_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: gr_drop, param: plan }
     key_prefix: "/rbac-g/"
 
 wiring:

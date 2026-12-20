@@ -102,6 +102,10 @@ modules:
       build: "@plan_compiler"
       from: "$D/hpa.plan"
       params: { pipeline: rd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$D/hpa.plan"
+      params: { pipeline: rd, param: plan }
     key_prefix: "/deployments.apps/"
     ints: "spec.replicas"
   - name: metget
@@ -110,6 +114,10 @@ modules:
       build: "@plan_compiler"
       from: "$D/hpa.plan"
       params: { pipeline: mt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$D/hpa.plan"
+      params: { pipeline: mt, param: plan }
     key_prefix: "/hpa-metrics/"
     flat: 1
     ints: "cpu"
@@ -120,6 +128,10 @@ modules:
         build: "@plan_compiler"
         from: "$D/hpa.plan"
         params: { pipeline: rc, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: "$D/hpa.plan"
+        params: { pipeline: rc, param: plan }
   - name: stab
     type: aggregation
     params:
@@ -127,12 +139,20 @@ modules:
         build: "@plan_compiler"
         from: "$D/hpa.plan"
         params: { pipeline: stab, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: "$D/hpa.plan"
+        params: { pipeline: stab, param: plan }
   - name: patch
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: "$D/hpa.plan"
       params: { pipeline: ap, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$D/hpa.plan"
+      params: { pipeline: ap, param: plan }
     key_prefix: "/deployments.apps/"
   # The synthetic metric.
   - name: synth
@@ -147,6 +167,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/scripts/support/hpa_synth.plan"
       params: { pipeline: sy_put, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/scripts/support/hpa_synth.plan"
+      params: { pipeline: sy_put, param: plan }
     key_prefix: "/hpa-metrics/"
   - name: synth_adv
     type: store_effect
@@ -154,6 +178,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/scripts/support/hpa_synth.plan"
       params: { pipeline: sy_adv, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/scripts/support/hpa_synth.plan"
+      params: { pipeline: sy_adv, param: plan }
     key_prefix: "/synth/"
 wiring:
   - from: hpas.record_out

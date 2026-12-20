@@ -87,6 +87,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/namespace.plan"
       params: { pipeline: sw, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/namespace.plan"
+      params: { pipeline: sw, param: plan }
   - name: namespaces
     type: store_source
     prefix: "/namespaces/"
@@ -100,6 +104,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/namespace.plan"
       params: { pipeline: fin, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/namespace.plan"
+      params: { pipeline: fin, param: plan }
     key_prefix: "/namespaces/"
 wiring:
   - from: objects.record_out

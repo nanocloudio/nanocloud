@@ -125,11 +125,16 @@ plan nanocloud.image_auth {
       Rec { cid: g.cid, op: PUT, key: "/image-pull-auth/", k2: g.ctx.uid,
             v1: "rk=", v2: g.ctx.rk, v3: ";s=", v4: g.ctx.ns, v5: "/", v6: g.p0,
             ctx: Ctx { uid: g.ctx.uid, rk: g.ctx.rk, ns: g.ctx.ns, list: g.p0, del: "", put: "1" } };
-    // None, here or on its ServiceAccount (or no ServiceAccount at all):
-    // the Pod offers nothing — any record it had is gone.
-    default ->
+    // None on its ServiceAccount (200, naming none), or no ServiceAccount at
+    // all (404): the Pod offers nothing — any record it had is gone.
+    when g.status == 200 || g.status == 404 ->
       Rec { cid: g.cid, op: DELETE, key: "/image-pull-auth/", k2: g.ctx.uid,
             v1: "", v2: "", v3: "", v4: "", v5: "", v6: "", ctx: g.ctx };
+    // Any other answer (a timeout, a failing or unavailable store) says
+    // nothing about its credentials: the record stays until a later pass
+    // (the source re-emits on any change under its prefix) asks again.
+    default ->
+      Rec { cid: g.cid, op: NOOP, key: "", k2: "", v1: "", v2: "", v3: "", v4: "", v5: "", v6: "", ctx: g.ctx };
   }
 
   // A record that changed (200; 204 is a PUT that found it as it was):

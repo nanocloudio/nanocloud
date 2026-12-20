@@ -138,9 +138,13 @@ g = g.replace("""  - name: admit
         build: "@plan_compiler"
         from: "%s"
         params: { pipeline: anon, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: "%s"
+        params: { pipeline: anon, param: plan }
 
   - name: admit
-    type: decision""" % plan)
+    type: decision""" % (plan, plan))
 g = g.replace("""  - from: kube_route.result_out
     to: admit.record_in""", """  - from: kube_route.result_out
     to: anon.record_in

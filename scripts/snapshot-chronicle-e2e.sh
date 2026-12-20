@@ -80,6 +80,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/snapshot.plan"
       params: { pipeline: ct, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/snapshot.plan"
+      params: { pipeline: ct, param: plan }
     key_prefix: "/volumesnapshotcontents.snapshot.storage.k8s.io/"
   - name: status
     type: store_effect
@@ -87,6 +91,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/snapshot.plan"
       params: { pipeline: bd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/snapshot.plan"
+      params: { pipeline: bd, param: plan }
     key_prefix: "/volumesnapshots.snapshot.storage.k8s.io/"
 wiring:
   - from: snaps.record_out

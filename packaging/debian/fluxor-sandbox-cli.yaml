@@ -70,6 +70,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_spec, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_spec, param: plan }
   # A graph-backed sandbox: the same decision over /metal-sandboxes/, where a
   # Pod with runtimeClassName fluxor lands (pod_project). The kernel realises
   # its composed graph (/graphs/<graph>) as modules of the node's image — no rootfs —
@@ -97,6 +101,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_mspec, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_mspec, param: plan }
   - name: sb_exec
     type: store_source
     prefix: "/sandbox-exec/"
@@ -112,6 +120,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_exec, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_exec, param: plan }
   - name: sb_sig
     type: store_source
     prefix: "/sandbox-kill/"
@@ -130,6 +142,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_sig, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_sig, param: plan }
   - name: sb_paused
     type: decision
     params:
@@ -137,6 +153,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_sig, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_sig, param: plan }
   - name: sb_tty
     type: store_source
     prefix: "/tty/"
@@ -153,12 +173,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_tty, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_tty, param: plan }
   - name: sb_ev
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/sandbox.plan
       params: { pipeline: sb_ev, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sandbox.plan
+      params: { pipeline: sb_ev, param: plan }
     append_cap: 1024
     # Every byte a sandbox ever wrote, beside its log's bounded tail: what a
     # follower (`logs -f`) reads the tail's place in the whole stream by.
@@ -169,6 +197,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/sandbox.plan
       params: { pipeline: sb_evout, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sandbox.plan
+      params: { pipeline: sb_evout, param: plan }
   # volumes
   - name: vb_src
     type: store_source
@@ -187,6 +219,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume.plan
         params: { pipeline: vb_get, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume.plan
+        params: { pipeline: vb_get, param: plan }
   # A Pod's own volumes — emptyDir, ConfigMap, Secret — as its directories on
   # this node (volume_files: made, projected, removed once the Pod is gone);
   # every other request passes through to the claim read.
@@ -203,6 +239,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume.plan
       params: { pipeline: vb_put, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume.plan
+      params: { pipeline: vb_put, param: plan }
     key_prefix: "/volume-binds/"
   - name: vb_rows
     type: store_source
@@ -216,6 +256,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume.plan
       params: { pipeline: vb_prune, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume.plan
+      params: { pipeline: vb_prune, param: plan }
     key_prefix: "/volume-binds/"
   # ── sandbox end ────────────────────────────────────────────────────────
   - name: nanocloud_cli

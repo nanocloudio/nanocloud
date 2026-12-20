@@ -22,6 +22,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sa_cur, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sa_cur, param: plan }
     key_prefix: "/ipam-cursor/"
     flat: 1
     ints: "n"
@@ -31,6 +35,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sa_claim, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sa_claim, param: plan }
     key_prefix: "/ipam/svc/"
   - name: is_bump
     type: store_effect
@@ -38,6 +46,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sa_bump, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sa_bump, param: plan }
     key_prefix: "/ipam-cursor/"
   - name: is_bind
     type: store_effect
@@ -45,6 +57,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sa_bind, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sa_bind, param: plan }
   - name: is_used
     type: store_source
     prefix: "/services/"
@@ -57,6 +73,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sb_claim, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sb_claim, param: plan }
     key_prefix: "/ipam/svc/"
   - name: is_ready
     type: store_effect
@@ -64,6 +84,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sb_ready, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sb_ready, param: plan }
     key_prefix: "/ipam-cursor/"
   - name: is_wake
     type: store_effect
@@ -71,6 +95,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: wake, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: wake, param: plan }
   - name: is_claims
     type: store_source
     prefix: "/ipam/svc/"
@@ -84,6 +112,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sr_owner, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sr_owner, param: plan }
     key_prefix: "/services/"
     ints: "spec.clusterIP!ip4"
   - name: is_free
@@ -92,6 +124,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sr_free, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sr_free, param: plan }
     key_prefix: "/ipam/svc/"
 
 wiring:

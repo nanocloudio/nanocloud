@@ -89,6 +89,10 @@ plane_modules() {
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/node_lease.plan"
       params: { pipeline: seen_p }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/node_lease.plan"
+      params: { pipeline: seen_p, param: plan }
     key_prefix: "/node-seen/"
   - name: nl_leases
     type: store_source
@@ -104,6 +108,10 @@ plane_modules() {
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/node_lease.plan"
       params: { pipeline: stale_p }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/node_lease.plan"
+      params: { pipeline: stale_p, param: plan }
     key_prefix: "/nodes/"
   - name: ds_nodes
     type: store_source
@@ -115,6 +123,10 @@ plane_modules() {
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/daemonset.plan"
       params: { pipeline: rdy, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/daemonset.plan"
+      params: { pipeline: rdy, param: plan }
     key_prefix: "/ready-nodes/"
 YAML
 }
@@ -154,6 +166,10 @@ graph() { # graph <with-node: 0|1>
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/node_lease.plan"
       params: { pipeline: renew_p }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/node_lease.plan"
+      params: { pipeline: renew_p, param: plan }
     key_prefix: "/nodes/"
 YAML
     fi

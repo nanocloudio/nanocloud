@@ -81,6 +81,7 @@ pub mod dec {
     include!("../../../target/fluxor/chronicle-common/pipeline_core.rs");
     include!("../../../target/fluxor/chronicle-common/decision_core.rs");
     include!("../../../target/fluxor/chronicle-common/blob_core.rs");
+    include!("../../../target/fluxor/chronicle-common/plan_stamp_core.rs");
 }
 
 const DEC_CONT: usize = dec::MAX_CONTAINER_BIN_FULL;
@@ -208,6 +209,8 @@ struct State {
     dec_fault: u8,
     dec_dropped: u32,
     dec_failed: u32,
+    /// The Plan the decision came from (`plan` param), logged at load.
+    plan: dec::PlanStamp,
     in_buf: [u8; BUF],
     /// A reply the output channel has not taken yet: `out_buf[out_at..out_len]`.
     out_buf: [u8; BUF],
@@ -1409,6 +1412,12 @@ mod params_def {
         // or past its buffer is a fault, never a truncation.
         15, decision, blob, 0
             => |s, d, len| { s.dec_in.take(&mut s.dec_cont, core::slice::from_raw_parts(d, len)); };
+
+        // The sealed Plan's digest, 32 bytes (`@plan_compiler`, `param:
+        // plan`; chronicle plan_stamp_core): logged at load, otherwise inert.
+        // Any other length is a fault, like a bad `decision`.
+        16, plan, blob, 0
+            => |s, d, len| { s.plan.take(core::slice::from_raw_parts(d, len)); };
     }
 }
 
@@ -1451,6 +1460,7 @@ pub unsafe extern "C" fn module_new(
         s.dec_in = dec::BlobIn::new();
         s.dec_len = 0;
         s.dec_fault = 0;
+        s.plan = dec::PlanStamp::new();
         s.key_prefix_len = 0;
         s.tomb_len = 0;
         s.boot = BOOT_NONE;
@@ -1469,9 +1479,18 @@ pub unsafe extern "C" fn module_new(
                 _ => s.dec_fault = 1,
             }
         }
-        if s.dec_fault != 0 {
+        let plan = s.plan.check();
+        if plan == dec::Stamp::Malformed {
+            s.dec_fault = 1;
+            let m = b"[store_doc] FAULT: plan param is not a 32-byte digest";
+            dev_log(sys, 1, m.as_ptr(), m.len());
+        } else if s.dec_fault != 0 {
             let m = b"[store_doc] FAULT: decision param invalid, truncated, or needs a builtin not in this build";
             dev_log(sys, 1, m.as_ptr(), m.len());
+        } else if plan == dec::Stamp::Held {
+            let mut line = [0u8; dec::PLAN_LOG_CAP];
+            let n = s.plan.log_line(b"[store_doc] init", &mut line);
+            dev_log(sys, 3, line.as_ptr(), n);
         }
         if s.doc_in < 0 || s.doc_out < 0 {
             return -3;

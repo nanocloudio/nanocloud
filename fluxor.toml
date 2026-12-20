@@ -101,6 +101,7 @@ turn: one source file reached as two modules is what lattice's wire layout is.""
 [[ci.hygiene.allow_crate_root]]
 files = [
   "tests/harness/tests/argv.rs",
+  "tests/harness/tests/delete_evidence.rs",
   "tests/harness/tests/epdoc.rs",
   "tests/harness/tests/exchange_call.rs",
   "tests/harness/tests/fetch_answer.rs",
@@ -135,6 +136,7 @@ Shadow-tracked."""
 
 [[ci.hygiene.allow_crate_root]]
 files = [
+  "tests/harness/tests/delete_evidence.rs",
   "tests/harness/tests/management_fence.rs",
   "tests/harness/tests/store_journal.rs",
   "tests/harness/tests/store_source_due.rs",
@@ -154,6 +156,7 @@ attributes (`#![no_std]`) stand inside a module, where rustc ignores them."""
 
 [[ci.hygiene.allow_crate_root]]
 files = [
+  "tests/harness/tests/delete_evidence.rs",
   "tests/harness/tests/management_fence.rs",
   "tests/harness/tests/volume_lifecycle.rs",
   "tests/harness/tests/volume_lifecycle_ops.rs",

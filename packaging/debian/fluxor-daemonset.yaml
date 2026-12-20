@@ -20,6 +20,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: rdy, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: rdy, param: plan }
     key_prefix: "/ready-nodes/"
   - name: ds_source
     type: store_scan
@@ -37,6 +41,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: prb, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: prb, param: plan }
     key_prefix: "/pods/"
   - name: ds_apply
     type: store_big
@@ -48,6 +56,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: mk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: mk, param: plan }
     key_prefix: "/pods/"
   - name: ds_pods
     type: store_scan
@@ -60,6 +72,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: ask_p, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: ask_p, param: plan }
     key_prefix: "/ready-nodes/"
   - name: ds_collect
     type: store_effect
@@ -67,6 +83,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: prn, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: prn, param: plan }
     key_prefix: "/pods/"
   # StatefulSet is PARAMS: the ReplicaSet chain with the gate asked of the
   # NEIGHBOUR that matters — the predecessor's readiness in range, the

@@ -36,6 +36,10 @@ timer_class = "agnostic"
 # `<prefix><key>` as `{"deadline":<ms>,"obj":<object>}` before it is sent
 # (the watch chain may meet the delete before this node sees its answer),
 # as store_big does.
+# `decision` (a blob) is the decision container; `plan` (32 bytes,
+# `@plan_compiler` with `param: plan`) the digest of the sealed Plan it came
+# from, logged at load as `[store_doc] init plan sha256:…`, otherwise inert;
+# any other length faults like a bad `decision`.
 
 [[variant]]
 name     = "full"

@@ -137,12 +137,20 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: sd_l, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: sd_l, param: plan }
   - name: pb_seed_r
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: sd_r, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: sd_r, param: plan }
   - name: pb_tl
     type: store_source
     prefix: "/probe-rt-l/"
@@ -158,6 +166,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: tk_l, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: tk_l, param: plan }
     key_prefix: "/probe-rt-l/"
   - name: pb_tl_res
     type: store_effect
@@ -165,18 +177,30 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: sm_res, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: sm_res, param: plan }
   - name: pb_tl_out
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: sm_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: sm_out, param: plan }
   - name: pb_tl_req
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: sm_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: sm_req, param: plan }
   - name: pb_tr
     type: store_source
     prefix: "/probe-rt-r/"
@@ -192,6 +216,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: tk_r, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: tk_r, param: plan }
     key_prefix: "/probe-rt-r/"
   - name: pb_tr_res
     type: store_effect
@@ -199,18 +227,30 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: sm_res, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: sm_res, param: plan }
   - name: pb_tr_out
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: sm_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: sm_out, param: plan }
   - name: pb_tr_req
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
       params: { pipeline: sm_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe.plan"
+      params: { pipeline: sm_req, param: plan }
   - name: pb_res
     type: store_source
     prefix: "/sandbox-exec-result/"
@@ -221,6 +261,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
       params: { pipeline: cl_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
+      params: { pipeline: cl_get, param: plan }
     flat: 1
     ints: "inflight,fails,oks,verdict,fail_n,succ_n"
   - name: pb_dreq
@@ -229,24 +273,40 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
       params: { pipeline: cl_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
+      params: { pipeline: cl_req, param: plan }
   - name: pb_dres
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
       params: { pipeline: cl_res, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
+      params: { pipeline: cl_res, param: plan }
   - name: pb_dout
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
       params: { pipeline: cl_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
+      params: { pipeline: cl_out, param: plan }
   - name: pb_fold
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
       params: { pipeline: cl_fold, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
+      params: { pipeline: cl_fold, param: plan }
   - name: pb_pods
     type: store_source
     prefix: "/pod-probes/"
@@ -258,6 +318,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
       params: { pipeline: pub, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
+      params: { pipeline: pub, param: plan }
     key_prefix: "/probe-status/"
   - name: pb_gone
     type: store_source
@@ -269,6 +333,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
       params: { pipeline: gone, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/probe_collect.plan"
+      params: { pipeline: gone, param: plan }
     key_prefix: "/probe-status/"
   - name: pj_source
     type: store_source
@@ -283,6 +351,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
       params: { pipeline: art, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
+      params: { pipeline: art, param: plan }
     key_prefix: "/"
   - name: pj_runtime
     type: store_effect
@@ -290,6 +362,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
       params: { pipeline: rt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
+      params: { pipeline: rt, param: plan }
     key_prefix: "/pod-runtime/"
   - name: pj_msource
     type: store_source
@@ -308,6 +384,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
       params: { pipeline: mtl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
+      params: { pipeline: mtl, param: plan }
     key_prefix: "/"
   # ── image: a reference resolved to a rootfs and an argv ──────────────
   - name: pi_source
@@ -322,6 +402,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
       params: { pipeline: rq, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
+      params: { pipeline: rq, param: plan }
     key_prefix: "/image-requests/"
   - name: pi_digest
     type: store_effect
@@ -329,6 +413,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
       params: { pipeline: ad, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
+      params: { pipeline: ad, param: plan }
     key_prefix: "/image-digests/"
     flat: 1
     paths: "digest,refused"
@@ -338,6 +426,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
       params: { pipeline: ar, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
+      params: { pipeline: ar, param: plan }
     # The rootfs read, or the Pod's event when its image cannot be had.
     key_prefix: "/"
     flat: 1
@@ -348,6 +440,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
       params: { pipeline: ac, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
+      params: { pipeline: ac, param: plan }
     # The config read, or the pull's failure (/image-pull-failed/).
     key_prefix: "/"
     flat: 1
@@ -358,6 +454,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
       params: { pipeline: rs, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_image.plan"
+      params: { pipeline: rs, param: plan }
     # The resolution, or the Pod's event while its pull is failing.
     key_prefix: "/"
   # ── lifecycle ────────────────────────────────────────────────────────
@@ -376,6 +476,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_lifecycle.plan"
       params: { pipeline: st, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_lifecycle.plan"
+      params: { pipeline: st, param: plan }
     key_prefix: "/pod-runtime/"
   - name: pl_kill
     type: store_effect
@@ -383,6 +487,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
       params: { pipeline: kl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
+      params: { pipeline: kl, param: plan }
     key_prefix: "/sandbox-kill/"
   - name: pl_sandbox
     type: store_effect
@@ -390,6 +498,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
       params: { pipeline: sb, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
+      params: { pipeline: sb, param: plan }
     key_prefix: "/sandboxes/"
     # The phase only: the record is the project chain's, and a lifecycle
     # record still in flight when the prune removed it must not bring it back.
@@ -400,6 +512,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
       params: { pipeline: mt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
+      params: { pipeline: mt, param: plan }
     key_prefix: "/metal-sandboxes/"
     merge_existing: 1
   - name: pl_status
@@ -408,6 +524,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
       params: { pipeline: st, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
+      params: { pipeline: st, param: plan }
     key_prefix: "/pod-lifecycle-status/"
   - name: pl_events
     type: store_effect
@@ -415,6 +535,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
       params: { pipeline: ev, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_effect.plan"
+      params: { pipeline: ev, param: plan }
     key_prefix: "/events/"
   # ── prune ────────────────────────────────────────────────────────────
   - name: pr_source
@@ -428,6 +552,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
       params: { pipeline: ak, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
+      params: { pipeline: ak, param: plan }
     key_prefix: "/pod-specs/"
   - name: pr_drop
     type: store_effect
@@ -435,6 +563,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
       params: { pipeline: pr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/pod_project.plan"
+      params: { pipeline: pr, param: plan }
     key_prefix: "/"
     # A live sandbox's delete ask edits its record, never recreates one the
     # prune (or its runner) already removed.
@@ -467,6 +599,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: ak, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: ak, param: plan }
     key_prefix: "/probe-status/"
     flat: 1
     paths: "ready"
@@ -477,6 +613,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: dl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: dl, param: plan }
     key_prefix: "/pod-probes/"
     flat: 1
     paths: "rp_cmd"
@@ -490,6 +630,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: pd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: pd, param: plan }
     key_prefix: "/pods/"
     ints: "spec.terminationGracePeriodSeconds,metadata.deletionGracePeriodSeconds"
   # Its node, for its zone (`topology.kubernetes.io/zone`).
@@ -499,6 +643,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: nd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: nd, param: plan }
     key_prefix: "/nodes/"
     paths: "metadata.labels.\"topology.kubernetes.io/zone\""
   # The slice as it stands: its generation, and the drain it may be in.
@@ -508,6 +656,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: pv, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: pv, param: plan }
     key_prefix: "/endpoint-rows/"
     flat: 1
     paths: "ip,state,uid,at"
@@ -520,6 +672,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: sl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: sl, param: plan }
     key_prefix: "/endpoint-rows/"
     wall: 2
   - name: ep_sl_source
@@ -535,6 +691,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: ex, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: ex, param: plan }
     key_prefix: "/pods/"
   # A gone Pod's slice drains (terminating, the moment now, 30 s unless a
   # grace is recorded); a gone Service's goes.
@@ -544,6 +704,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
       params: { pipeline: pr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints.plan"
+      params: { pipeline: pr, param: plan }
     key_prefix: "/endpoint-rows/"
     wall: 2
   # The drain's end: a slice's `at` plus its `grace` arms the timer; the
@@ -562,6 +726,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/ttl.plan"
       params: { pipeline: ex, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/ttl.plan"
+      params: { pipeline: ex, param: plan }
     key_prefix: "/endpoint-rows/"
   - name: ep_svcs
     type: store_source
@@ -576,6 +744,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints_doc.plan"
       params: { pipeline: dc, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: dc, param: plan }
     key_prefix: "/endpoint-lists/"
   # A deleted Service's /endpoint-lists/ fold goes with it (its rows are
   # pruned above).
@@ -591,6 +763,10 @@ ${SANDBOX_MODS}
       build: "@plan_compiler"
       from: "@NC_ROOT@/modules/app/_chronicle/endpoints_doc.plan"
       params: { pipeline: gn, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "@NC_ROOT@/modules/app/_chronicle/endpoints_doc.plan"
+      params: { pipeline: gn, param: plan }
     key_prefix: "/endpoint-lists/"
 
 wiring:

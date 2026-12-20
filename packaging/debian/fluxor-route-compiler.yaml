@@ -44,6 +44,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/route.plan
       params: { pipeline: rekey, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/route.plan
+      params: { pipeline: rekey, param: plan }
     key_prefix: "/route-be/"
 
   # --- pass B: one row per (route, backend) ---
@@ -63,6 +67,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/route.plan
       params: { pipeline: backend, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/route.plan
+      params: { pipeline: backend, param: plan }
     key_prefix: "/edge-be/"
 
   # --- pass C: fold the backends into one row per route ---
@@ -82,6 +90,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/route.plan
       params: { pipeline: compile, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/route.plan
+      params: { pipeline: compile, param: plan }
     key_prefix: "/dataplane/edge/"
 
   # --- the prune: an edge row whose Route is gone ---
@@ -96,6 +108,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/route.plan
       params: { pipeline: sweep, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/route.plan
+      params: { pipeline: sweep, param: plan }
     key_prefix: "/dataplane/edge/"
 
 wiring:

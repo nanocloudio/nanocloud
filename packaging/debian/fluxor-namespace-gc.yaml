@@ -22,6 +22,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/namespace.plan
       params: { pipeline: sw, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/namespace.plan
+      params: { pipeline: sw, param: plan }
   - name: ns_source
     type: store_source
     prefix: "/namespaces/"
@@ -35,6 +39,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/namespace.plan
       params: { pipeline: fin, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/namespace.plan
+      params: { pipeline: fin, param: plan }
     key_prefix: "/namespaces/"
   # The node plane is NOT here: it is a node's (the kubelet's chains and
   # its image pull, which nanocloud-graph.sh splices into a worker's graph,

@@ -72,15 +72,19 @@ plan nanocloud.gc {
                  owned: o.key, sep: "/", name: o.owner };
   }
 
-  // The owner answered: 200 it lives, 404 it is gone and the object is an
-  // orphan. 204 is the NOOP above coming back — nothing to do.
+  // The owner answered. Only a 404 — the store saying the owner is not
+  // there — makes the object an orphan, and only an object the probe named
+  // is deleted. Anything else keeps it: 200 the owner lives, 204 is the NOOP
+  // above coming back, and every other answer (a timeout, an unavailable or
+  // failing store, a status this plan does not know) says nothing about the
+  // owner, so it is no evidence for a delete: the object stays until a later
+  // pass (the source re-emits on any change under its prefix) probes again.
+  // An answer with no status fails the decision, which deletes nothing.
   decision sweep(a: gc.Answer) -> gc.Act {
-    when a.status == 200 ->
-      gc.Act { cid: a.cid, op: NOOP, key: "" };
-    when a.status == 204 ->
-      gc.Act { cid: a.cid, op: NOOP, key: "" };
-    default ->
+    when a.status == 404 && a.owned != "" ->
       gc.Act { cid: a.cid, op: DELETE, key: a.owned };
+    default ->
+      gc.Act { cid: a.cid, op: NOOP, key: "" };
   }
 
   // Cap: delete everything below the survivors' floor. `idx + KEEP < total`

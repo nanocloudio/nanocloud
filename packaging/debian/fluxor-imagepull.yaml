@@ -71,6 +71,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image.plan
       params: { pipeline: im_qm, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image.plan
+      params: { pipeline: im_qm, param: plan }
   - name: im_cfg
     type: store_source
     prefix: "/image-manifests/"
@@ -84,6 +88,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image.plan
       params: { pipeline: im_qc, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image.plan
+      params: { pipeline: im_qc, param: plan }
   - name: im_lay
     type: store_source
     prefix: "/image-manifests/"
@@ -99,18 +107,30 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image.plan
       params: { pipeline: im_lm, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image.plan
+      params: { pipeline: im_lm, param: plan }
   - name: im_le
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image.plan
       params: { pipeline: im_le, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image.plan
+      params: { pipeline: im_le, param: plan }
   - name: im_lr
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image.plan
       params: { pipeline: im_lr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image.plan
+      params: { pipeline: im_lr, param: plan }
   # ── the fetch ────────────────────────────────────────────────────────
   - name: im_q
     type: store_source
@@ -132,12 +152,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/image.plan
         params: { pipeline: im_fq, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/image.plan
+        params: { pipeline: im_fq, param: plan }
   - name: im_ans
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image.plan
       params: { pipeline: im_ans, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image.plan
+      params: { pipeline: im_ans, param: plan }
   # The request resolved, once the manifest it names is recorded.
   - name: im_tag
     type: store_effect
@@ -145,6 +173,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image.plan
       params: { pipeline: im_tg, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image.plan
+      params: { pipeline: im_tg, param: plan }
   # A GET that failed: its row backs off, and the pull says so to the Pods
   # waiting on it (/image-pull-failed/).
   - name: im_bo
@@ -153,12 +185,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_back.plan
       params: { pipeline: im_bo, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_back.plan
+      params: { pipeline: im_bo, param: plan }
   - name: im_bf
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_back.plan
       params: { pipeline: im_bf, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_back.plan
+      params: { pipeline: im_bf, param: plan }
   # ── a cached layer the node could not use (image_heal.plan) ─────────
   # /image-blob-bad/<uid> (pi_bad, the pod plane) -> each layer's marker and
   # layer-ok dropped, the pack's readiness dropped, the Pod's event, the
@@ -176,30 +216,50 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_heal.plan
       params: { pipeline: hl_1, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_heal.plan
+      params: { pipeline: hl_1, param: plan }
   - name: im_h2
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_heal.plan
       params: { pipeline: hl_2, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_heal.plan
+      params: { pipeline: hl_2, param: plan }
   - name: im_h3
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_heal.plan
       params: { pipeline: hl_3, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_heal.plan
+      params: { pipeline: hl_3, param: plan }
   - name: im_h4
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_heal.plan
       params: { pipeline: hl_4, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_heal.plan
+      params: { pipeline: hl_4, param: plan }
   - name: im_h5
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_heal.plan
       params: { pipeline: hl_5, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_heal.plan
+      params: { pipeline: hl_5, param: plan }
   # ── a Pod's pull credentials (image_auth.plan) ──────────────────────
   # /pod-specs/<uid> -> its imagePullSecrets (or its ServiceAccount's) ->
   # /image-pull-auth/<uid> naming them for its pull, which `fetch` offers a
@@ -216,6 +276,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_auth.plan
       params: { pipeline: ia_1, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_auth.plan
+      params: { pipeline: ia_1, param: plan }
   - name: im_pa2
     type: store_effect
     paths: "imagePullSecrets[].name"
@@ -223,12 +287,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_auth.plan
       params: { pipeline: ia_2, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_auth.plan
+      params: { pipeline: ia_2, param: plan }
   - name: im_pa3
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_auth.plan
       params: { pipeline: ia_3, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_auth.plan
+      params: { pipeline: ia_3, param: plan }
   - name: im_pa4
     type: store_effect
     revision: 1
@@ -236,12 +308,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_auth.plan
       params: { pipeline: ia_4, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_auth.plan
+      params: { pipeline: ia_4, param: plan }
   - name: im_pa5
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_auth.plan
       params: { pipeline: ia_5, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_auth.plan
+      params: { pipeline: ia_5, param: plan }
   # ── assembly ─────────────────────────────────────────────────────────
   # Every layer cached -> recorded as asked -> fluxor's image_unpack (its
   # digests checked, the layers unpacked into a tree the volume provider
@@ -265,6 +345,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_asm.plan
       params: { pipeline: im_as1, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_asm.plan
+      params: { pipeline: im_as1, param: plan }
   - name: im_as2
     type: decision
     params:
@@ -272,6 +356,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/image_asm.plan
         params: { pipeline: im_as2, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/image_asm.plan
+        params: { pipeline: im_as2, param: plan }
   # The connector to image_unpack: assembly on its first pair, image GC's
   # removals on its second (the module has one requests channel).
   - name: im_ie
@@ -289,18 +377,30 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_asm.plan
       params: { pipeline: im_as3, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_asm.plan
+      params: { pipeline: im_as3, param: plan }
   - name: im_as4
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_asm.plan
       params: { pipeline: im_as4, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_asm.plan
+      params: { pipeline: im_as4, param: plan }
   - name: im_as5
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_asm.plan
       params: { pipeline: im_as5, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_asm.plan
+      params: { pipeline: im_as5, param: plan }
   # A failed assembly's delay: the timer for its `due`, then `state=retry`.
   - name: im_aretry
     type: store_source
@@ -316,6 +416,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_asm.plan
       params: { pipeline: im_ar, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_asm.plan
+      params: { pipeline: im_ar, param: plan }
   # ── image GC (image_gc.plan, image_gcd.plan, image_gcl.plan) ──────
   # The LRU index: an image no Pod resolved to, ready, keyed by when it
   # went unused (/image-lru/<at>/<m>).
@@ -338,6 +442,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gc.plan
       params: { pipeline: gc_cw_ref }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gc.plan
+      params: { pipeline: gc_u1, param: plan }
   - name: im_gu2
     type: store_effect
     wall: 1
@@ -345,12 +453,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gc.plan
       params: { pipeline: gc_u2 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gc.plan
+      params: { pipeline: gc_u2, param: plan }
   - name: im_gu3
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gc.plan
       params: { pipeline: gc_u3 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gc.plan
+      params: { pipeline: gc_u3, param: plan }
   # The decision: past /config/image gc_high images, the oldest unused ones
   # (gc_min old) are marked for removal, down to gc_low; past gc_max, any.
   - name: im_gc
@@ -370,12 +486,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gc.plan
       params: { pipeline: gc_c1 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gc.plan
+      params: { pipeline: gc_c1, param: plan }
   - name: im_gc2
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gc.plan
       params: { pipeline: gc_c2 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gc.plan
+      params: { pipeline: gc_c2, param: plan }
   - name: im_gc3
     type: store_effect
     wall: 1
@@ -383,12 +507,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gc.plan
       params: { pipeline: gc_c3 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gc.plan
+      params: { pipeline: gc_c3, param: plan }
   - name: im_gc4
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gc.plan
       params: { pipeline: gc_c4 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gc.plan
+      params: { pipeline: gc_c4, param: plan }
   # The removal, phase by phase; the rootfs directory through the fs
   # contract (im_rm: only a direct child of its root is removed).
   - name: im_gd
@@ -411,24 +543,40 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gc.plan
       params: { pipeline: gc_cw_ref }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcd.plan
+      params: { pipeline: gc_d1, param: plan }
   - name: im_gd2
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcd.plan
       params: { pipeline: gc_d2 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcd.plan
+      params: { pipeline: gc_d2, param: plan }
   - name: im_gd3
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcd.plan
       params: { pipeline: gc_d3 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcd.plan
+      params: { pipeline: gc_d3, param: plan }
   - name: im_gd4
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcd.plan
       params: { pipeline: gc_d4 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcd.plan
+      params: { pipeline: gc_d4, param: plan }
   - name: im_gd5
     type: decision
     params:
@@ -436,12 +584,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/image_gcd.plan
         params: { pipeline: gc_d5 }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/image_gcd.plan
+        params: { pipeline: gc_d5, param: plan }
   - name: im_gd6
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcd.plan
       params: { pipeline: gc_d6 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcd.plan
+      params: { pipeline: gc_d6, param: plan }
   # The requests naming an image being removed, removed with it.
   - name: im_gj
     type: store_source
@@ -456,18 +612,30 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcl.plan
       params: { pipeline: gc_j1 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcl.plan
+      params: { pipeline: gc_j1, param: plan }
   - name: im_gj2
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcl.plan
       params: { pipeline: gc_j2 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcl.plan
+      params: { pipeline: gc_j2, param: plan }
   - name: im_gj3
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcl.plan
       params: { pipeline: gc_j3 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcl.plan
+      params: { pipeline: gc_j3, param: plan }
   # Its layers: a blob no other image holds dropped through the pull's
   # queue (/image-fetch-q/d-<hex>), then the image's mark for it.
   - name: im_gl
@@ -489,18 +657,30 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcl.plan
       params: { pipeline: gc_cw_layer }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcl.plan
+      params: { pipeline: gc_l1, param: plan }
   - name: im_gl2
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcl.plan
       params: { pipeline: gc_l2 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcl.plan
+      params: { pipeline: gc_l2, param: plan }
   - name: im_gl3
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_gcl.plan
       params: { pipeline: gc_l3 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_gcl.plan
+      params: { pipeline: gc_l3, param: plan }
 
 wiring:
   - from: linux_net.net_out

@@ -74,6 +74,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/statefulset.plan"
       params: { pipeline: nb, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/statefulset.plan"
+      params: { pipeline: nb, param: plan }
     key_prefix: "/pods/"
     # the neighbour's readiness: its Ready condition
     paths: "status.conditions[type=Ready].status"
@@ -83,6 +87,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/statefulset.plan"
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/statefulset.plan"
+      params: { pipeline: ask, param: plan }
     key_prefix: "/pods/"
   - name: apply
     type: store_big
@@ -92,6 +100,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/statefulset.plan"
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/statefulset.plan"
+      params: { pipeline: act, param: plan }
     key_prefix: "/pods/"
 wiring:
   - from: store_source.record_out

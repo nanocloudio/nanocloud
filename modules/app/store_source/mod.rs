@@ -65,6 +65,7 @@ pub mod chron {
     include!("../../../target/fluxor/chronicle-common/vm_core.rs");
     include!("../../../target/fluxor/chronicle-common/pipeline_core.rs");
     include!("../../../target/fluxor/chronicle-common/blob_core.rs");
+    include!("../../../target/fluxor/chronicle-common/plan_stamp_core.rs");
     include!("../../../target/fluxor/chronicle-common/lower_core.rs");
 }
 /// The filter pipeline: its IR container as it arrives, and lowered.
@@ -659,6 +660,8 @@ struct State {
     filt_len: u16,
     filt_kinds: [u8; FILT_STAGES],
     filt_fault: u8,
+    /// The Plan the filter came from (`plan` param), logged at load.
+    plan: chron::PlanStamp,
 }
 
 mod params_def {
@@ -930,6 +933,12 @@ mod params_def {
         // One byte per stage, parallel to `ir_stages` (a `blob` like it).
         37, stage_kinds, blob, 0
             => |s, d, len| { s.kinds_in.take(&mut s.filt_kinds_in_buf, core::slice::from_raw_parts(d, len)); };
+
+        // The sealed Plan's digest, 32 bytes (`@plan_compiler`, `param:
+        // plan`; chronicle plan_stamp_core): logged at load, otherwise inert.
+        // Any other length faults the filter, which then passes nothing.
+        57, plan, blob, 0
+            => |s, d, len| { s.plan.take(core::slice::from_raw_parts(d, len)); };
 
         38, keep, u32, 99
             => |s, d, len| { s.keep = super::p_u32(d, len, 0, 99); };
@@ -4527,6 +4536,7 @@ pub unsafe extern "C" fn module_new(
         s.keep = 99;
         s.filt_len = 0;
         s.filt_fault = 0;
+        s.plan = chron::PlanStamp::new();
         params_def::set_defaults(s);
         params_def::parse_tlv(s, params, params_len);
         if s.schema_len == u16::MAX {
@@ -5558,6 +5568,22 @@ unsafe fn deleted_object(s: &State, key: &[u8], reg: &[u8], out: &mut [u8]) -> D
 /// refused, and the log says why — a selector that silently passed
 /// everything would be a leak, not a degradation.
 unsafe fn load_filter(s: &mut State) {
+    match s.plan.check() {
+        chron::Stamp::Malformed => {
+            s.filt_fault = 1;
+            let sys = &*s.syscalls;
+            let m = b"[store_source] FAULT: plan param is not a 32-byte digest - NOTHING passes";
+            dev_log(sys, 1, m.as_ptr(), m.len());
+            return;
+        }
+        chron::Stamp::Held => {
+            let sys = &*s.syscalls;
+            let mut line = [0u8; chron::PLAN_LOG_CAP];
+            let n = s.plan.log_line(b"[store_source] init", &mut line);
+            dev_log(sys, 3, line.as_ptr(), n);
+        }
+        chron::Stamp::Absent => {}
+    }
     if !s.filt_in.given() && !s.kinds_in.given() && s.filt_fault == 0 {
         return;
     }

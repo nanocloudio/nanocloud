@@ -72,6 +72,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: vict_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: vict_p, param: plan }
     key_prefix: "/"
     # A preempted Pod leaves its tomb: its node learns of the delete.
     tomb: "/~tomb"
@@ -81,6 +85,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: bind_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: bind_p, param: plan }
     key_prefix: "/pods/"
   - name: sc_events
     type: store_effect
@@ -88,6 +96,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: record_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: record_p, param: plan }
     key_prefix: "/events/"
   # the ready-nodes projection (the DaemonSet chain's rdy decision)
   - name: ds_nodes
@@ -100,6 +112,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: rdy, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: rdy, param: plan }
     key_prefix: "/ready-nodes/"
     domain: main
 

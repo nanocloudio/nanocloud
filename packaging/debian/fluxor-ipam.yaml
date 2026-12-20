@@ -26,6 +26,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pa_cur, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pa_cur, param: plan }
     key_prefix: "/ipam-cursor/"
     flat: 1
     ints: "n,net,span"
@@ -35,6 +39,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pa_claim, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pa_claim, param: plan }
     key_prefix: "/ipam/pod/"
   - name: ip_bump
     type: store_effect
@@ -42,6 +50,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pa_bump, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pa_bump, param: plan }
     key_prefix: "/ipam-cursor/"
   - name: ip_lease
     type: store_effect
@@ -49,6 +61,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pa_lease, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pa_lease, param: plan }
   - name: ip_used
     type: store_source
     prefix: "/ipam-lease/"
@@ -61,6 +77,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pb_claim, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pb_claim, param: plan }
     key_prefix: "/ipam/pod/"
   - name: ip_pool
     type: store_effect
@@ -68,6 +88,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pb_pool, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pb_pool, param: plan }
     flat: 1
     ints: "cidr!ip4,cidr!prefix"
   - name: ip_ready
@@ -76,6 +100,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pb_ready, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pb_ready, param: plan }
     key_prefix: "/ipam-cursor/"
   - name: ip_wake
     type: store_effect
@@ -83,6 +111,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: wake, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: wake, param: plan }
   - name: ip_claims
     type: store_source
     prefix: "/ipam/pod/"
@@ -96,6 +128,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: pr_owner, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: pr_owner, param: plan }
     key_prefix: "/ipam-lease/"
     ints: ".!ip4"
   - name: ip_req
@@ -104,6 +140,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: pr_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: pr_req, param: plan }
     key_prefix: "/ipam-request/"
   - name: ip_free
     type: store_effect
@@ -111,6 +151,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: pr_free, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: pr_free, param: plan }
     key_prefix: "/ipam/pod/"
   - name: ip_orphan
     type: store_source
@@ -125,6 +169,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: po_lease, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: po_lease, param: plan }
     key_prefix: "/ipam-lease/"
   - name: ip_orphan_r
     type: store_effect
@@ -132,6 +180,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: po_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: po_req, param: plan }
     key_prefix: "/ipam-request/"
 
 wiring:

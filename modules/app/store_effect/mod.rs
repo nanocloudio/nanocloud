@@ -95,6 +95,7 @@ pub mod dec {
     include!("../../../target/fluxor/chronicle-common/pipeline_core.rs");
     include!("../../../target/fluxor/chronicle-common/decision_core.rs");
     include!("../../../target/fluxor/chronicle-common/blob_core.rs");
+    include!("../../../target/fluxor/chronicle-common/plan_stamp_core.rs");
 }
 
 /// The decision container — sized as Chronicle's own `decision` engine sizes
@@ -460,6 +461,9 @@ struct State {
     /// Records the decision dropped (an empty outcome) or failed on.
     dec_dropped: u32,
     dec_failed: u32,
+    /// The Plan the fused decision came from (`plan` param): its digest,
+    /// logged at load, so a running node names the Plan it runs.
+    plan: dec::PlanStamp,
     /// `count_where`: the decision OP_COUNT runs over each child (see
     /// [`count_child`]), a `blob` param arriving into `cw_cont`. A container
     /// cut short, past its cap, or that does not scan is `cw_fault`, and
@@ -3550,6 +3554,12 @@ mod params_def {
         15, decision, blob, 0
             => |s, d, len| { s.dec_in.take(&mut s.dec_cont, core::slice::from_raw_parts(d, len)); };
 
+        // The sealed Plan's digest, 32 bytes, as `@plan_compiler` gives it
+        // with `param: plan` (chronicle plan_stamp_core). Logged at load and
+        // otherwise inert; any other length is a fault, like a bad `decision`.
+        50, plan, blob, 0
+            => |s, d, len| { s.plan.take(core::slice::from_raw_parts(d, len)); };
+
         // The per-child decision OP_COUNT counts by, a `blob` like `decision`.
         21, count_where, blob, 0
             => |s, d, len| { s.cw_in.take(&mut s.cw_cont, core::slice::from_raw_parts(d, len)); };
@@ -3619,6 +3629,7 @@ pub unsafe extern "C" fn module_new(
         s.dec_fault = 0;
         s.dec_dropped = 0;
         s.dec_failed = 0;
+        s.plan = dec::PlanStamp::new();
         s.cw_in = dec::BlobIn::new();
         s.cw_len = 0;
         s.cw_fault = 0;
@@ -3648,6 +3659,10 @@ pub unsafe extern "C" fn module_new(
                 _ => s.dec_fault = 1,
             }
         }
+        let plan = s.plan.check();
+        if plan == dec::Stamp::Malformed {
+            s.dec_fault = 1;
+        }
         if s.cw_in.given() {
             match s.cw_in.whole() {
                 Some(n) if dec::scan_decision_container(&s.cw_cont[..n]).is_ok() => {
@@ -3671,10 +3686,19 @@ pub unsafe extern "C" fn module_new(
             let m = b"[store_effect] patch_keys past PATCH_KEYS_MAX - DROPPED, every list merges atomically";
             dev_log(sys, 1, m.as_ptr(), m.len());
         }
-        if s.dec_fault != 0 {
+        if plan == dec::Stamp::Malformed {
+            let sys = &*(syscalls as *const SyscallTable);
+            let m = b"[store_effect] FAULT: plan param is not a 32-byte digest";
+            dev_log(sys, 1, m.as_ptr(), m.len());
+        } else if s.dec_fault != 0 {
             let sys = &*(syscalls as *const SyscallTable);
             let m = b"[store_effect] FAULT: decision param invalid, truncated, or needs a builtin not in this build";
             dev_log(sys, 1, m.as_ptr(), m.len());
+        } else if plan == dec::Stamp::Held {
+            let sys = &*(syscalls as *const SyscallTable);
+            let mut line = [0u8; dec::PLAN_LOG_CAP];
+            let n = s.plan.log_line(b"[store_effect] init", &mut line);
+            dev_log(sys, 3, line.as_ptr(), n);
         }
         0
     }

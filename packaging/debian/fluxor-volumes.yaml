@@ -101,6 +101,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_provision.plan
         params: { pipeline: vp_ask }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_provision.plan
+        params: { pipeline: vp_ask, param: plan }
   - name: vp_class
     type: store_effect
     key_prefix: "/storageclasses/"
@@ -113,6 +117,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_provision.plan
         params: { pipeline: vp_open }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_provision.plan
+        params: { pipeline: vp_open, param: plan }
   - name: vp_create
     type: store_effect
     key_prefix: "/volume-provisions/"
@@ -131,6 +139,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_provision.plan
         params: { pipeline: vp_step }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_provision.plan
+        params: { pipeline: vp_step, param: plan }
   - name: vp_store
     type: store_effect
     key_prefix: "/volume-provisions/"
@@ -141,6 +153,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_effect.plan
         params: { pipeline: vx_act }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_effect.plan
+        params: { pipeline: vx_act, param: plan }
   - name: vp_route
     type: decision
     params:
@@ -148,6 +164,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_route.plan
         params: { pipeline: vx_route_provision }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_route.plan
+        params: { pipeline: vx_route_provision, param: plan }
   - name: vp_record
     type: decision
     params:
@@ -155,6 +175,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_effect.plan
         params: { pipeline: vx_record }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_effect.plan
+        params: { pipeline: vx_record, param: plan }
   - name: vp_out
     type: store_effect
     key_prefix: "/volume-provisions/"
@@ -177,6 +201,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_attach.plan
         params: { pipeline: va_attach }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_attach.plan
+        params: { pipeline: va_attach, param: plan }
   - name: va_epoch
     type: decision
     params:
@@ -184,6 +212,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_attach_epoch.plan
         params: { pipeline: va_epoch }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_attach_epoch.plan
+        params: { pipeline: va_epoch, param: plan }
   - name: va_detach
     type: decision
     params:
@@ -191,6 +223,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_detach.plan
         params: { pipeline: va_detach }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_detach.plan
+        params: { pipeline: va_detach, param: plan }
   - name: va_store
     type: store_effect
     key_prefix: "/volume-attachments/"
@@ -201,6 +237,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_effect.plan
         params: { pipeline: vx_act }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_effect.plan
+        params: { pipeline: vx_act, param: plan }
   - name: va_vk_act
     type: decision
     params:
@@ -208,6 +248,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_key_effect.plan
         params: { pipeline: vk_act }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_key_effect.plan
+        params: { pipeline: vk_act, param: plan }
   - name: va_vx_route
     type: decision
     params:
@@ -215,6 +259,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_route.plan
         params: { pipeline: vx_route_attach }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_route.plan
+        params: { pipeline: vx_route_attach, param: plan }
   - name: va_vk_route
     type: decision
     params:
@@ -222,6 +270,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_route.plan
         params: { pipeline: vk_route_attach }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_route.plan
+        params: { pipeline: vk_route_attach, param: plan }
   - name: va_vx_record
     type: decision
     params:
@@ -229,6 +281,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_effect.plan
         params: { pipeline: vx_record }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_effect.plan
+        params: { pipeline: vx_record, param: plan }
   - name: va_vk_record
     type: decision
     params:
@@ -236,6 +292,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_key_effect.plan
         params: { pipeline: vk_record }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_key_effect.plan
+        params: { pipeline: vk_record, param: plan }
   - name: va_out
     type: store_effect
     key_prefix: "/volume-attachments/"
@@ -255,6 +315,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_delete.plan
         params: { pipeline: ve_retain }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_delete.plan
+        params: { pipeline: ve_retain, param: plan }
   - name: ve_ask
     type: store_effect
     key_prefix: "/volume-deletions/"
@@ -276,6 +340,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_grant.plan
         params: { pipeline: vg_step }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_grant.plan
+        params: { pipeline: vg_step, param: plan }
   - name: vg_store
     type: store_effect
     key_prefix: "/volume-grants/"
@@ -286,6 +354,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_key_effect.plan
         params: { pipeline: vk_act }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_key_effect.plan
+        params: { pipeline: vk_act, param: plan }
   - name: vg_route
     type: decision
     params:
@@ -293,6 +365,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_route.plan
         params: { pipeline: vk_route_grant }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_route.plan
+        params: { pipeline: vk_route_grant, param: plan }
   - name: vg_record
     type: decision
     params:
@@ -300,6 +376,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_key_effect.plan
         params: { pipeline: vk_record }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_key_effect.plan
+        params: { pipeline: vk_record, param: plan }
   - name: vg_out
     type: store_effect
     key_prefix: "/volume-grants/"
@@ -321,6 +401,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_rotate.plan
         params: { pipeline: vt_prepare }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_rotate.plan
+        params: { pipeline: vt_prepare, param: plan }
   - name: vt_migrate
     type: decision
     params:
@@ -328,6 +412,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_rotate.plan
         params: { pipeline: vt_migrate }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_rotate.plan
+        params: { pipeline: vt_migrate, param: plan }
   - name: vt_store
     type: store_effect
     key_prefix: "/volume-rotations/"
@@ -338,6 +426,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_key_effect.plan
         params: { pipeline: vk_act }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_key_effect.plan
+        params: { pipeline: vk_act, param: plan }
   - name: vt_route
     type: decision
     params:
@@ -345,6 +437,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_route.plan
         params: { pipeline: vk_route_rotate }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_route.plan
+        params: { pipeline: vk_route_rotate, param: plan }
   - name: vt_record
     type: decision
     params:
@@ -352,6 +448,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_key_effect.plan
         params: { pipeline: vk_record }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_key_effect.plan
+        params: { pipeline: vk_record, param: plan }
   - name: vt_out
     type: store_effect
     key_prefix: "/volume-rotations/"
@@ -373,6 +473,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_snapshot.plan
         params: { pipeline: vs_step }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_snapshot.plan
+        params: { pipeline: vs_step, param: plan }
   - name: vs_store
     type: store_effect
     key_prefix: "/volume-snapshots/"
@@ -383,6 +487,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_data_effect.plan
         params: { pipeline: vl_act }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_data_effect.plan
+        params: { pipeline: vl_act, param: plan }
   - name: vs_route
     type: decision
     params:
@@ -390,6 +498,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_route.plan
         params: { pipeline: vl_route_snapshot }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_route.plan
+        params: { pipeline: vl_route_snapshot, param: plan }
   - name: vs_record
     type: decision
     params:
@@ -397,6 +509,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_data_effect.plan
         params: { pipeline: vl_record }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_data_effect.plan
+        params: { pipeline: vl_record, param: plan }
   - name: vs_out
     type: store_effect
     key_prefix: "/volume-snapshots/"
@@ -418,6 +534,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_recovery.plan
         params: { pipeline: vr_recover }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_recovery.plan
+        params: { pipeline: vr_recover, param: plan }
   - name: vr_unwind
     type: decision
     params:
@@ -425,6 +545,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_recovery.plan
         params: { pipeline: vr_unwind }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_recovery.plan
+        params: { pipeline: vr_unwind, param: plan }
   - name: vr_store
     type: store_effect
     key_prefix: "/volume-recoveries/"
@@ -435,6 +559,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_data_effect.plan
         params: { pipeline: vl_act }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_data_effect.plan
+        params: { pipeline: vl_act, param: plan }
   - name: vr_route
     type: decision
     params:
@@ -442,6 +570,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_route.plan
         params: { pipeline: vl_route_recovery }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_route.plan
+        params: { pipeline: vl_route_recovery, param: plan }
   - name: vr_record
     type: decision
     params:
@@ -449,6 +581,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_data_effect.plan
         params: { pipeline: vl_record }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_data_effect.plan
+        params: { pipeline: vl_record, param: plan }
   - name: vr_out
     type: store_effect
     key_prefix: "/volume-recoveries/"
@@ -470,6 +606,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_delete.plan
         params: { pipeline: ve_step }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_delete.plan
+        params: { pipeline: ve_step, param: plan }
   - name: vd_store
     type: store_effect
     key_prefix: "/volume-deletions/"
@@ -480,6 +620,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_data_effect.plan
         params: { pipeline: vl_act }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_data_effect.plan
+        params: { pipeline: vl_act, param: plan }
   - name: vd_route
     type: decision
     params:
@@ -487,6 +631,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_route.plan
         params: { pipeline: vl_route_delete }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_route.plan
+        params: { pipeline: vl_route_delete, param: plan }
   - name: vd_record
     type: decision
     params:
@@ -494,6 +642,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_data_effect.plan
         params: { pipeline: vl_record }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_data_effect.plan
+        params: { pipeline: vl_record, param: plan }
   - name: vd_out
     type: store_effect
     key_prefix: "/volume-deletions/"
@@ -515,6 +667,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_claim.plan
         params: { pipeline: vc_claim }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_claim.plan
+        params: { pipeline: vc_claim, param: plan }
   - name: vc_store
     type: store_effect
     key_prefix: "/volumes/"
@@ -525,6 +681,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_claim.plan
         params: { pipeline: vc_act }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_claim.plan
+        params: { pipeline: vc_act, param: plan }
   - name: mount_effect
   - name: vc_done
     type: decision
@@ -533,6 +693,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_claim.plan
         params: { pipeline: vc_done }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_claim.plan
+        params: { pipeline: vc_done, param: plan }
   - name: vc_out
     type: store_effect
     key_prefix: "/volumes/"
@@ -555,6 +719,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume_records.plan
       params: { pipeline: vw_pin_snap }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume_records.plan
+      params: { pipeline: vw_s1, param: plan }
   - name: vw_s2
     type: store_effect
     decision:
@@ -570,12 +738,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume_records.plan
       params: { pipeline: vw_pin_key }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume_records.plan
+      params: { pipeline: vw_s2, param: plan }
   - name: vw_s3
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume_records.plan
       params: { pipeline: vw_s3 }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume_records.plan
+      params: { pipeline: vw_s3, param: plan }
     key_prefix: ""
   - name: vw_answer
     type: decision
@@ -584,6 +760,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume_records.plan
         params: { pipeline: vw_answer }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume_records.plan
+        params: { pipeline: vw_answer, param: plan }
   - name: loam_effect
     admin: "127.0.0.1:7443"
     capability: /etc/nanocloud/volumes/node.cap

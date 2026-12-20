@@ -144,6 +144,10 @@ modules:
         build: "@plan_compiler"
         from: "$ROOT/modules/app/_chronicle/kube.plan"
         params: { pipeline: kd_pass, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_pass, param: plan }
   - name: kube_route
     type: decision
     params:
@@ -151,6 +155,10 @@ modules:
         build: "@plan_compiler"
         from: "$ROOT/modules/app/_chronicle/kube.plan"
         params: { pipeline: kd_route, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_route, param: plan }
   - name: admit
     type: decision
     params:
@@ -159,6 +167,10 @@ modules:
         build: "@plan_compiler"
         from: "$ROOT/modules/app/_chronicle/apiplane_auth.plan"
         params: { pipeline: admit, stage: called }
+      plan:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/apiplane_auth.plan"
+        params: { pipeline: admit, param: plan }
   - name: kagi_verify
     audience: "nanocloud"
     issuer: "https://kubernetes.default.svc"
@@ -172,6 +184,10 @@ modules:
         build: "@plan_compiler"
         from: "$ROOT/modules/app/_chronicle/apiplane_auth.plan"
         params: { pipeline: decide, stage: answer }
+      plan:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/apiplane_auth.plan"
+        params: { pipeline: decide, param: plan }
   - name: enc_http
     type: pipeline
     params:

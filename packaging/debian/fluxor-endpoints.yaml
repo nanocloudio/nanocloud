@@ -48,6 +48,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints.plan
       params: { pipeline: ak, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints.plan
+      params: { pipeline: ak, param: plan }
     key_prefix: "/probe-status/"
     flat: 1
     paths: "ready"
@@ -58,6 +62,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints.plan
       params: { pipeline: dl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints.plan
+      params: { pipeline: dl, param: plan }
     key_prefix: "/pod-probes/"
     flat: 1
     paths: "rp_cmd"
@@ -71,6 +79,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints.plan
       params: { pipeline: pd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints.plan
+      params: { pipeline: pd, param: plan }
     key_prefix: "/pods/"
     ints: "spec.terminationGracePeriodSeconds,metadata.deletionGracePeriodSeconds"
   # Its node, for its zone (`topology.kubernetes.io/zone`).
@@ -80,6 +92,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints.plan
       params: { pipeline: nd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints.plan
+      params: { pipeline: nd, param: plan }
     key_prefix: "/nodes/"
     paths: "metadata.labels.\"topology.kubernetes.io/zone\""
   # The row as it stands: its generation, and the drain it may be in.
@@ -89,6 +105,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints.plan
       params: { pipeline: pv, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints.plan
+      params: { pipeline: pv, param: plan }
     key_prefix: "/endpoint-rows/"
     flat: 1
     paths: "ip,state,uid,at"
@@ -101,6 +121,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints.plan
       params: { pipeline: sl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints.plan
+      params: { pipeline: sl, param: plan }
     key_prefix: "/endpoint-rows/"
     wall: 2
   - name: ep_sl_source
@@ -116,6 +140,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints.plan
       params: { pipeline: ex, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints.plan
+      params: { pipeline: ex, param: plan }
     key_prefix: "/pods/"
   # A gone Pod's row drains (terminating, the moment now, 30 s unless a
   # grace is recorded; a notready one goes); a gone Service's goes.
@@ -125,6 +153,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints.plan
       params: { pipeline: pr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints.plan
+      params: { pipeline: pr, param: plan }
     key_prefix: "/endpoint-rows/"
     wall: 2
   # The drain's end: a row's `at` plus its `grace` arms the timer; the
@@ -143,6 +175,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ttl.plan
       params: { pipeline: ex, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ttl.plan
+      params: { pipeline: ex, param: plan }
     key_prefix: "/endpoint-rows/"
   - name: ep_svcs
     type: store_source
@@ -157,6 +193,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints_doc.plan
       params: { pipeline: dc, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints_doc.plan
+      params: { pipeline: dc, param: plan }
     key_prefix: "/endpoint-lists/"
   # A deleted Service's /endpoint-lists/ fold goes with it (its rows are
   # pruned above).
@@ -172,6 +212,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints_doc.plan
       params: { pipeline: gn, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints_doc.plan
+      params: { pipeline: gn, param: plan }
     key_prefix: "/endpoint-lists/"
   # The API's documents: every Service's EndpointSlice and Endpoints,
   # rendered from it and its rows by store_stamped's EP_DOCS (on its heap:
@@ -188,6 +232,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints_doc.plan
       params: { pipeline: ad, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints_doc.plan
+      params: { pipeline: ad, param: plan }
     ep_docs: "/services/|/endpoint-rows/|/pods/|/endpointslices/|/endpoints/"
     tomb: "/~tomb"
   # A managed EndpointSlice or Endpoints whose Service is gone: EP_DOCS
@@ -204,6 +252,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints_doc.plan
       params: { pipeline: ag, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints_doc.plan
+      params: { pipeline: ag, param: plan }
     ep_docs: "/services/|/endpoint-rows/|/pods/|/endpointslices/|/endpoints/"
     tomb: "/~tomb"
   - name: ep_api_eps
@@ -218,6 +270,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/endpoints_doc.plan
       params: { pipeline: ag, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/endpoints_doc.plan
+      params: { pipeline: ag, param: plan }
     ep_docs: "/services/|/endpoint-rows/|/pods/|/endpointslices/|/endpoints/"
     tomb: "/~tomb"
 

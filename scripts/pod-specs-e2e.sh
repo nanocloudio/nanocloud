@@ -133,6 +133,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/pod_specs.plan"
       params: { pipeline: gone_p }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/pod_specs.plan"
+      params: { pipeline: gone_p, param: plan }
     key_prefix: "/~node/"
 wiring:
   - from: ps_pods.record_out

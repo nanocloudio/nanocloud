@@ -93,6 +93,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/kube.plan
         params: { pipeline: kd_pass, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/kube.plan
+        params: { pipeline: kd_pass, param: plan }
   - name: kube_sel
     type: pipeline
     params:
@@ -104,6 +108,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/kube.plan
         params: { pipeline: ks_pass, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/kube.plan
+        params: { pipeline: ks_pass, param: plan }
   - name: kube_facts
     type: pipeline
     params:
@@ -116,6 +124,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/kube.plan
         params: { pipeline: kd_facts, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/kube.plan
+        params: { pipeline: kd_facts, param: plan }
   - name: kube_route
     type: decision
     params:
@@ -126,6 +138,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/kube.plan
         params: { pipeline: kd_route, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/kube.plan
+        params: { pipeline: kd_route, param: plan }
   - name: admit
     type: decision
     params:
@@ -133,6 +149,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_admit.plan
         params: { pipeline: admit, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_admit.plan
+        params: { pipeline: admit, param: plan }
   # OpenAPI v3 documents, for the requests `admit` tagged — a second node
   # because discovery and OpenAPI together pass one container's 16 KiB.
   - name: oapi
@@ -142,6 +162,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_admit.plan
         params: { pipeline: oapi, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_admit.plan
+        params: { pipeline: oapi, param: plan }
   # A Device's claim token and the nanocloud.io/device signer that redeems
   # it (modules/app/device_pki): it answers the certificate requests `admit`
   # leaves it and hands every other record on as it came. Its trust domain
@@ -208,6 +232,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane.plan
         params: { pipeline: ident, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane.plan
+        params: { pipeline: ident, param: plan }
   # The authority-epoch FENCE (apiplane_fence.plan), between `ident` and
   # `rbac`: a managed credential's (a ManagementBinding's, management.plan)
   # write must name its authority epoch (header Nanocloud-Authority-Epoch),
@@ -226,6 +254,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_fence.plan
       params: { pipeline: fence_newer }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_fence.plan
+      params: { pipeline: fence, param: plan }
     key_prefix: "/authority-epochs/"
   - name: fenced
     type: decision
@@ -234,6 +266,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_fence.plan
         params: { pipeline: fenced }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_fence.plan
+        params: { pipeline: fenced, param: plan }
   - name: gate
     type: decision
     params:
@@ -241,6 +277,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane.plan
         params: { pipeline: gate, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane.plan
+        params: { pipeline: gate, param: plan }
   - name: se_body
     # A STAGED body's name, read from its blob (a create names its object in
     # the body), and its data's size; nothing for an inline one.
@@ -249,6 +289,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_watch.plan
       params: { pipeline: w_body, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_watch.plan
+      params: { pipeline: w_body, param: plan }
     key_prefix: "/blobs/sha256/"
     paths: "metadata.name"
     # 50, 51: what upstream bounds a ConfigMap's or Secret's data by; 52..55
@@ -274,6 +318,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission_k8s.plan
       params: { pipeline: qx_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission_k8s.plan
+      params: { pipeline: qa_p, param: plan }
     key_prefix: "/"
     flat: 1
     ints: "h,u"
@@ -286,6 +334,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission_k8s.plan
       params: { pipeline: eg_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission_k8s.plan
+      params: { pipeline: eg_p, param: plan }
     key_prefix: "/"
     paths: "metadata.labels"
     echo: "60,61"
@@ -299,6 +351,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission_k8s.plan
       params: { pipeline: pb_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission_k8s.plan
+      params: { pipeline: ec_p, param: plan }
     key_prefix: "/"
     count_sel: "spec.selector|@47"
     echo: "40,60,61"
@@ -308,6 +364,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission_k8s.plan
       params: { pipeline: ep_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission_k8s.plan
+      params: { pipeline: ep_p, param: plan }
     key_prefix: "/"
     ints: "status.disruptionsAllowed"
     echo: "40,60,61"
@@ -317,6 +377,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission_k8s.plan
       params: { pipeline: ed_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission_k8s.plan
+      params: { pipeline: ed_p, param: plan }
     key_prefix: "/"
     echo: "40,60,61"
   - name: ad_fin
@@ -326,6 +390,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/admission_k8s.plan
         params: { pipeline: fin_p }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/admission_k8s.plan
+        params: { pipeline: fin_p, param: plan }
   - name: se_probe
     # The API's WRITER. The store decides what upstream decides from state
     # (409 for a create that exists, 404 for a write of nothing, 409 for a
@@ -339,6 +407,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane.plan
       params: { pipeline: probe, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane.plan
+      params: { pipeline: probe, param: plan }
     # A delete leaves the object's last state for a watch's DELETED event.
     tomb: "/~tomb"
     # A staged body is read from its blob and sent as the document.
@@ -384,6 +456,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_reply.plan
         params: { pipeline: act, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_reply.plan
+        params: { pipeline: act, param: plan }
   - name: se_ans
     # A write of a staged body answers with the object it stored: a GET
     # registration the watch chain serves (apiplane_watch `ans`).
@@ -392,6 +468,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_watch.plan
       params: { pipeline: w_ans, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_watch.plan
+      params: { pipeline: w_ans, param: plan }
     key_prefix: "/watch-reg/"
   # Staged request bodies, collected at their deadline (blob_gc.plan).
   - name: gc_src
@@ -405,6 +485,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/blob_gc.plan
       params: { pipeline: gc_blob, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/blob_gc.plan
+      params: { pipeline: gc_blob, param: plan }
     key_prefix: "/blobs/sha256/"
   - name: gc_at
     type: store_effect
@@ -412,6 +496,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/blob_gc.plan
       params: { pipeline: gc_at, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/blob_gc.plan
+      params: { pipeline: gc_at, param: plan }
     key_prefix: "/blobs/at/"
   # TokenRequest (`POST …/serviceaccounts/<name>/token`, apiplane_token.plan):
   # the mint call for a request `probe` handed on. Signed by the ONE issuer
@@ -427,6 +515,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_token.plan
         params: { pipeline: tk_api, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_token.plan
+        params: { pipeline: tk_api, param: plan }
   - name: reply
     type: decision
     params:
@@ -434,6 +526,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_reply.plan
         params: { pipeline: reply, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_reply.plan
+        params: { pipeline: reply, param: plan }
   # ---- the WATCH chain: the store's change feed -> events on registered connections ----
   # apiplane_watch.plan. ONE connector for every resource, serving LISTs and
   # WATCHes alike: each registration (/watch-reg/<cid>, written by the request
@@ -478,12 +574,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_watch.plan
       params: { pipeline: w_filter, param: stage_kinds }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_watch.plan
+      params: { pipeline: w_filter, param: plan }
   - name: ws_emit
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_watch.plan
       params: { pipeline: w_emit, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_watch.plan
+      params: { pipeline: w_emit, param: plan }
     key_prefix: "/watch-reg/"
   # A deleted object's last state (se_act `tomb`), kept for a watch's DELETED
   # event and expired by its deadline (ttl.plan).
@@ -506,6 +610,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/tomb.plan
       params: { pipeline: ex, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/tomb.plan
+      params: { pipeline: ex, param: plan }
     key_prefix: "/~"
   - name: tomb_specs
     type: store_effect
@@ -513,6 +621,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/tomb.plan
       params: { pipeline: spec_p, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/tomb.plan
+      params: { pipeline: spec_p, param: plan }
     key_prefix: "/~node/"
   - name: enc_http
     type: pipeline
@@ -528,6 +640,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_reply.plan
         params: { pipeline: encode, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_reply.plan
+        params: { pipeline: encode, param: plan }
       encode: {hex: "010002010000006204010100020200000062020101000204000000620101600100106002000000646010006170706c69636174696f6e2f6a736f6e0100020300000061010002050000006101000206000000610100020700000061010002080000006101000209000000610100020a00000061650201f068"}
   # TLS 1.3 termination. Bearer-token clients (kubectl with a service-account
   # token) and client certificates share this listener: nanocloud-compose.sh
@@ -558,6 +674,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane.plan
       params: { pipeline: authz, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane.plan
+      params: { pipeline: authz, param: plan }
     key_prefix: "/rbac-g/"
     wild: "18,26,20,22,24"
   # RBAC ESCALATION (apiplane_esc.plan, _shared/rbac_cover.rs): a write of
@@ -571,6 +691,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_esc.plan
       params: { pipeline: esc, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_esc.plan
+      params: { pipeline: esc, param: plan }
     blob: "/blobs/sha256/"
     cover: "/rbac-g/|/roles/|/clusterroles/|/rbac-agg/"
   - name: escd
@@ -580,6 +704,10 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_esc.plan
         params: { pipeline: escd }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_esc.plan
+        params: { pipeline: escd, param: plan }
   # The kind's SCOPE (apiplane_scope.plan): a cluster-scoped kind on a
   # namespaced path, or a namespaced one on the cluster path with a name or
   # a write, is 404 — a custom kind's scope read from its CRD's row
@@ -591,6 +719,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_scope.plan
       params: { pipeline: scope, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_scope.plan
+      params: { pipeline: scope, param: plan }
     # `/apis`: the /discovery-groups/ rows' values in an APIGroupList.
     list_values: 1
     list_open: "{\"kind\":\"APIGroupList\",\"apiVersion\":\"v1\",\"groups\":["
@@ -601,6 +733,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_scope.plan
       params: { pipeline: disc, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_scope.plan
+      params: { pipeline: disc, param: plan }
     # A custom group-version: its /discovery-res/ rows in an APIResourceList.
     list_values: 1
     list_open: "{\"kind\":\"APIResourceList\",\"apiVersion\":\"v1\",\"groupVersion\":\"{{tail}}\",\"resources\":["
@@ -612,6 +748,10 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_scope.plan
         params: { pipeline: scoped, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_scope.plan
+        params: { pipeline: scoped, param: plan }
   # Kubernetes RBAC is PARAMS (rbac_rules.plan, rbac_grants.plan,
   # rbac_prune.plan): Roles/ClusterRoles/RoleBindings/ClusterRoleBindings
   # are expanded into a grant index /rbac-g/<id>/<scope>|<verb>|<res> that
@@ -629,6 +769,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_rules.plan
       params: { pipeline: ro_rule, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_rules.plan
+      params: { pipeline: ro_rule, param: plan }
     key_prefix: "/rbac-rule/"
   - name: rb_croles
     type: store_source
@@ -642,6 +786,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_rules.plan
       params: { pipeline: cr_rule, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_rules.plan
+      params: { pipeline: cr_rule, param: plan }
     key_prefix: "/rbac-rule/"
   - name: rb_rules
     type: store_source
@@ -654,6 +802,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_rules.plan
       params: { pipeline: ru_perm, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_rules.plan
+      params: { pipeline: ru_perm, param: plan }
     key_prefix: "/rbac-perm/"
   - name: rb_rbs
     type: store_source
@@ -667,6 +819,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: rb_row, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: rb_row, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_crbs
     type: store_source
@@ -680,6 +836,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: crb_row, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: crb_row, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_perms
     type: store_source
@@ -695,6 +855,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: gr_src, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: gr_src, param: plan }
     key_prefix: "/rbac-src/"
   - name: rb_g_e
     type: store_effect
@@ -702,6 +866,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: gr_g, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: gr_g, param: plan }
     key_prefix: "/rbac-g/"
   - name: rb_prule
     type: store_source
@@ -714,6 +882,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_prule_del
     type: store_effect
@@ -721,6 +893,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-rule/"
   - name: rb_pbind
     type: store_source
@@ -733,6 +909,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_pbind_del
     type: store_effect
@@ -740,6 +920,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_pperm
     type: store_source
@@ -752,12 +936,20 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_chk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_chk, param: plan }
   - name: rb_pperm_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_drop, param: plan }
     key_prefix: "/rbac-perm/"
   # aggregationRule as params (rbac_agg.plan): each binding of an aggregating
   # ClusterRole mirrored as a binding of every role its selectors match.
@@ -773,6 +965,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_agg.plan
       params: { pipeline: ag_sel, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_agg.plan
+      params: { pipeline: ag_sel, param: plan }
     key_prefix: "/rbac-aggsel/"
   - name: rb_aggsrc
     type: store_source
@@ -792,12 +988,20 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/rbac_agg.plan
         params: { pipeline: ag_map, param: stage_kinds }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/rbac_agg.plan
+        params: { pipeline: ag_map, param: plan }
   - name: rb_agg
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_agg.plan
       params: { pipeline: ag_agg, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_agg.plan
+      params: { pipeline: ag_agg, param: plan }
     key_prefix: "/rbac-agg/"
   - name: rb_mirrorsrc
     type: store_source
@@ -813,6 +1017,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_agg.plan
       params: { pipeline: ag_mirror, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_agg.plan
+      params: { pipeline: ag_mirror, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_paggsel
     type: store_source
@@ -825,6 +1033,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_paggsel_del
     type: store_effect
@@ -832,6 +1044,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-aggsel/"
   - name: rb_pagg
     type: store_source
@@ -844,6 +1060,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_pagg_del
     type: store_effect
@@ -851,6 +1071,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-agg/"
   - name: rb_paggrole
     type: store_source
@@ -863,12 +1087,20 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_chk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_chk, param: plan }
   - name: rb_paggrole_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_drop, param: plan }
     key_prefix: "/rbac-agg/"
   - name: rb_pmirror
     type: store_source
@@ -881,12 +1113,20 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_chk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_chk, param: plan }
   - name: rb_pmirror_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_drop, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_psrc
     type: store_source
@@ -900,18 +1140,30 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: sr_perm, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: sr_perm, param: plan }
   - name: rb_psrc_bp
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: sr_bind, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: sr_bind, param: plan }
   - name: rb_psrc_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: sr_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: sr_drop, param: plan }
     key_prefix: "/rbac-src/"
   - name: rb_pg
     type: store_source
@@ -925,6 +1177,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: gr_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: gr_drop, param: plan }
     key_prefix: "/rbac-g/"
   # CustomResourceDefinitions as params (crd.plan): each CRD upstream would
   # admit becomes its scope row (/crd-scope/<plural>.<group>, what `scope`
@@ -943,6 +1199,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cr_scope, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cr_scope, param: plan }
     key_prefix: "/crd-scope/"
   - name: crd_vers
     type: store_scan
@@ -956,6 +1216,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cr_res, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cr_res, param: plan }
     key_prefix: "/discovery-res/"
   # A served version's status and scale subresources, rows beside its kind's.
   - name: crd_res_st
@@ -964,6 +1228,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_rstat, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_rstat, param: plan }
     key_prefix: "/discovery-res/"
   - name: crd_res_sc
     type: store_effect
@@ -971,6 +1239,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_rscale, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_rscale, param: plan }
     key_prefix: "/discovery-res/"
   # A served group-version, ranked (crd_groups.plan), and the group's row
   # made by its first CRD; the group's row composed from every gv row under
@@ -982,6 +1254,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_gv, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_gv, param: plan }
     key_prefix: "/discovery-gv/"
   - name: crd_gn
     type: store_effect
@@ -989,6 +1265,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_gname, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_gname, param: plan }
     key_prefix: "/discovery-groups/"
   - name: crd_gc
     type: store_source
@@ -1003,6 +1283,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_gcomp, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_gcomp, param: plan }
     key_prefix: "/discovery-groups/"
   - name: crd_gvp
     type: store_source
@@ -1014,12 +1298,20 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cgv_count, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cgv_count, param: plan }
   - name: crd_gvp_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cgv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cgv_drop, param: plan }
     key_prefix: "/discovery-gv/"
   # The groups this server serves itself, one /discovery-groups/ row.
   - name: crd_bi
@@ -1033,6 +1325,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cr_builtin, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cr_builtin, param: plan }
     key_prefix: "/discovery-groups/"
   - name: crd_ps
     type: store_source
@@ -1045,6 +1341,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cs_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cs_drop, param: plan }
     key_prefix: "/crd-scope/"
   - name: crd_pr
     type: store_source
@@ -1059,6 +1359,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: crs_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: crs_get, param: plan }
     hash: "."
   - name: crd_pr_del
     type: store_effect
@@ -1066,6 +1370,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: crs_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: crs_drop, param: plan }
     key_prefix: "/discovery-res/"
   - name: crd_pg
     type: store_source
@@ -1079,6 +1387,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cg_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cg_drop, param: plan }
     key_prefix: "/discovery-groups/"
   # Admission as params (admission.plan): the policy, a quota count, the
   # verdict — the object as admitted (defaults applied) or the refusal.
@@ -1088,6 +1400,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission.plan
       params: { pipeline: ad_pol, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission.plan
+      params: { pipeline: ad_pol, param: plan }
     key_prefix: "/admission-policy/"
     flat: 1
     paths: "required,defaults,quota"
@@ -1099,6 +1415,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission.plan
       params: { pipeline: ad_cnt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission.plan
+      params: { pipeline: ad_cnt, param: plan }
     key_prefix: "/"
     echo: "40,41,42,50,60,63,64"
   - name: ad_dec
@@ -1113,6 +1433,10 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/admission.plan
         params: { pipeline: ad_dec, stage: x, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/admission.plan
+        params: { pipeline: ad_dec, param: plan }
   - name: ad_ver
     type: decision
     params:
@@ -1120,6 +1444,10 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/admission.plan
         params: { pipeline: ad_dec, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/admission.plan
+        params: { pipeline: ad_dec, param: plan }
   - name: dp_source
     type: store_scan
     prefix: "/deployments.apps/"
@@ -1131,6 +1459,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
       params: { pipeline: rd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment.plan
+      params: { pipeline: rd, param: plan }
     key_prefix: "/replicasets.apps/"
     paths: "metadata.labels.pod-template-hash,spec!hash"
   - name: dp_history
@@ -1139,6 +1471,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
       params: { pipeline: arch, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment.plan
+      params: { pipeline: arch, param: plan }
     key_prefix: "/controllerrevisions.apps/"
   - name: dp_apply
     type: store_big
@@ -1150,6 +1486,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
       params: { pipeline: wr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment.plan
+      params: { pipeline: wr, param: plan }
     key_prefix: "/replicasets.apps/"
   - name: dp_events
     type: store_effect
@@ -1157,6 +1497,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
       params: { pipeline: rec, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment.plan
+      params: { pipeline: rec, param: plan }
     key_prefix: "/events/"
   # ReplicaSet convergence is PARAMS, not a module: the nine nodes below are
   # Chronicle's generic engines carrying params compiled from
@@ -1189,6 +1533,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset.plan
       params: { pipeline: prev, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset.plan
+      params: { pipeline: prev, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.labels.pod-template-hash"
   # Stage 2 — THIS ordinal, carrying the predecessor verdict.
@@ -1198,6 +1546,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset.plan
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset.plan
+      params: { pipeline: ask, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.labels.pod-template-hash"
   # Stage 3 — create, delete, roll, or nothing.
@@ -1211,6 +1563,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/pods/"
     # A scale-down's or a roll's delete leaves the Pod's tomb: the node
     # learns of it there, and a watch's DELETED carries the whole Pod.
@@ -1224,6 +1580,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset.plan
       params: { pipeline: rec, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset.plan
+      params: { pipeline: rec, param: plan }
     key_prefix: "/events/"
   # ReplicaSet and Deployment STATUS are params too
   # (modules/app/_chronicle/replicaset_status.plan, deployment_status.plan):
@@ -1247,6 +1607,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset_status.plan
       params: { pipeline: rs_owned_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_p, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
   - name: rss_rdy
@@ -1259,6 +1623,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset_status.plan
       params: { pipeline: rs_ready_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_rdy_p, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
   - name: rss_put
@@ -1267,6 +1635,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset_status.plan
       params: { pipeline: rs_st_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_st_p, param: plan }
     key_prefix: "/replicasets.apps/"
   - name: dps_src
     type: store_scan
@@ -1280,6 +1652,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment_status.plan
       params: { pipeline: dp_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment_status.plan
+      params: { pipeline: dp_p, param: plan }
     key_prefix: "/replicasets.apps/"
     paths: "metadata.uid"
     ints: "status.replicas,status.readyReplicas,status.availableReplicas"
@@ -1293,6 +1669,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment_status.plan
       params: { pipeline: dp_upd_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment_status.plan
+      params: { pipeline: dp_cnt_p, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
   - name: dps_put
@@ -1301,6 +1681,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment_status.plan
       params: { pipeline: dp_st_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment_status.plan
+      params: { pipeline: dp_st_p, param: plan }
     key_prefix: "/deployments.apps/"
   # DaemonSet and StatefulSet status (set_status.plan), counted with the
   # ReplicaSet's predicates.
@@ -1316,6 +1700,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/set_status.plan
       params: { pipeline: ds_want_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/set_status.plan
+      params: { pipeline: ds_want_p, param: plan }
     key_prefix: "/ready-nodes"
   - name: dss_cur
     type: store_stamped
@@ -1327,6 +1715,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset_status.plan
       params: { pipeline: rs_owned_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/set_status.plan
+      params: { pipeline: ds_cur_p, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
   - name: dss_rdy
@@ -1339,6 +1731,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset_status.plan
       params: { pipeline: rs_ready_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/set_status.plan
+      params: { pipeline: ds_rdy_p, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
   - name: dss_put
@@ -1347,6 +1743,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/set_status.plan
       params: { pipeline: ds_st_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/set_status.plan
+      params: { pipeline: ds_st_p, param: plan }
     key_prefix: "/daemonsets.apps/"
   - name: sss_src
     type: store_scan
@@ -1364,6 +1764,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset_status.plan
       params: { pipeline: rs_owned_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/set_status.plan
+      params: { pipeline: sts_all_p, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
   - name: sss_rdy
@@ -1376,6 +1780,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset_status.plan
       params: { pipeline: rs_ready_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/set_status.plan
+      params: { pipeline: sts_rdy_p, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
   - name: sss_put
@@ -1384,6 +1792,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/set_status.plan
       params: { pipeline: sts_st_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/set_status.plan
+      params: { pipeline: sts_st_p, param: plan }
     key_prefix: "/statefulsets.apps/"
   # DaemonSet is PARAMS, not a module. Thirteen ds_* nodes carry the readiness
   # projection (/nodes/ -> /ready-nodes/),
@@ -1407,6 +1819,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/node_lease.plan
       params: { pipeline: seen_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/node_lease.plan
+      params: { pipeline: seen_p, param: plan }
     key_prefix: "/node-seen/"
   - name: nl_leases
     type: store_source
@@ -1422,6 +1838,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/node_lease.plan
       params: { pipeline: stale_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/node_lease.plan
+      params: { pipeline: stale_p, param: plan }
     key_prefix: "/nodes/"
   - name: ds_nodes
     type: store_source
@@ -1433,6 +1853,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: rdy, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: rdy, param: plan }
     key_prefix: "/ready-nodes/"
   # A Node deleted outright is no record under /nodes/: its tomb's index
   # ends its mark (daemonset.plan gone), unless a Node of its name is back.
@@ -1449,6 +1873,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: gone_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: gone_p, param: plan }
     key_prefix: "/ready-nodes/"
   - name: ds_source
     type: store_scan
@@ -1466,6 +1894,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: prb, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: prb, param: plan }
     key_prefix: "/pods/"
   - name: ds_apply
     type: store_big
@@ -1477,6 +1909,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: mk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: mk, param: plan }
     key_prefix: "/pods/"
   - name: ds_pods
     type: store_scan
@@ -1489,6 +1925,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: ask_p, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: ask_p, param: plan }
     key_prefix: "/ready-nodes/"
   - name: ds_collect
     type: store_stamped
@@ -1496,6 +1936,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: prn, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: prn, param: plan }
     key_prefix: "/pods/"
     # The node learns of the delete from the Pod's tomb, and a watch's
     # DELETED carries the whole Pod (heap: one past a record read whole).
@@ -1518,6 +1962,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/statefulset.plan
       params: { pipeline: nb, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/statefulset.plan
+      params: { pipeline: nb, param: plan }
     key_prefix: "/pods/"
     # the neighbour's readiness: its Ready condition
     paths: "status.conditions[type=Ready].status"
@@ -1527,6 +1975,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/statefulset.plan
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/statefulset.plan
+      params: { pipeline: ask, param: plan }
     key_prefix: "/pods/"
   - name: st_apply
     type: store_big
@@ -1538,6 +1990,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/statefulset.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/statefulset.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/pods/"
     # A scale-down's or a roll's delete leaves the Pod's tomb (as rs_apply).
     tomb: "/~tomb"
@@ -1574,6 +2030,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job.plan
       params: { pipeline: seed_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job.plan
+      params: { pipeline: seed_p, param: plan }
     key_prefix: "/job-ctl/"
   - name: jb_ctl
     type: store_scan
@@ -1602,6 +2062,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job.plan
       params: { pipeline: tally_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job.plan
+      params: { pipeline: c0_p, param: plan }
     key_prefix: "/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status"
   - name: jb_w1
@@ -1610,6 +2074,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job.plan
       params: { pipeline: w1_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job.plan
+      params: { pipeline: w1_p, param: plan }
     key_prefix: "/"
     wall: 2
     # The TTL's delete leaves the Job's tomb (a watch's DELETED).
@@ -1620,6 +2088,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job.plan
       params: { pipeline: w2_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job.plan
+      params: { pipeline: w2_p, param: plan }
     key_prefix: "/"
     wall: 2
   - name: jb_status
@@ -1635,6 +2107,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job_status.plan
       params: { pipeline: st_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job_status.plan
+      params: { pipeline: st_p, param: plan }
     key_prefix: "/jobs.batch/"
   - name: jb_launch
     type: store_source
@@ -1657,6 +2133,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job_launch.plan
       params: { pipeline: launch_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job_launch.plan
+      params: { pipeline: launch_p, param: plan }
     key_prefix: "/pods/"
   - name: jb_idx
     type: store_source
@@ -1681,6 +2161,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job_launch.plan
       params: { pipeline: itally_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job_launch.plan
+      params: { pipeline: i0_p, param: plan }
     key_prefix: "/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase"
     ints: 'metadata.annotations."batch.kubernetes.io/job-completion-index"'
@@ -1690,6 +2174,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job_launch.plan
       params: { pipeline: i3_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job_launch.plan
+      params: { pipeline: i3_p, param: plan }
     key_prefix: "/job-idx/"
   - name: jb_irec
     type: store_source
@@ -1707,6 +2195,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job_launch.plan
       params: { pipeline: ilaunch_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job_launch.plan
+      params: { pipeline: ilaunch_p, param: plan }
     key_prefix: "/"
   - name: jb_kpods
     type: store_scan
@@ -1720,6 +2212,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job_status.plan
       params: { pipeline: kq_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job_status.plan
+      params: { pipeline: kq_p, param: plan }
     key_prefix: "/"
     flat: 1
     paths: "fin,sp"
@@ -1731,6 +2227,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/job_status.plan
       params: { pipeline: kd_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/job_status.plan
+      params: { pipeline: kd_p, param: plan }
     key_prefix: "/"
     tomb: "/~tomb"
   # PodDisruptionBudget status (pdb.plan): the Pods its selector selects
@@ -1753,6 +2253,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pdb.plan
       params: { pipeline: expected_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pdb.plan
+      params: { pipeline: p0_p, param: plan }
     key_prefix: "/"
     paths: "metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status"
     count_sel: "@36|metadata.labels"
@@ -1766,6 +2270,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pdb.plan
       params: { pipeline: healthy_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pdb.plan
+      params: { pipeline: p1_p, param: plan }
     key_prefix: "/"
     paths: "metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status"
     count_sel: "@36|metadata.labels"
@@ -1775,6 +2283,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pdb.plan
       params: { pipeline: p2_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pdb.plan
+      params: { pipeline: p2_p, param: plan }
     key_prefix: "/poddisruptionbudgets/"
   # ResourceQuota usage (quota.plan): each resource a quota limits, counted
   # (or summed: a Pod's requests and limits) over its namespace ->
@@ -1799,6 +2311,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/quota.plan
       params: { pipeline: weigh_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/quota.plan
+      params: { pipeline: q0_p, param: plan }
     key_prefix: "/"
     paths: "status.phase"
     ints: ".!reqcpu,.!reqmem,.!limcpu,.!limmem"
@@ -1808,6 +2324,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/quota.plan
       params: { pipeline: q1_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/quota.plan
+      params: { pipeline: q1_p, param: plan }
     key_prefix: "/quota-used/"
   - name: q_json
     type: store_effect
@@ -1815,6 +2335,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/quota.plan
       params: { pipeline: q2_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/quota.plan
+      params: { pipeline: q2_p, param: plan }
     key_prefix: "/quota-json/"
   - name: q_st
     type: store_source
@@ -1830,6 +2354,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/quota.plan
       params: { pipeline: st_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/quota.plan
+      params: { pipeline: st_p, param: plan }
     key_prefix: "/resourcequotas/"
   - name: q_gcsrc
     type: store_source
@@ -1842,6 +2370,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/quota.plan
       params: { pipeline: gc_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/quota.plan
+      params: { pipeline: gc_p, param: plan }
     key_prefix: "/"
   # ZoneSummary (zone_node.plan, zone_summary.plan): each Node's row
   # (/zone-node/<node>: its zone, readiness, schedulability, voter label,
@@ -1866,6 +2398,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_node.plan
       params: { pipeline: pw_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_node.plan
+      params: { pipeline: ask_p, param: plan }
     key_prefix: "/"
     paths: "spec.nodeName,status.phase"
     ints: ".!reqcpu,.!reqmem"
@@ -1879,6 +2415,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_node.plan
       params: { pipeline: pw_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_node.plan
+      params: { pipeline: more_p, param: plan }
     key_prefix: "/"
     paths: "spec.nodeName,status.phase"
     ints: ".!reqcpu,.!reqmem"
@@ -1888,6 +2428,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_node.plan
       params: { pipeline: row_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_node.plan
+      params: { pipeline: row_p, param: plan }
     key_prefix: "/zone-node/"
   - name: zn_rdy
     type: store_effect
@@ -1895,6 +2439,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_node.plan
       params: { pipeline: rdy_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_node.plan
+      params: { pipeline: rdy_p, param: plan }
     key_prefix: "/zone-ready/"
   - name: zn_mark
     type: store_effect
@@ -1902,6 +2450,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_node.plan
       params: { pipeline: mark_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_node.plan
+      params: { pipeline: mark_p, param: plan }
     key_prefix: "/zone-list/"
   - name: zn_gsrc
     type: store_source
@@ -1914,6 +2466,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_node.plan
       params: { pipeline: gone_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_node.plan
+      params: { pipeline: gone_p, param: plan }
     key_prefix: "/"
   - name: zl_src
     type: store_source
@@ -1931,6 +2487,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_summary.plan
       params: { pipeline: weigh_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_summary.plan
+      params: { pipeline: first_p, param: plan }
     key_prefix: "/"
     flat: 1
     paths: "zone"
@@ -1945,6 +2505,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_summary.plan
       params: { pipeline: weigh_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_summary.plan
+      params: { pipeline: next_p, param: plan }
     key_prefix: "/"
     flat: 1
     paths: "zone"
@@ -1959,6 +2523,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_summary.plan
       params: { pipeline: weigh_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_summary.plan
+      params: { pipeline: next_p, param: plan }
     key_prefix: "/"
     flat: 1
     paths: "zone"
@@ -1973,6 +2541,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_summary.plan
       params: { pipeline: weigh_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_summary.plan
+      params: { pipeline: next_p, param: plan }
     key_prefix: "/"
     flat: 1
     paths: "zone"
@@ -1987,6 +2559,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_summary.plan
       params: { pipeline: weigh_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_summary.plan
+      params: { pipeline: next_p, param: plan }
     key_prefix: "/"
     flat: 1
     paths: "zone"
@@ -2001,6 +2577,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_summary.plan
       params: { pipeline: weigh_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_summary.plan
+      params: { pipeline: next_p, param: plan }
     key_prefix: "/"
     flat: 1
     paths: "zone"
@@ -2011,6 +2591,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_summary.plan
       params: { pipeline: fig_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_summary.plan
+      params: { pipeline: fig_p, param: plan }
     key_prefix: "/zone-list/"
   - name: zs_put
     type: store_effect
@@ -2018,6 +2602,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/zone_summary.plan
       params: { pipeline: sput_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/zone_summary.plan
+      params: { pipeline: sput_p, param: plan }
     key_prefix: "/zonesummaries.nanocloud.io/"
     wall: 1
   # PriorityClass (priority.plan): the system classes; the global default;
@@ -2037,6 +2625,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/priority.plan
       params: { pipeline: sys1_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/priority.plan
+      params: { pipeline: sys1_p, param: plan }
     key_prefix: "/priorityclasses/"
   - name: pc_sys2
     type: store_stamped
@@ -2046,6 +2638,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/priority.plan
       params: { pipeline: sys2_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/priority.plan
+      params: { pipeline: sys2_p, param: plan }
     key_prefix: "/priorityclasses/"
   - name: pc_cls
     type: store_source
@@ -2057,6 +2653,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/priority.plan
       params: { pipeline: def_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/priority.plan
+      params: { pipeline: def_p, param: plan }
     key_prefix: "/priority-default/"
   - name: pc_dsrc
     type: store_source
@@ -2069,6 +2669,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/priority.plan
       params: { pipeline: defgc_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/priority.plan
+      params: { pipeline: defgc_p, param: plan }
     key_prefix: "/priority-default/"
   - name: pc_pods
     type: store_scan
@@ -2082,6 +2686,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/priority.plan
       params: { pipeline: r0_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/priority.plan
+      params: { pipeline: r0_p, param: plan }
     key_prefix: "/"
   - name: pc_get
     type: store_effect
@@ -2089,6 +2697,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/priority.plan
       params: { pipeline: r1_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/priority.plan
+      params: { pipeline: r1_p, param: plan }
     key_prefix: "/"
     paths: "preemptionPolicy"
     ints: "value"
@@ -2098,6 +2710,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/priority.plan
       params: { pipeline: r2_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/priority.plan
+      params: { pipeline: r2_p, param: plan }
     key_prefix: "/pods/"
   # CronJob is PARAMS (cronjob.plan, cronjob_status.plan), to Kubernetes'
   # semantics: the schedule (standard cron and descriptors; spec.timeZone
@@ -2128,6 +2744,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob.plan
       params: { pipeline: run_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob.plan
+      params: { pipeline: run_p, param: plan }
     key_prefix: "/"
   - name: cj_rec
     type: store_effect
@@ -2135,6 +2755,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob.plan
       params: { pipeline: rec_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob.plan
+      params: { pipeline: rec_p, param: plan }
     key_prefix: "/"
   - name: cj_jobs
     type: store_scan
@@ -2149,6 +2773,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob.plan
       params: { pipeline: a0_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob.plan
+      params: { pipeline: a0_p, param: plan }
     key_prefix: "/"
     flat: 1
     ints: "rp,s"
@@ -2158,6 +2786,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob.plan
       params: { pipeline: a1_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob.plan
+      params: { pipeline: a1_p, param: plan }
     key_prefix: "/"
     # A Replace's delete leaves the Job's tomb.
     tomb: "/~tomb"
@@ -2167,6 +2799,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob.plan
       params: { pipeline: a2_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob.plan
+      params: { pipeline: a2_p, param: plan }
     key_prefix: "/"
   - name: cj_status
     type: store_scan
@@ -2183,6 +2819,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob_status.plan
       params: { pipeline: st_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob_status.plan
+      params: { pipeline: st_p, param: plan }
     key_prefix: "/cronjobs.batch/"
   - name: cj_hjobs
     type: store_scan
@@ -2196,6 +2836,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob_status.plan
       params: { pipeline: h0_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob_status.plan
+      params: { pipeline: h0_p, param: plan }
     key_prefix: "/"
     paths: "spec.successfulJobsHistoryLimit,spec.failedJobsHistoryLimit"
   - name: cj_hcount
@@ -2208,6 +2852,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob_status.plan
       params: { pipeline: newer_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob_status.plan
+      params: { pipeline: h1_p, param: plan }
     key_prefix: "/"
     paths: "metadata.ownerReferences.0.uid,status.conditions[type=Complete].status,status.conditions[type=Failed].status"
     ints: 'metadata.annotations."batch.kubernetes.io/cronjob-scheduled-timestamp"!unix'
@@ -2217,6 +2865,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob_status.plan
       params: { pipeline: h2_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob_status.plan
+      params: { pipeline: h2_p, param: plan }
     key_prefix: "/"
     tomb: "/~tomb"
   - name: cj_actsrc
@@ -2229,6 +2881,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob_status.plan
       params: { pipeline: p0_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob_status.plan
+      params: { pipeline: p0_p, param: plan }
     key_prefix: "/"
   - name: cj_actdel
     type: store_effect
@@ -2236,6 +2892,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob_status.plan
       params: { pipeline: p1_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob_status.plan
+      params: { pipeline: p1_p, param: plan }
     key_prefix: "/"
   - name: cj_lastsrc
     type: store_scan
@@ -2248,6 +2908,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/cronjob_status.plan
       params: { pipeline: lg_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/cronjob_status.plan
+      params: { pipeline: lg_p, param: plan }
     key_prefix: "/cron-last/"
   # HPA is PARAMS: three reads, one arithmetic decision per metric sample (a
   # recommendation), a sliding window that STABILISES them (the max over the
@@ -2268,6 +2932,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/hpa.plan
       params: { pipeline: rd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/hpa.plan
+      params: { pipeline: rd, param: plan }
     key_prefix: "/deployments.apps/"
     ints: "spec.replicas"
   - name: hp_metget
@@ -2276,6 +2944,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/hpa.plan
       params: { pipeline: mt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/hpa.plan
+      params: { pipeline: mt, param: plan }
     key_prefix: "/hpa-metrics/"
     flat: 1
     ints: "cpu"
@@ -2286,6 +2958,10 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/hpa.plan
         params: { pipeline: rc, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/hpa.plan
+        params: { pipeline: rc, param: plan }
   - name: hp_stab
     type: aggregation
     params:
@@ -2293,12 +2969,20 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/hpa.plan
         params: { pipeline: stab, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/hpa.plan
+        params: { pipeline: stab, param: plan }
   - name: hp_patch
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/hpa.plan
       params: { pipeline: ap, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/hpa.plan
+      params: { pipeline: ap, param: plan }
     key_prefix: "/deployments.apps/"
   # ManagementBinding (management.plan): what a managed cell derives from
   # the record of one management plane (spec §9) — the Namespace
@@ -2324,6 +3008,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management.plan
       params: { pipeline: mb_ns, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management.plan
+      params: { pipeline: mb_ns, param: plan }
     key_prefix: "/"
   - name: mb_sa
     type: store_big
@@ -2333,6 +3021,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management.plan
       params: { pipeline: mb_sa, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management.plan
+      params: { pipeline: mb_sa, param: plan }
     key_prefix: "/"
   - name: mb_cr
     type: store_big
@@ -2342,6 +3034,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management.plan
       params: { pipeline: mb_cr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management.plan
+      params: { pipeline: mb_cr, param: plan }
     key_prefix: "/"
   - name: mb_crb
     type: store_big
@@ -2351,6 +3047,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management.plan
       params: { pipeline: mb_crb, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management.plan
+      params: { pipeline: mb_crb, param: plan }
     key_prefix: "/"
   - name: mb_epoch
     type: store_effect
@@ -2358,6 +3058,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management.plan
       params: { pipeline: mb_epoch, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management.plan
+      params: { pipeline: mb_epoch, param: plan }
     key_prefix: "/"
   - name: mb_ask
     type: store_effect
@@ -2365,6 +3069,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management.plan
       params: { pipeline: mb_ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management.plan
+      params: { pipeline: mb_ask, param: plan }
     key_prefix: "/"
   - name: mb_offer
     type: store_effect
@@ -2372,6 +3080,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management.plan
       params: { pipeline: mb_offer }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management.plan
+      params: { pipeline: mb_offer, param: plan }
     key_prefix: "/"
   - name: mb_gc_src
     type: store_scan
@@ -2384,6 +3096,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management_sweep.plan
       params: { pipeline: mb_gc_ask }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management_sweep.plan
+      params: { pipeline: mb_gc_ask, param: plan }
     key_prefix: "/managementbindings.nanocloud.io/"
   - name: mb_gc_collect
     type: store_stamped
@@ -2391,6 +3107,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/clusterrolebindings/"
     tomb: "/~tomb"
   - name: mb_gcr_src
@@ -2404,6 +3124,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management_sweep.plan
       params: { pipeline: mb_gc_ask }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management_sweep.plan
+      params: { pipeline: mb_gc_ask, param: plan }
     key_prefix: "/managementbindings.nanocloud.io/"
   - name: mb_gcr_collect
     type: store_stamped
@@ -2411,6 +3135,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/clusterroles/"
     tomb: "/~tomb"
   - name: mb_gcs_src
@@ -2424,6 +3152,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management_sweep.plan
       params: { pipeline: mb_gc_ask }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management_sweep.plan
+      params: { pipeline: mb_gc_ask, param: plan }
     key_prefix: "/managementbindings.nanocloud.io/"
   - name: mb_gcs_collect
     type: store_stamped
@@ -2431,6 +3163,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/serviceaccounts/nanocloud-management/"
     tomb: "/~tomb"
   # Withdrawal: every offer (key tail <b>/<grant>/<uid>/<digest>) against
@@ -2445,6 +3181,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management_sweep.plan
       params: { pipeline: mb_wd_get }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management_sweep.plan
+      params: { pipeline: mb_wd_get, param: plan }
     key_prefix: "/managementbindings.nanocloud.io/"
     paths: "spec.grant,spec.cellUID,spec.envelopeDigest,metadata.deletionTimestamp"
   - name: mb_wd
@@ -2453,6 +3193,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/management_sweep.plan
       params: { pipeline: mb_wd }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/management_sweep.plan
+      params: { pipeline: mb_wd, param: plan }
     key_prefix: "/"
   # The ownerRef cascade is PARAMS, not a module. These thirteen nodes are two
   # sweeps — the SAME two decisions over different
@@ -2483,6 +3227,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: ask, param: plan }
     key_prefix: "/replicasets.apps/"
   - name: gc_pod_collect
     type: store_stamped
@@ -2490,6 +3238,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/pods/"
     # The node learns of the delete from the Pod's tomb, and a watch's
     # DELETED carries the whole Pod (heap: one past a record read whole).
@@ -2509,6 +3261,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: ask, param: plan }
     key_prefix: "/deployments.apps/"
   - name: gc_rs_collect
     type: store_stamped
@@ -2516,6 +3272,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/replicasets.apps/"
     # An orphan ReplicaSet's tomb, for a watch's DELETED (heap: one with a
     # real template is past a record).
@@ -2533,6 +3293,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: ask, param: plan }
     key_prefix: "/jobs.batch/"
   - name: gc_job_collect
     type: store_stamped
@@ -2540,6 +3304,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/pods/"
     # The node learns of the delete from the Pod's tomb.
     tomb: "/~tomb"
@@ -2556,6 +3324,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: ask, param: plan }
     key_prefix: "/cronjobs.batch/"
   - name: gc_cj_collect
     type: store_stamped
@@ -2563,6 +3335,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/jobs.batch/"
     tomb: "/~tomb"
   - name: gc_ev_source
@@ -2575,6 +3351,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/gc.plan
       params: { pipeline: evcap, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: evcap, param: plan }
     key_prefix: "/events/"
     # An Event capped away leaves its tomb, for a watch's DELETED.
     tomb: "/~tomb"
@@ -2594,6 +3374,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/namespace.plan
       params: { pipeline: sw, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/namespace.plan
+      params: { pipeline: sw, param: plan }
     # Each object swept leaves its tomb, for a watch's DELETED (heap: any
     # object, a Pod's or a ConfigMap's past a record, is read whole); a
     # Pod's node learns of the delete there.
@@ -2611,6 +3395,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/namespace.plan
       params: { pipeline: fin, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/namespace.plan
+      params: { pipeline: fin, param: plan }
     key_prefix: "/namespaces/"
     # The namespace's own tomb, for a watch's DELETED.
     tomb: "/~tomb"
@@ -2650,6 +3438,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: vict_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: vict_p, param: plan }
     key_prefix: "/"
     # A preempted Pod leaves its tomb: its node learns of the delete.
     tomb: "/~tomb"
@@ -2659,6 +3451,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: bind_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: bind_p, param: plan }
     key_prefix: "/pods/"
   - name: sc_events
     type: store_effect
@@ -2666,6 +3462,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: record_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: record_p, param: plan }
     key_prefix: "/events/"
   # The taint manager (scheduler.plan taint/evict): a bound Pod whose node
   # carries a NoExecute taint it does not tolerate is evicted at once; one it
@@ -2686,6 +3486,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: taint_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: taint_p, param: plan }
     key_prefix: "/"
     wall: 2
     tomb: "/~tomb"
@@ -2705,6 +3509,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: evict_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: evict_p, param: plan }
     key_prefix: "/"
     tomb: "/~tomb"
   # A scheduled Pod as its node's ask, in the node's scope
@@ -2754,6 +3562,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume_static.plan
       params: { pipeline: vs_pv }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume_static.plan
+      params: { pipeline: vs_pv, param: plan }
     key_prefix: "/volumes/"
   - name: pvb_pvst
     type: store_effect
@@ -2761,6 +3573,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume_static.plan
       params: { pipeline: vs_bound }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume_static.plan
+      params: { pipeline: vs_bound, param: plan }
     key_prefix: "/persistentvolumeclaims/"
   - name: pvb_pvc
     type: store_source
@@ -2772,6 +3588,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume_static.plan
       params: { pipeline: vs_ask }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume_static.plan
+      params: { pipeline: vs_ask, param: plan }
     key_prefix: "/persistentvolumes/"
     paths: "spec.hostPath.path,spec.local.path,spec.claimRef.namespace,spec.claimRef.name"
   - name: pvb_pvcput
@@ -2780,6 +3600,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume_static.plan
       params: { pipeline: vs_claim }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume_static.plan
+      params: { pipeline: vs_claim, param: plan }
     key_prefix: "/volumes/"
   - name: pvb_pvcst
     type: store_effect
@@ -2787,6 +3611,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume_static.plan
       params: { pipeline: vs_bound }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume_static.plan
+      params: { pipeline: vs_bound, param: plan }
     key_prefix: "/persistentvolumeclaims/"
   # The Pod's status, as its node reports it (pod_status.plan): the Pod the
   # record names is read first, and patched only when its uid is the
@@ -2807,6 +3635,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_status.plan
       params: { pipeline: ask }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_status.plan
+      params: { pipeline: ask, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.uid,spec.nodeName,spec.containers.0.name,spec.containers.0.image"
   - name: pst_node
@@ -2815,6 +3647,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_status.plan
       params: { pipeline: node }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_status.plan
+      params: { pipeline: node, param: plan }
     key_prefix: "/nodes/"
     paths: "status.addresses[type=InternalIP].address"
   - name: pst_patch
@@ -2823,6 +3659,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_status.plan
       params: { pipeline: status }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_status.plan
+      params: { pipeline: status, param: plan }
     key_prefix: "/pods/"
   # The container's status: its own source over the same records (and any
   # Pod changing — the patch above may be what gives a Pod its status), one
@@ -2839,6 +3679,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_status.plan
       params: { pipeline: cs }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_status.plan
+      params: { pipeline: cs, param: plan }
     key_prefix: "/pods/"
   - name: ps_tombs
     # A deleted Pod's tomb, by its index entry (_shared/tomb.rs): small
@@ -2853,6 +3697,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_specs.plan
       params: { pipeline: gone_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_specs.plan
+      params: { pipeline: gone_p, param: plan }
     key_prefix: "/~node/"
   # Service ClusterIPs are PARAMS (modules/app/_chronicle/ipam_svc.plan):
   # next-fit over /ipam-cursor/svc, each address CLAIMED by a create-only
@@ -2870,6 +3718,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sa_cur, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sa_cur, param: plan }
     key_prefix: "/ipam-cursor/"
     flat: 1
     ints: "n"
@@ -2879,6 +3731,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sa_claim, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sa_claim, param: plan }
     key_prefix: "/ipam/svc/"
   - name: is_bump
     type: store_effect
@@ -2886,6 +3742,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sa_bump, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sa_bump, param: plan }
     key_prefix: "/ipam-cursor/"
   - name: is_bind
     type: store_effect
@@ -2893,6 +3753,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sa_bind, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sa_bind, param: plan }
   - name: is_used
     type: store_source
     prefix: "/services/"
@@ -2905,6 +3769,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sb_claim, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sb_claim, param: plan }
     key_prefix: "/ipam/svc/"
   - name: is_ready
     type: store_effect
@@ -2912,6 +3780,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sb_ready, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sb_ready, param: plan }
     key_prefix: "/ipam-cursor/"
   - name: is_wake
     type: store_effect
@@ -2919,6 +3791,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: wake, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: wake, param: plan }
   - name: is_claims
     type: store_source
     prefix: "/ipam/svc/"
@@ -2932,6 +3808,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sr_owner, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sr_owner, param: plan }
     key_prefix: "/services/"
     ints: "spec.clusterIP!ip4"
   - name: is_free
@@ -2940,6 +3820,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_svc.plan
       params: { pipeline: sr_free, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_svc.plan
+      params: { pipeline: sr_free, param: plan }
     key_prefix: "/ipam/svc/"
   # Pod IPs are PARAMS (ipam_pod.plan, ipam_pod_release.plan): a request
   # with no lease (`unless`) is waiting; its address is claimed create-only
@@ -2962,6 +3846,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pa_cur, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pa_cur, param: plan }
     key_prefix: "/ipam-cursor/"
     flat: 1
     ints: "n,net,span"
@@ -2971,6 +3859,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pa_claim, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pa_claim, param: plan }
     key_prefix: "/ipam/pod/"
   - name: ip_bump
     type: store_effect
@@ -2978,6 +3870,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pa_bump, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pa_bump, param: plan }
     key_prefix: "/ipam-cursor/"
   - name: ip_lease
     type: store_effect
@@ -2985,6 +3881,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pa_lease, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pa_lease, param: plan }
   - name: ip_used
     type: store_source
     prefix: "/ipam-lease/"
@@ -2997,6 +3897,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pb_claim, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pb_claim, param: plan }
     key_prefix: "/ipam/pod/"
   - name: ip_pool
     type: store_effect
@@ -3004,6 +3908,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pb_pool, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pb_pool, param: plan }
     flat: 1
     ints: "cidr!ip4,cidr!prefix"
   - name: ip_ready
@@ -3012,6 +3920,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod.plan
       params: { pipeline: pb_ready, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod.plan
+      params: { pipeline: pb_ready, param: plan }
     key_prefix: "/ipam-cursor/"
   - name: ip_wake
     type: store_effect
@@ -3019,6 +3931,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: wake, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: wake, param: plan }
   - name: ip_claims
     type: store_source
     prefix: "/ipam/pod/"
@@ -3032,6 +3948,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: pr_owner, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: pr_owner, param: plan }
     key_prefix: "/ipam-lease/"
     ints: ".!ip4"
   - name: ip_req
@@ -3040,6 +3960,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: pr_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: pr_req, param: plan }
     key_prefix: "/ipam-request/"
   - name: ip_free
     type: store_effect
@@ -3047,6 +3971,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: pr_free, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: pr_free, param: plan }
     key_prefix: "/ipam/pod/"
   # Only a request naming no node: a node's own (pod_resolve's, `node=`)
   # outlives this store's /sandboxes/ view and is released by that node
@@ -3064,6 +3992,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: po_lease, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: po_lease, param: plan }
     key_prefix: "/ipam-lease/"
   - name: ip_orphan_r
     type: store_effect
@@ -3071,6 +4003,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/ipam_pod_release.plan
       params: { pipeline: po_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/ipam_pod_release.plan
+      params: { pipeline: po_req, param: plan }
     key_prefix: "/ipam-request/"
   # VolumeSnapshot is PARAMS: create the bound VolumeSnapshotContent, then
   # PATCH the VolumeSnapshot's status to bind it and mark it ready; gated on
@@ -3085,6 +4021,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/snapshot.plan
       params: { pipeline: ct, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/snapshot.plan
+      params: { pipeline: ct, param: plan }
     key_prefix: "/volumesnapshotcontents.snapshot.storage.k8s.io/"
   - name: sn_status
     type: store_effect
@@ -3092,6 +4032,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/snapshot.plan
       params: { pipeline: bd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/snapshot.plan
+      params: { pipeline: bd, param: plan }
     key_prefix: "/volumesnapshots.snapshot.storage.k8s.io/"
   # Device identities as params (device.plan): a Device naming its public key
   # is certified (once per key) by kagi's certificate_endpoint, through http_effect, under
@@ -3109,6 +4053,10 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/device.plan
         params: { pipeline: rq, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/device.plan
+        params: { pipeline: rq, param: plan }
   - name: dv_http
     type: http_effect
     paths: "certificate,ca,spiffe_id"
@@ -3134,6 +4082,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/device.plan
       params: { pipeline: idn, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/device.plan
+      params: { pipeline: idn, param: plan }
     key_prefix: "/deviceidentities.nanocloud.io/"
   - name: dv_ca
     type: store_effect
@@ -3141,6 +4093,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/device.plan
       params: { pipeline: cap, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/device.plan
+      params: { pipeline: cap, param: plan }
   # The Device's own status: what a client reading its Device through the
   # API is answered with (a joining node, its peer keys certified).
   - name: dv_status
@@ -3149,6 +4105,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/device.plan
       params: { pipeline: sts, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/device.plan
+      params: { pipeline: sts, param: plan }
     key_prefix: "/devices.nanocloud.io/"
   # ServiceAccount tokens as params (sa_token.plan) over kagi's token_mint,
   # signed under the vault key `nanocloud.ca` — the node's one signing root —
@@ -3166,6 +4126,10 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sa_token.plan
         params: { pipeline: tk_mint, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sa_token.plan
+        params: { pipeline: tk_mint, param: plan }
   - name: tk_mint
     type: kagi_mint
     issuer: "https://kubernetes.default.svc"
@@ -3179,6 +4143,10 @@ __API_IDENTITY__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/sa_token.plan
       params: { pipeline: tk_store, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: tk_store, param: plan }
     key_prefix: "/token-resp/"
 __REPLICA_MODULES__
 __KUBELET_MODULES__

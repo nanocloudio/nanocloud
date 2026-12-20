@@ -134,6 +134,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/kube.plan
         params: { pipeline: kd_pass, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/kube.plan
+        params: { pipeline: kd_pass, param: plan }
   - name: kube_sel
     type: pipeline
     params:
@@ -145,6 +149,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/kube.plan
         params: { pipeline: ks_pass, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/kube.plan
+        params: { pipeline: ks_pass, param: plan }
   - name: kube_facts
     type: pipeline
     params:
@@ -157,6 +165,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/kube.plan
         params: { pipeline: kd_facts, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/kube.plan
+        params: { pipeline: kd_facts, param: plan }
   - name: kube_route
     type: decision
     params:
@@ -167,6 +179,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/kube.plan
         params: { pipeline: kd_route, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/kube.plan
+        params: { pipeline: kd_route, param: plan }
   - name: admit
     type: decision
     params:
@@ -174,6 +190,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_admit.plan
         params: { pipeline: admit, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_admit.plan
+        params: { pipeline: admit, param: plan }
   # OpenAPI v3 documents, for the requests `admit` tagged — a second node
   # because discovery and OpenAPI together pass one container's 16 KiB.
   - name: oapi
@@ -183,6 +203,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_admit.plan
         params: { pipeline: oapi, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_admit.plan
+        params: { pipeline: oapi, param: plan }
 
   - name: kagi_verify
     audience: "nanocloud"
@@ -207,6 +231,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane.plan
         params: { pipeline: ident, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane.plan
+        params: { pipeline: ident, param: plan }
   # The authority-epoch FENCE (apiplane_fence.plan), between `ident` and
   # `rbac`: a managed credential's (a ManagementBinding's, management.plan)
   # write must name its authority epoch (header Nanocloud-Authority-Epoch),
@@ -225,6 +253,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_fence.plan
       params: { pipeline: fence_newer }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_fence.plan
+      params: { pipeline: fence, param: plan }
     key_prefix: "/authority-epochs/"
   - name: fenced
     type: decision
@@ -233,6 +265,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_fence.plan
         params: { pipeline: fenced }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_fence.plan
+        params: { pipeline: fenced, param: plan }
 
   - name: rbac
     type: store_effect
@@ -240,6 +276,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane.plan
       params: { pipeline: authz, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane.plan
+      params: { pipeline: authz, param: plan }
     key_prefix: "/rbac-g/"
     wild: "18,26,20,22,24"
   # RBAC ESCALATION (apiplane_esc.plan, _shared/rbac_cover.rs): a write of
@@ -253,6 +293,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_esc.plan
       params: { pipeline: esc, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_esc.plan
+      params: { pipeline: esc, param: plan }
     blob: "/blobs/sha256/"
     cover: "/rbac-g/|/roles/|/clusterroles/|/rbac-agg/"
   - name: escd
@@ -262,6 +306,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_esc.plan
         params: { pipeline: escd }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_esc.plan
+        params: { pipeline: escd, param: plan }
   # The kind's SCOPE (apiplane_scope.plan): a cluster-scoped kind on a
   # namespaced path, or a namespaced one on the cluster path with a name or
   # a write, is 404 — a custom kind's scope read from its CRD's row
@@ -273,6 +321,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_scope.plan
       params: { pipeline: scope, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_scope.plan
+      params: { pipeline: scope, param: plan }
     # `/apis`: the /discovery-groups/ rows' values in an APIGroupList.
     list_values: 1
     list_open: "{\"kind\":\"APIGroupList\",\"apiVersion\":\"v1\",\"groups\":["
@@ -283,6 +335,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_scope.plan
       params: { pipeline: disc, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_scope.plan
+      params: { pipeline: disc, param: plan }
     # A custom group-version: its /discovery-res/ rows in an APIResourceList.
     list_values: 1
     list_open: "{\"kind\":\"APIResourceList\",\"apiVersion\":\"v1\",\"groupVersion\":\"{{tail}}\",\"resources\":["
@@ -294,6 +350,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_scope.plan
         params: { pipeline: scoped, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_scope.plan
+        params: { pipeline: scoped, param: plan }
   # Kubernetes RBAC is PARAMS (rbac_rules.plan, rbac_grants.plan,
   # rbac_prune.plan): Roles/ClusterRoles/RoleBindings/ClusterRoleBindings
   # are expanded into a grant index /rbac-g/<id>/<scope>|<verb>|<res> that
@@ -311,6 +371,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_rules.plan
       params: { pipeline: ro_rule, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_rules.plan
+      params: { pipeline: ro_rule, param: plan }
     key_prefix: "/rbac-rule/"
   - name: rb_croles
     type: store_source
@@ -324,6 +388,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_rules.plan
       params: { pipeline: cr_rule, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_rules.plan
+      params: { pipeline: cr_rule, param: plan }
     key_prefix: "/rbac-rule/"
   - name: rb_rules
     type: store_source
@@ -336,6 +404,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_rules.plan
       params: { pipeline: ru_perm, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_rules.plan
+      params: { pipeline: ru_perm, param: plan }
     key_prefix: "/rbac-perm/"
   - name: rb_rbs
     type: store_source
@@ -349,6 +421,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: rb_row, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: rb_row, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_crbs
     type: store_source
@@ -362,6 +438,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: crb_row, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: crb_row, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_perms
     type: store_source
@@ -377,6 +457,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: gr_src, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: gr_src, param: plan }
     key_prefix: "/rbac-src/"
   - name: rb_g_e
     type: store_effect
@@ -384,6 +468,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_grants.plan
       params: { pipeline: gr_g, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_grants.plan
+      params: { pipeline: gr_g, param: plan }
     key_prefix: "/rbac-g/"
   - name: rb_prule
     type: store_source
@@ -396,6 +484,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_prule_del
     type: store_effect
@@ -403,6 +495,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-rule/"
   - name: rb_pbind
     type: store_source
@@ -415,6 +511,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_pbind_del
     type: store_effect
@@ -422,6 +522,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_pperm
     type: store_source
@@ -434,12 +538,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_chk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_chk, param: plan }
   - name: rb_pperm_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_drop, param: plan }
     key_prefix: "/rbac-perm/"
   # aggregationRule as params (rbac_agg.plan): each binding of an aggregating
   # ClusterRole mirrored as a binding of every role its selectors match.
@@ -455,6 +567,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_agg.plan
       params: { pipeline: ag_sel, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_agg.plan
+      params: { pipeline: ag_sel, param: plan }
     key_prefix: "/rbac-aggsel/"
   - name: rb_aggsrc
     type: store_source
@@ -474,12 +590,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/rbac_agg.plan
         params: { pipeline: ag_map, param: stage_kinds }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/rbac_agg.plan
+        params: { pipeline: ag_map, param: plan }
   - name: rb_agg
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_agg.plan
       params: { pipeline: ag_agg, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_agg.plan
+      params: { pipeline: ag_agg, param: plan }
     key_prefix: "/rbac-agg/"
   - name: rb_mirrorsrc
     type: store_source
@@ -495,6 +619,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_agg.plan
       params: { pipeline: ag_mirror, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_agg.plan
+      params: { pipeline: ag_mirror, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_paggsel
     type: store_source
@@ -507,6 +635,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_paggsel_del
     type: store_effect
@@ -514,6 +646,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-aggsel/"
   - name: rb_pagg
     type: store_source
@@ -526,6 +662,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_get, param: plan }
     hash: "."
   - name: rb_pagg_del
     type: store_effect
@@ -533,6 +673,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: dv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: dv_drop, param: plan }
     key_prefix: "/rbac-agg/"
   - name: rb_paggrole
     type: store_source
@@ -545,12 +689,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_chk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_chk, param: plan }
   - name: rb_paggrole_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_drop, param: plan }
     key_prefix: "/rbac-agg/"
   - name: rb_pmirror
     type: store_source
@@ -563,12 +715,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_chk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_chk, param: plan }
   - name: rb_pmirror_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: pm_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: pm_drop, param: plan }
     key_prefix: "/rbac-bind/"
   - name: rb_psrc
     type: store_source
@@ -582,18 +742,30 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: sr_perm, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: sr_perm, param: plan }
   - name: rb_psrc_bp
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: sr_bind, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: sr_bind, param: plan }
   - name: rb_psrc_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: sr_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: sr_drop, param: plan }
     key_prefix: "/rbac-src/"
   - name: rb_pg
     type: store_source
@@ -607,6 +779,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/rbac_prune.plan
       params: { pipeline: gr_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/rbac_prune.plan
+      params: { pipeline: gr_drop, param: plan }
     key_prefix: "/rbac-g/"
   # CustomResourceDefinitions as params (crd.plan): each CRD upstream would
   # admit becomes its scope row (/crd-scope/<plural>.<group>, what `scope`
@@ -625,6 +801,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cr_scope, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cr_scope, param: plan }
     key_prefix: "/crd-scope/"
   - name: crd_vers
     type: store_scan
@@ -638,6 +818,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cr_res, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cr_res, param: plan }
     key_prefix: "/discovery-res/"
   # A served version's status and scale subresources, rows beside its kind's.
   - name: crd_res_st
@@ -646,6 +830,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_rstat, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_rstat, param: plan }
     key_prefix: "/discovery-res/"
   - name: crd_res_sc
     type: store_effect
@@ -653,6 +841,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_rscale, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_rscale, param: plan }
     key_prefix: "/discovery-res/"
   # A served group-version, ranked (crd_groups.plan), and the group's row
   # made by its first CRD; the group's row composed from every gv row under
@@ -664,6 +856,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_gv, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_gv, param: plan }
     key_prefix: "/discovery-gv/"
   - name: crd_gn
     type: store_effect
@@ -671,6 +867,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_gname, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_gname, param: plan }
     key_prefix: "/discovery-groups/"
   - name: crd_gc
     type: store_source
@@ -685,6 +885,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cr_gcomp, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cr_gcomp, param: plan }
     key_prefix: "/discovery-groups/"
   - name: crd_gvp
     type: store_source
@@ -696,12 +900,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cgv_count, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cgv_count, param: plan }
   - name: crd_gvp_del
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd_groups.plan
       params: { pipeline: cgv_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd_groups.plan
+      params: { pipeline: cgv_drop, param: plan }
     key_prefix: "/discovery-gv/"
   # The groups this server serves itself, one /discovery-groups/ row.
   - name: crd_bi
@@ -715,6 +927,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cr_builtin, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cr_builtin, param: plan }
     key_prefix: "/discovery-groups/"
   - name: crd_ps
     type: store_source
@@ -727,6 +943,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cs_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cs_drop, param: plan }
     key_prefix: "/crd-scope/"
   - name: crd_pr
     type: store_source
@@ -741,6 +961,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: crs_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: crs_get, param: plan }
     hash: "."
   - name: crd_pr_del
     type: store_effect
@@ -748,6 +972,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: crs_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: crs_drop, param: plan }
     key_prefix: "/discovery-res/"
   - name: crd_pg
     type: store_source
@@ -761,6 +989,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/crd.plan
       params: { pipeline: cg_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/crd.plan
+      params: { pipeline: cg_drop, param: plan }
     key_prefix: "/discovery-groups/"
 
   - name: gate
@@ -770,6 +1002,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane.plan
         params: { pipeline: gate, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane.plan
+        params: { pipeline: gate, param: plan }
 
   # Admission as params (admission.plan): the policy, a quota count, the
   # verdict — the object as admitted (defaults applied) or the refusal.
@@ -779,6 +1015,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission.plan
       params: { pipeline: ad_pol, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission.plan
+      params: { pipeline: ad_pol, param: plan }
     key_prefix: "/admission-policy/"
     flat: 1
     paths: "required,defaults,quota"
@@ -790,6 +1030,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission.plan
       params: { pipeline: ad_cnt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission.plan
+      params: { pipeline: ad_cnt, param: plan }
     key_prefix: "/"
     echo: "40,41,42,50,60,63,64"
   - name: ad_dec
@@ -804,6 +1048,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/admission.plan
         params: { pipeline: ad_dec, stage: x, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/admission.plan
+        params: { pipeline: ad_dec, param: plan }
   - name: ad_ver
     type: decision
     params:
@@ -811,6 +1059,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/admission.plan
         params: { pipeline: ad_dec, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/admission.plan
+        params: { pipeline: ad_dec, param: plan }
 
   - name: se_body
     # A STAGED body's name, read from its blob (a create names its object in
@@ -820,6 +1072,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_watch.plan
       params: { pipeline: w_body, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_watch.plan
+      params: { pipeline: w_body, param: plan }
     key_prefix: "/blobs/sha256/"
     paths: "metadata.name"
     # 50, 51: what upstream bounds a ConfigMap's or Secret's data by.
@@ -838,6 +1094,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane.plan
       params: { pipeline: probe, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane.plan
+      params: { pipeline: probe, param: plan }
     # A delete leaves the object's last state for a watch's DELETED event.
     tomb: "/~tomb"
     # A staged body is read from its blob and sent as the document.
@@ -880,6 +1140,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_reply.plan
         params: { pipeline: act, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_reply.plan
+        params: { pipeline: act, param: plan }
 
   - name: se_ans
     # A write of a staged body answers with the object it stored: a GET
@@ -889,6 +1153,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_watch.plan
       params: { pipeline: w_ans, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_watch.plan
+      params: { pipeline: w_ans, param: plan }
     key_prefix: "/watch-reg/"
   # Staged request bodies, collected at their deadline (blob_gc.plan).
   - name: gc_src
@@ -902,6 +1170,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/blob_gc.plan
       params: { pipeline: gc_blob, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/blob_gc.plan
+      params: { pipeline: gc_blob, param: plan }
     key_prefix: "/blobs/sha256/"
   - name: gc_at
     type: store_effect
@@ -909,6 +1181,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/blob_gc.plan
       params: { pipeline: gc_at, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/blob_gc.plan
+      params: { pipeline: gc_at, param: plan }
     key_prefix: "/blobs/at/"
   - name: reply
     type: decision
@@ -917,6 +1193,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_reply.plan
         params: { pipeline: reply, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_reply.plan
+        params: { pipeline: reply, param: plan }
 
   # ---- the WATCH chain: the store's change feed -> events on registered connections ----
   # apiplane_watch.plan. ONE connector for every resource, serving LISTs and
@@ -962,12 +1242,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_watch.plan
       params: { pipeline: w_filter, param: stage_kinds }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_watch.plan
+      params: { pipeline: w_filter, param: plan }
   - name: ws_emit
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/apiplane_watch.plan
       params: { pipeline: w_emit, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/apiplane_watch.plan
+      params: { pipeline: w_emit, param: plan }
     key_prefix: "/watch-reg/"
   # A deleted object's last state (store_doc `tomb`), kept for a watch's
   # DELETED event and expired by its deadline (tomb.plan `ex_any`).
@@ -987,6 +1275,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/tomb.plan
       params: { pipeline: ex_any, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/tomb.plan
+      params: { pipeline: ex_any, param: plan }
     key_prefix: "/~"
   - name: enc_http
     type: pipeline
@@ -1002,6 +1294,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_reply.plan
         params: { pipeline: encode, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/apiplane_reply.plan
+        params: { pipeline: encode, param: plan }
       encode: {hex: "010002010000006204010100020200000062020101000204000000620101600100106002000000646010006170706c69636174696f6e2f6a736f6e0100020300000061010002050000006101000206000000610100020700000061010002080000006101000209000000610100020a00000061650201f068"}
   # ── The store: lattice's storage engine, serving fluxor's storage.object /
   # storage.namespace contracts every connector in this graph reads and writes

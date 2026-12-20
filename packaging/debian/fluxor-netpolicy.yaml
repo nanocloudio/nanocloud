@@ -47,12 +47,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/netpolicy.plan
         params: { pipeline: np_selmap, param: stage_kinds }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/netpolicy.plan
+        params: { pipeline: np_selmap, param: plan }
   - name: np_sel
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy.plan
       params: { pipeline: np_sel, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy.plan
+      params: { pipeline: np_sel, param: plan }
     key_prefix: "/np-sel/"
   - name: np_insrc
     type: store_source
@@ -66,6 +74,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy.plan
       params: { pipeline: np_in, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy.plan
+      params: { pipeline: np_in, param: plan }
     key_prefix: "/np-rows/netpolicy/"
   - name: np_outsrc
     type: store_source
@@ -79,6 +91,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy.plan
       params: { pipeline: np_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy.plan
+      params: { pipeline: np_out, param: plan }
     key_prefix: "/np-rows/netpolicy/"
   - name: np_pselsrc
     type: store_source
@@ -93,6 +109,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy.plan
       params: { pipeline: np_psel, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy.plan
+      params: { pipeline: np_psel, param: plan }
     key_prefix: "/pods/"
     paths: "status.podIP"
   - name: np_psel_drop
@@ -101,6 +121,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy.plan
       params: { pipeline: np_psel_drop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy.plan
+      params: { pipeline: np_psel_drop, param: plan }
     key_prefix: "/np-sel/"
   - name: np_prowsrc
     type: store_source
@@ -116,6 +140,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy.plan
       params: { pipeline: np_prow, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy.plan
+      params: { pipeline: np_prow, param: plan }
     key_prefix: "/np-rows/netpolicy/"
   # ── selector peers (netpolicy_peers.plan, netpolicy_allow.plan) ──
   - name: np_rinsrc
@@ -130,6 +158,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_peers.plan
       params: { pipeline: np_rule_in, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_peers.plan
+      params: { pipeline: np_rule_in, param: plan }
     key_prefix: "/np-rule/"
   - name: np_routsrc
     type: store_source
@@ -143,6 +175,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_peers.plan
       params: { pipeline: np_rule_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_peers.plan
+      params: { pipeline: np_rule_out, param: plan }
     key_prefix: "/np-rule/"
   - name: np_rulefsrc
     type: store_source
@@ -157,6 +193,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_allow.plan
       params: { pipeline: np_fence, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_allow.plan
+      params: { pipeline: np_fence, param: plan }
     key_prefix: "/np-rule/"
   - name: np_peersrc
     type: store_source
@@ -170,6 +210,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_peers.plan
       params: { pipeline: np_peer, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_peers.plan
+      params: { pipeline: np_peer, param: plan }
     key_prefix: "/np-peer/"
   - name: np_peerfsrc
     type: store_source
@@ -184,6 +228,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_allow.plan
       params: { pipeline: np_fence, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_allow.plan
+      params: { pipeline: np_fence, param: plan }
     key_prefix: "/np-peer/"
   - name: np_nssrc
     type: store_source
@@ -204,12 +252,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/netpolicy_peers.plan
         params: { pipeline: np_nsmap, param: stage_kinds }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/netpolicy_peers.plan
+        params: { pipeline: np_nsmap, param: plan }
   - name: np_peerns
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_peers.plan
       params: { pipeline: np_peerns, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_peers.plan
+      params: { pipeline: np_peerns, param: plan }
     key_prefix: "/np-peerns/"
   - name: np_nsfsrc
     type: store_source
@@ -224,6 +280,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_allow.plan
       params: { pipeline: np_fence, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_allow.plan
+      params: { pipeline: np_fence, param: plan }
     key_prefix: "/np-peerns/"
   - name: np_podsrc
     type: store_scan
@@ -246,12 +306,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/netpolicy_peers.plan
         params: { pipeline: np_podmap, param: stage_kinds }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/netpolicy_peers.plan
+        params: { pipeline: np_podmap, param: plan }
   - name: np_peerip
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_peers.plan
       params: { pipeline: np_peerip, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_peers.plan
+      params: { pipeline: np_peerip, param: plan }
     key_prefix: "/np-peerip/"
   - name: np_ipfsrc
     type: store_source
@@ -266,6 +334,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_allow.plan
       params: { pipeline: np_fence, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_allow.plan
+      params: { pipeline: np_fence, param: plan }
     key_prefix: "/np-peerip/"
   - name: np_ipsrc
     type: store_source
@@ -279,6 +351,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_allow.plan
       params: { pipeline: np_ipget, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_allow.plan
+      params: { pipeline: np_ipget, param: plan }
     key_prefix: "/pods/"
     paths: "status.podIP"
   - name: np_ipdrop
@@ -287,6 +363,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_allow.plan
       params: { pipeline: np_ipdrop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_allow.plan
+      params: { pipeline: np_ipdrop, param: plan }
     key_prefix: "/np-peerip/"
   - name: np_allowsrc
     type: store_source
@@ -303,6 +383,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_allow.plan
       params: { pipeline: np_allow, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_allow.plan
+      params: { pipeline: np_allow, param: plan }
     key_prefix: "/np-rows/netpolicy/"
   - name: np_arowsrc
     type: store_source
@@ -317,6 +401,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_allow.plan
       params: { pipeline: np_aget, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_allow.plan
+      params: { pipeline: np_aget, param: plan }
     paths: "ip"
   - name: np_adrop
     type: store_effect
@@ -324,6 +412,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/netpolicy_allow.plan
       params: { pipeline: np_adrop, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/netpolicy_allow.plan
+      params: { pipeline: np_adrop, param: plan }
     key_prefix: "/np-rows/netpolicy/"
   - name: np_apply
     type: net_apply

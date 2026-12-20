@@ -92,6 +92,10 @@ modules:
         build: "@plan_compiler"
         from: "$ROOT/modules/app/_chronicle/kube.plan"
         params: { pipeline: kd_facts, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_facts, param: plan }
   - name: kube_route
     type: decision
     params:
@@ -99,12 +103,20 @@ modules:
         build: "@plan_compiler"
         from: "$ROOT/modules/app/_chronicle/kube.plan"
         params: { pipeline: kd_route, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: "$ROOT/modules/app/_chronicle/kube.plan"
+        params: { pipeline: kd_route, param: plan }
   - name: store_effect
     # apiserver.plan 'to_store': method -> store op, cid and key through.
     decision:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/apiserver.plan"
       params: { pipeline: serve, stage: called }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/apiserver.plan"
+      params: { pipeline: serve, param: plan }
   - name: enc_http
     type: pipeline
     params:

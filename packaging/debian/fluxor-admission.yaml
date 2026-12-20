@@ -21,12 +21,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/admission_seam.plan
         params: { pipeline: seam_in, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/admission_seam.plan
+        params: { pipeline: seam_in, param: plan }
   - name: ad_pol
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission.plan
       params: { pipeline: ad_pol, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission.plan
+      params: { pipeline: ad_pol, param: plan }
     key_prefix: "/admission-policy/"
     flat: 1
     paths: "required,defaults,quota"
@@ -38,6 +46,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission.plan
       params: { pipeline: ad_cnt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission.plan
+      params: { pipeline: ad_cnt, param: plan }
     key_prefix: "/"
     echo: "40,41,42,50,60,63,64"
   - name: ad_dec
@@ -52,6 +64,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/admission.plan
         params: { pipeline: ad_dec, stage: x, param: ir }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/admission.plan
+        params: { pipeline: ad_dec, param: plan }
   - name: ad_ver
     type: decision
     params:
@@ -59,12 +75,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/admission.plan
         params: { pipeline: ad_dec, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/admission.plan
+        params: { pipeline: ad_dec, param: plan }
   - name: adm_out
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/admission_seam.plan
       params: { pipeline: seam_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/admission_seam.plan
+      params: { pipeline: seam_out, param: plan }
     key_prefix: "/admit-resp/"
 
 wiring:

@@ -12,8 +12,9 @@
 #   probe         decision: EXISTS /replicasets.apps/<ns>/<owner>, carrying the
 #                 pod's own key; no ownerRef -> NOOP
 #   owner         store_effect, key_prefix /replicasets.apps/
-#   sweep         decision: 200 the owner lives -> NOOP; 404 -> DELETE the
-#                 carried key; 204 is the NOOP coming back
+#   sweep         decision: 404 -> DELETE the carried key; any other answer
+#                 -> NOOP (200 the owner lives, 204 the NOOP coming back, and a
+#                 timeout or store failure is no evidence the owner is gone)
 #   collect       store_effect, key_prefix /pods/, delete-if-present
 #
 # The module does three things, and all three are here:
@@ -127,6 +128,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/gc.plan"
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: ask, param: plan }
     key_prefix: "/replicasets.apps/"
   - name: collect
     type: store_effect
@@ -134,6 +139,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/gc.plan"
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: act, param: plan }
     key_prefix: "/pods/"
   # B — the same two decisions over different prefixes. Nothing recompiled.
   - name: rs_source
@@ -147,6 +156,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/gc.plan"
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: ask, param: plan }
     key_prefix: "/deployments.apps/"
   - name: rs_collect
     type: store_effect
@@ -154,6 +167,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/gc.plan"
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: act, param: plan }
     key_prefix: "/replicasets.apps/"
   # C — the cap. count: 1 is the whole difference.
   - name: ev_source
@@ -166,6 +183,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/gc.plan"
       params: { pipeline: evcap, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/gc.plan"
+      params: { pipeline: evcap, param: plan }
     key_prefix: "/events/"
   - name: dbg
     type: debug

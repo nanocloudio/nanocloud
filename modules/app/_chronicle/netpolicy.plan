@@ -41,6 +41,7 @@ plan nanocloud.netpolicy {
     key: string = 30;
     ip: string = 31;
     rev: int = 32;
+    gone: int = 33;        // 1: the source read the selection's policy as absent
   }
   enum NOOP = 0;
   enum GET = 1;
@@ -198,17 +199,30 @@ plan nanocloud.netpolicy {
     rev: int = 28;
   }
   decision psel(s: Sel) -> PodGet {
-    // No policy: ask after no pod — the empty key reads 404 — so the drop
-    // stage deletes the selection by the same path as a vanished pod.
+    // No policy: the source's read of it found none (a read the store did
+    // not answer waits or fails the pass; it never arrives as ""), so that
+    // absence is the store's word, carried as `gone` for the drop stage.
+    // No pod is asked after: the empty key is malformed (store_effect: 400).
     when s.pol == "" ->
-      PodGet { cid: s.seq, op: GET, key: "", sep: "", name: "", ctx: Ctx { key: s.key, ip: "", rev: s.rev } };
+      PodGet { cid: s.seq, op: GET, key: "", sep: "", name: "", ctx: Ctx { key: s.key, ip: "", rev: s.rev, gone: 1 } };
     default ->
-      PodGet { cid: s.seq, op: GET, key: s.ns, sep: "/", name: s.pod, ctx: Ctx { key: s.key, ip: s.ip, rev: s.rev } };
+      PodGet { cid: s.seq, op: GET, key: s.ns, sep: "/", name: s.pod, ctx: Ctx { key: s.key, ip: s.ip, rev: s.rev, gone: 0 } };
   }
+  // Deleted only on what the store said: the pod is gone (404), or it is
+  // there with another address (200, a different ip). Any other answer (a
+  // timeout, a failing or unavailable store) says nothing about the pod, so
+  // the selection stays until a later pass (the source re-emits on any change
+  // under its prefix) asks again.
+  // A selection whose policy the store said is gone (psel's `gone`) is
+  // deleted whatever the pod read answered.
   decision psel_drop(p: PodNow) -> SelDel {
-    when p.status == 200 && p.ip == p.ctx.ip ->
-      SelDel { cid: p.cid, op: NOOP, key: "", rev: 0 };
-    default -> SelDel { cid: p.cid, op: DELETE, key: p.ctx.key, rev: p.ctx.rev };
+    when p.ctx.gone == 1 ->
+      SelDel { cid: p.cid, op: DELETE, key: p.ctx.key, rev: p.ctx.rev };
+    when p.status == 404 ->
+      SelDel { cid: p.cid, op: DELETE, key: p.ctx.key, rev: p.ctx.rev };
+    when p.status == 200 && p.ip != p.ctx.ip ->
+      SelDel { cid: p.cid, op: DELETE, key: p.ctx.key, rev: p.ctx.rev };
+    default -> SelDel { cid: p.cid, op: NOOP, key: "", rev: 0 };
   }
   message Row {
     seq: int = 1;
@@ -233,7 +247,7 @@ plan nanocloud.netpolicy {
            protos: r.protos, excepts: r.excepts, idx: r.idx, at: r.at, n: r.n, g: r.g }
   }
   transformation ts(s: Sel) -> Sel { Sel { seq: s.seq, rev: s.rev, key: s.key, ip: s.ip, ns: s.ns, pod: s.pod, pol: s.pol } }
-  transformation tn(p: PodNow) -> PodNow { PodNow { cid: p.cid, status: p.status, ip: p.ip, ctx: Ctx { key: p.ctx.key, ip: p.ctx.ip, rev: p.ctx.rev } } }
+  transformation tn(p: PodNow) -> PodNow { PodNow { cid: p.cid, status: p.status, ip: p.ip, ctx: Ctx { key: p.ctx.key, ip: p.ctx.ip, rev: p.ctx.rev, gone: p.ctx.gone } } }
   transformation tw(r: Row) -> Row { Row { seq: r.seq, rev: r.rev, key: r.key, g: r.g, now: r.now } }
   pipeline np_selmap(p: Pair) -> Pair { call a = mexpr(p); call b = mlab(a); return b; }
   pipeline np_sel(p: Pair) -> SelPut { call x = tp(p); call y = sel(x); return y; }

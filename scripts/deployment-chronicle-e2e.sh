@@ -95,6 +95,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/deployment.plan"
       params: { pipeline: rd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/deployment.plan"
+      params: { pipeline: rd, param: plan }
     key_prefix: "/replicasets.apps/"
     paths: "metadata.labels.pod-template-hash,spec!hash"
   - name: history
@@ -103,6 +107,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/deployment.plan"
       params: { pipeline: arch, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/deployment.plan"
+      params: { pipeline: arch, param: plan }
     key_prefix: "/controllerrevisions.apps/"
   - name: apply
     type: store_big
@@ -112,6 +120,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/deployment.plan"
       params: { pipeline: wr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/deployment.plan"
+      params: { pipeline: wr, param: plan }
     key_prefix: "/replicasets.apps/"
   - name: events
     type: store_effect
@@ -119,6 +131,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/deployment.plan"
       params: { pipeline: rec, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/deployment.plan"
+      params: { pipeline: rec, param: plan }
     key_prefix: "/events/"
 wiring:
   - from: store_source.record_out

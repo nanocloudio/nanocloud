@@ -102,6 +102,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/replicaset.plan"
       params: { pipeline: prev, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/replicaset.plan"
+      params: { pipeline: prev, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.labels.pod-template-hash"
   # Stage 2 — THIS ordinal, carrying the predecessor verdict.
@@ -111,6 +115,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/replicaset.plan"
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/replicaset.plan"
+      params: { pipeline: ask, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.labels.pod-template-hash"
   # Stage 3 — create, delete, roll, or nothing.
@@ -122,6 +130,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/replicaset.plan"
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/replicaset.plan"
+      params: { pipeline: act, param: plan }
     key_prefix: "/pods/"
   # Stage 4 — record what stage 3 did. The write's own reply carries the tag,
   # so the event is decided from the effect that produced it, not guessed from
@@ -132,6 +144,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/replicaset.plan"
       params: { pipeline: rec, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/replicaset.plan"
+      params: { pipeline: rec, param: plan }
     key_prefix: "/events/"
 wiring:
   - from: store_source.record_out

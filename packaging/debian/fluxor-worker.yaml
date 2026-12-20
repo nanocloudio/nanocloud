@@ -77,6 +77,10 @@ __KUBELET_MODULES__
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/node_lease.plan
       params: { pipeline: renew_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/node_lease.plan
+      params: { pipeline: renew_p, param: plan }
     key_prefix: "/nodes/"
 
 wiring:

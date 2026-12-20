@@ -70,6 +70,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_spec, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_spec, param: plan }
   # A graph-backed sandbox: the same decision over /metal-sandboxes/, where a
   # Pod with runtimeClassName fluxor lands (pod_project). The kernel realises
   # its composed graph (/graphs/<graph>) as modules of the node's image — no rootfs —
@@ -97,6 +101,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_mspec, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_mspec, param: plan }
   - name: sb_exec
     type: store_source
     prefix: "/sandbox-exec/"
@@ -112,6 +120,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_exec, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_exec, param: plan }
   - name: sb_sig
     type: store_source
     prefix: "/sandbox-kill/"
@@ -130,6 +142,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_sig, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_sig, param: plan }
   - name: sb_paused
     type: decision
     params:
@@ -137,6 +153,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_sig, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_sig, param: plan }
   - name: sb_tty
     type: store_source
     prefix: "/tty/"
@@ -153,12 +173,20 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/sandbox.plan
         params: { pipeline: sb_tty, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sandbox.plan
+        params: { pipeline: sb_tty, param: plan }
   - name: sb_ev
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/sandbox.plan
       params: { pipeline: sb_ev, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sandbox.plan
+      params: { pipeline: sb_ev, param: plan }
     append_cap: 1024
     # Every byte a sandbox ever wrote, beside its log's bounded tail: what a
     # follower (`logs -f`) reads the tail's place in the whole stream by.
@@ -169,6 +197,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/sandbox.plan
       params: { pipeline: sb_evout, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sandbox.plan
+      params: { pipeline: sb_evout, param: plan }
   # volumes
   - name: vb_src
     type: store_source
@@ -187,6 +219,10 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/volume.plan
         params: { pipeline: vb_get, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/volume.plan
+        params: { pipeline: vb_get, param: plan }
   # A Pod's own volumes — emptyDir, ConfigMap, Secret — as its directories on
   # this node (volume_files: made, projected, removed once the Pod is gone);
   # every other request passes through to the claim read.
@@ -203,6 +239,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume.plan
       params: { pipeline: vb_put, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume.plan
+      params: { pipeline: vb_put, param: plan }
     key_prefix: "/volume-binds/"
   - name: vb_rows
     type: store_source
@@ -216,6 +256,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/volume.plan
       params: { pipeline: vb_prune, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/volume.plan
+      params: { pipeline: vb_prune, param: plan }
     key_prefix: "/volume-binds/"
   # ── sandbox end ────────────────────────────────────────────────────────
   # Liveness/readiness probes are PARAMS (probe.plan, probe_collect.plan):
@@ -232,12 +276,20 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sd_l, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sd_l, param: plan }
   - name: pb_seed_r
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sd_r, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sd_r, param: plan }
   - name: pb_tl
     type: store_source
     prefix: "/probe-rt-l/"
@@ -254,6 +306,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: tk_l, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: tk_l, param: plan }
     key_prefix: "/probe-rt-l/"
   - name: pb_tl_res
     type: store_effect
@@ -261,18 +317,30 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sm_res, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sm_res, param: plan }
   - name: pb_tl_out
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sm_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sm_out, param: plan }
   - name: pb_tl_req
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sm_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sm_req, param: plan }
   - name: pb_tr
     type: store_source
     prefix: "/probe-rt-r/"
@@ -288,6 +356,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: tk_r, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: tk_r, param: plan }
     key_prefix: "/probe-rt-r/"
   - name: pb_tr_res
     type: store_effect
@@ -295,18 +367,30 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sm_res, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sm_res, param: plan }
   - name: pb_tr_out
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sm_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sm_out, param: plan }
   - name: pb_tr_req
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sm_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sm_req, param: plan }
   # The startup probe (probe_startup.plan): seeded after the other two, its
   # own tick over the same exec seam; probe.plan holds liveness and
   # readiness back until it has passed.
@@ -316,6 +400,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe_startup.plan
       params: { pipeline: sd_s, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe_startup.plan
+      params: { pipeline: sd_s, param: plan }
   - name: pb_ts
     type: store_source
     prefix: "/probe-rt-s/"
@@ -333,6 +421,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe_startup.plan
       params: { pipeline: tk_s, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe_startup.plan
+      params: { pipeline: tk_s, param: plan }
     key_prefix: "/probe-rt-s/"
   - name: pb_ts_res
     type: store_effect
@@ -340,18 +432,30 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sm_res, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sm_res, param: plan }
   - name: pb_ts_out
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sm_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sm_out, param: plan }
   - name: pb_ts_req
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe.plan
       params: { pipeline: sm_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe.plan
+      params: { pipeline: sm_req, param: plan }
   - name: pb_res
     type: store_source
     prefix: "/sandbox-exec-result/"
@@ -362,6 +466,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe_collect.plan
       params: { pipeline: cl_get, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe_collect.plan
+      params: { pipeline: cl_get, param: plan }
     flat: 1
     ints: "inflight,fails,oks,verdict,fail_n,succ_n"
   - name: pb_dreq
@@ -370,24 +478,40 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe_collect.plan
       params: { pipeline: cl_req, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe_collect.plan
+      params: { pipeline: cl_req, param: plan }
   - name: pb_dres
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe_collect.plan
       params: { pipeline: cl_res, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe_collect.plan
+      params: { pipeline: cl_res, param: plan }
   - name: pb_dout
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe_collect.plan
       params: { pipeline: cl_out, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe_collect.plan
+      params: { pipeline: cl_out, param: plan }
   - name: pb_fold
     type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe_collect.plan
       params: { pipeline: cl_fold, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe_collect.plan
+      params: { pipeline: cl_fold, param: plan }
   - name: pb_pods
     type: store_source
     prefix: "/pod-probes/"
@@ -399,6 +523,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe_collect.plan
       params: { pipeline: pub, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe_collect.plan
+      params: { pipeline: pub, param: plan }
     key_prefix: "/probe-status/"
   - name: pb_gone
     type: store_source
@@ -410,6 +538,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/probe_collect.plan
       params: { pipeline: gone, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/probe_collect.plan
+      params: { pipeline: gone, param: plan }
     key_prefix: "/probe-status/"
   # An httpGet or tcpSocket probe (pod_resolve spells it `@http …`/`@tcp …`
   # on the exec seam): dialled over the node's net by probe_dial, beside
@@ -446,6 +578,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_project.plan
       params: { pipeline: art, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_project.plan
+      params: { pipeline: art, param: plan }
     # The sandbox, or its status when it is refused.
     key_prefix: "/"
   - name: pj_runtime
@@ -454,6 +590,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_project.plan
       params: { pipeline: rt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_project.plan
+      params: { pipeline: rt, param: plan }
     key_prefix: "/pod-runtime/"
   - name: pj_msource
     type: store_source
@@ -472,6 +612,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_project.plan
       params: { pipeline: mtl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_project.plan
+      params: { pipeline: mtl, param: plan }
     key_prefix: "/"
   # A Pod's other containers (`<uid>~c<n>`, `<uid>~i<n>`) follow its own
   # record — deleted with it — and the nanocloud-specific pause
@@ -491,6 +635,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_containers.plan
       params: { pipeline: pc_spec }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_containers.plan
+      params: { pipeline: pc_spec, param: plan }
     key_prefix: "/"
   - name: pj_init
     type: store_source
@@ -504,6 +652,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_containers.plan
       params: { pipeline: pc_init }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_containers.plan
+      params: { pipeline: pc_init, param: plan }
     key_prefix: "/pod-init/"
 
   # ── image: a reference resolved to a rootfs and an argv ──────────────
@@ -519,6 +671,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_image.plan
       params: { pipeline: rq, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_image.plan
+      params: { pipeline: rq, param: plan }
     key_prefix: "/image-requests/"
   - name: pi_digest
     type: store_effect
@@ -526,6 +682,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_image.plan
       params: { pipeline: ad, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_image.plan
+      params: { pipeline: ad, param: plan }
     key_prefix: "/image-digests/"
     flat: 1
     paths: "digest,refused"
@@ -535,6 +695,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_image.plan
       params: { pipeline: ar, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_image.plan
+      params: { pipeline: ar, param: plan }
     # The rootfs read, or the Pod's event when its image cannot be had.
     key_prefix: "/"
     flat: 1
@@ -545,6 +709,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_image.plan
       params: { pipeline: ac, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_image.plan
+      params: { pipeline: ac, param: plan }
     # The config read, or the pull's failure (/image-pull-failed/).
     key_prefix: "/"
     flat: 1
@@ -555,6 +723,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_image.plan
       params: { pipeline: rs, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_image.plan
+      params: { pipeline: rs, param: plan }
     # The resolution, or the Pod's event while its pull is failing.
     key_prefix: "/"
   # Why the Pod waits on its image, for its status (/pod-wait/<uid>).
@@ -564,6 +736,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_image.plan
       params: { pipeline: wt }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_image.plan
+      params: { pipeline: wt, param: plan }
     key_prefix: "/pod-wait/"
 
   # ── lifecycle ────────────────────────────────────────────────────────
@@ -582,6 +758,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_lifecycle.plan
       params: { pipeline: st, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_lifecycle.plan
+      params: { pipeline: st, param: plan }
     key_prefix: "/pod-runtime/"
   - name: pl_kill
     type: store_effect
@@ -589,6 +769,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_effect.plan
       params: { pipeline: kl, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_effect.plan
+      params: { pipeline: kl, param: plan }
     key_prefix: "/sandbox-kill/"
   - name: pl_sandbox
     type: store_effect
@@ -596,6 +780,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_effect.plan
       params: { pipeline: sb, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_effect.plan
+      params: { pipeline: sb, param: plan }
     key_prefix: "/sandboxes/"
     # The phase only: the record is the project chain's, and a lifecycle
     # record still in flight when the prune removed it must not bring it back.
@@ -606,6 +794,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_effect.plan
       params: { pipeline: mt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_effect.plan
+      params: { pipeline: mt, param: plan }
     key_prefix: "/metal-sandboxes/"
     merge_existing: 1
   - name: pl_status
@@ -614,6 +806,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_effect.plan
       params: { pipeline: st, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_effect.plan
+      params: { pipeline: st, param: plan }
     key_prefix: "/pod-lifecycle-status/"
   - name: pl_events
     type: store_effect
@@ -621,6 +817,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_effect.plan
       params: { pipeline: ev, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_effect.plan
+      params: { pipeline: ev, param: plan }
     key_prefix: "/events/"
 
   # ── status: what the Pod's status says (pod_report.plan) ─────────────
@@ -651,6 +851,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_report.plan
       params: { pipeline: st }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_report.plan
+      params: { pipeline: st, param: plan }
     key_prefix: "/"
     wall: 2
 
@@ -666,6 +870,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_project.plan
       params: { pipeline: ak, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_project.plan
+      params: { pipeline: ak, param: plan }
     key_prefix: "/pod-specs/"
   - name: pr_drop
     type: store_effect
@@ -673,6 +881,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_project.plan
       params: { pipeline: pr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_project.plan
+      params: { pipeline: pr, param: plan }
     # A Pod gone from its spec: its records under every collection
     # (pod_project.plan `prune`, store_effect DROP_EACH).
     key_prefix: "/"
@@ -694,6 +906,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_project.plan
       params: { pipeline: ak, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_project.plan
+      params: { pipeline: ak, param: plan }
     key_prefix: "/pod-specs/"
   - name: pr_ldrop
     type: store_effect
@@ -701,6 +917,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/pod_project.plan
       params: { pipeline: pr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/pod_project.plan
+      params: { pipeline: pr, param: plan }
     # A Pod gone from its spec: its records under every collection
     # (pod_project.plan `prune`, store_effect DROP_EACH).
     key_prefix: "/"
@@ -717,6 +937,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/image_heal.plan
       params: { pipeline: hl_bad, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/image_heal.plan
+      params: { pipeline: hl_bad, param: plan }
 
 wiring:
   # ── sandbox ────────────────────────────────────────────────────────────

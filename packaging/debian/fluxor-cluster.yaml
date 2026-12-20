@@ -20,6 +20,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
       params: { pipeline: rd, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment.plan
+      params: { pipeline: rd, param: plan }
     key_prefix: "/replicasets.apps/"
     paths: "metadata.labels.pod-template-hash,spec!hash"
   - name: dp_history
@@ -28,6 +32,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
       params: { pipeline: arch, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment.plan
+      params: { pipeline: arch, param: plan }
     key_prefix: "/controllerrevisions.apps/"
   - name: dp_apply
     type: store_big
@@ -39,6 +47,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
       params: { pipeline: wr, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment.plan
+      params: { pipeline: wr, param: plan }
     key_prefix: "/replicasets.apps/"
   - name: dp_events
     type: store_effect
@@ -46,6 +58,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
       params: { pipeline: rec, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment.plan
+      params: { pipeline: rec, param: plan }
     key_prefix: "/events/"
   # ReplicaSet convergence is PARAMS, not a module: the nine nodes below are
   # Chronicle's generic engines carrying params compiled from
@@ -78,6 +94,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset.plan
       params: { pipeline: prev, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset.plan
+      params: { pipeline: prev, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.labels.pod-template-hash"
   # Stage 2 — THIS ordinal, carrying the predecessor verdict.
@@ -87,6 +107,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset.plan
       params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset.plan
+      params: { pipeline: ask, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.labels.pod-template-hash"
   # Stage 3 — create, delete, roll, or nothing.
@@ -100,6 +124,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset.plan
       params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset.plan
+      params: { pipeline: act, param: plan }
     key_prefix: "/pods/"
   # Stage 4 — record what stage 3 did. The write's own reply carries the tag
   # saying which branch fired, so the event is decided from the effect that
@@ -110,6 +138,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset.plan
       params: { pipeline: rec, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset.plan
+      params: { pipeline: rec, param: plan }
     key_prefix: "/events/"
   # DaemonSet is PARAMS, not a module. Thirteen ds_* nodes carry the readiness
   # projection (/nodes/ -> /ready-nodes/),
@@ -127,6 +159,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: rdy, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: rdy, param: plan }
     key_prefix: "/ready-nodes/"
   - name: ds_source
     type: store_scan
@@ -144,6 +180,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: prb, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: prb, param: plan }
     key_prefix: "/pods/"
   - name: ds_apply
     type: store_big
@@ -155,6 +195,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: mk, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: mk, param: plan }
     key_prefix: "/pods/"
   - name: ds_pods
     type: store_scan
@@ -167,6 +211,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: ask_p, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: ask_p, param: plan }
     key_prefix: "/ready-nodes/"
   - name: ds_collect
     type: store_effect
@@ -174,6 +222,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: prn, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/daemonset.plan
+      params: { pipeline: prn, param: plan }
     key_prefix: "/pods/"
   # StatefulSet is PARAMS: the ReplicaSet chain with the gate asked of the
   # NEIGHBOUR that matters — the predecessor's readiness in range, the
@@ -207,6 +259,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: vict_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: vict_p, param: plan }
     key_prefix: "/"
     # A preempted Pod leaves its tomb: its node learns of the delete.
     tomb: "/~tomb"
@@ -216,6 +272,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: bind_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: bind_p, param: plan }
     key_prefix: "/pods/"
   - name: sc_events
     type: store_effect
@@ -223,6 +283,10 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/scheduler.plan
       params: { pipeline: record_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/scheduler.plan
+      params: { pipeline: record_p, param: plan }
     key_prefix: "/events/"
 wiring:
   - from: dp_source.record_out

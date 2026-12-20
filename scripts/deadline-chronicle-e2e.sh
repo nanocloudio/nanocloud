@@ -99,6 +99,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/ttl.plan"
       params: { pipeline: ex, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/ttl.plan"
+      params: { pipeline: ex, param: plan }
     domain: main
     key_prefix: "/leases/"
 wiring:

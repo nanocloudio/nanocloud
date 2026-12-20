@@ -98,9 +98,17 @@ plan nanocloud.netpolicy_allow {
   decision ip_get(r: IpRow) -> Get {
     default -> Get { cid: r.seq, op: GET, key: r.pk, ctx: Ctx { key: r.key, ip: r.ip, rev: r.rev } };
   }
+  // Deleted only on what the store said: the pod is gone (404), or it is
+  // there with another address (200, a different ip). Any other answer (a
+  // timeout, a failing or unavailable store) says nothing about the pod, so
+  // the row stays until a later pass (the source re-emits on any change
+  // under its prefix) asks again.
   decision ip_drop(g: Got) -> Del {
-    when g.status == 200 && g.ip == g.ctx.ip -> Del { cid: g.cid, op: NOOP, key: "", rev: 0 };
-    default -> Del { cid: g.cid, op: DELETE, key: g.ctx.key, rev: g.ctx.rev };
+    when g.status == 404 ->
+      Del { cid: g.cid, op: DELETE, key: g.ctx.key, rev: g.ctx.rev };
+    when g.status == 200 && g.ip != g.ctx.ip ->
+      Del { cid: g.cid, op: DELETE, key: g.ctx.key, rev: g.ctx.rev };
+    default -> Del { cid: g.cid, op: NOOP, key: "", rev: 0 };
   }
   // An allow row whose peer IP row is gone or carries another address.
   message AllowRow {
@@ -115,9 +123,13 @@ plan nanocloud.netpolicy_allow {
     default -> Get { cid: r.seq, op: GET, key: r.pk, ctx: Ctx { key: r.key, ip: r.pip, rev: r.rev } };
   }
   decision allow_drop(g: Got) -> Del {
+    // As ip_drop: deleted only on a 404, or a 200 with another address.
     when g.ctx.key == "" -> Del { cid: g.cid, op: NOOP, key: "", rev: 0 };
-    when g.status == 200 && g.ip == g.ctx.ip -> Del { cid: g.cid, op: NOOP, key: "", rev: 0 };
-    default -> Del { cid: g.cid, op: DELETE, key: g.ctx.key, rev: g.ctx.rev };
+    when g.status == 404 ->
+      Del { cid: g.cid, op: DELETE, key: g.ctx.key, rev: g.ctx.rev };
+    when g.status == 200 && g.ip != g.ctx.ip ->
+      Del { cid: g.cid, op: DELETE, key: g.ctx.key, rev: g.ctx.rev };
+    default -> Del { cid: g.cid, op: NOOP, key: "", rev: 0 };
   }
 
   // Scalars and counts only in a pass stage: a path read returns a repeated

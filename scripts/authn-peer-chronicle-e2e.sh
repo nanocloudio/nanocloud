@@ -91,6 +91,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/authn_peer.plan"
       params: { pipeline: ask, stage: b }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/authn_peer.plan"
+      params: { pipeline: ask, param: plan }
     key_prefix: "/peer-ids/"
   - name: put
     type: store_effect
@@ -98,6 +102,10 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/authn_peer.plan"
       params: { pipeline: verdict, stage: b }
+    plan:
+      build: "@plan_compiler"
+      from: "$ROOT/modules/app/_chronicle/authn_peer.plan"
+      params: { pipeline: verdict, param: plan }
     key_prefix: "/authn-resp/"
   - name: dbg
     type: debug
