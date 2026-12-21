@@ -46,7 +46,12 @@ pub mod fetch_answer {
     include!("../_shared/fetch_answer.rs");
 }
 pub use fetch_answer::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
 use fluxor_sdk::crypto::b64::*;
+use wake::Wake;
 pub mod regcred {
     use super::*;
     include!("../_shared/regcred.rs");
@@ -286,6 +291,13 @@ struct State {
     tx_buf: [u8; TX_BUF_SIZE],
     net_buf: [u8; NET_BUF_SIZE],
     out_buf: [u8; REQ_BUF],
+    /// An outcome record the response channel had no room for
+    /// (`out_buf[..answer_len]`), placed before the next request is taken.
+    answer_len: u16,
+    /// The answer a write was refused with that no drain can change (a
+    /// record larger than the ring); 0 while none was. The step fails with
+    /// it.
+    refused: i32,
     spill: [u8; SPILL_SIZE],
     /// This module's refused store reads, said rate-limited (`ReadNag`).
     nag: ReadNag,
@@ -628,7 +640,6 @@ unsafe fn fsync_step(s: &mut State) {
 /// connector cannot carry whole goes back `ANSWER_TOO_LARGE` (413), said in
 /// the log — never cut, never empty as if absent, never dropped.
 unsafe fn answer(s: &mut State, status: u16) {
-    let sys = &*s.syscalls;
     let h = core::slice::from_raw_parts(s.held.as_ptr(), s.held_len as usize);
     let body = core::slice::from_raw_parts(s.body.as_ptr(), s.body_fill as usize);
     let ctype = core::slice::from_raw_parts(s.ctype.as_ptr(), s.ctype_len as usize);
@@ -651,7 +662,8 @@ unsafe fn answer(s: &mut State, status: u16) {
                     b"[http_fetch] an answer past what a reply carries (4352 B a member, 8192 B a record): answered 413",
                 );
             }
-            let _ = (sys.channel_write)(s.response_out, s.out_buf.as_ptr(), p);
+            s.answer_len = p as u16;
+            flush_answer(s);
         }
         None => log(
             s,
@@ -662,6 +674,25 @@ unsafe fn answer(s: &mut State, status: u16) {
     s.inflight = 0;
     s.held_len = 0;
     s.phase = Phase::Idle;
+}
+
+/// Place the held outcome record. True when nothing is left owed; a refusal
+/// no drain can change is latched in `refused`.
+unsafe fn flush_answer(s: &mut State) -> bool {
+    if s.answer_len == 0 {
+        return true;
+    }
+    let sys = &*s.syscalls;
+    let n = s.answer_len as usize;
+    let rc = (sys.channel_write)(s.response_out, s.out_buf.as_ptr(), n);
+    if rc < 0 && rc != answer::RETRY && s.refused == 0 {
+        s.refused = rc;
+    }
+    if rc > 0 {
+        s.answer_len = 0;
+        return true;
+    }
+    false
 }
 
 /// A transport failure: retry after a backoff, or answer 0 when spent.
@@ -1823,6 +1854,8 @@ pub unsafe extern "C" fn module_new(
         s.basic_on = 0;
         s.cred_owed = 0;
         s.leg = LEG_OBJECT;
+        s.answer_len = 0;
+        s.refused = 0;
         params_def::set_defaults(s);
         params_def::parse_tlv(s, params, params_len);
         if s.authority_over == 1 || s.authority_len == 0 {
@@ -1856,8 +1889,51 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             s.resolved = 1;
         }
         if s.request_in < 0 || s.response_out < 0 || s.net_in < 0 || s.net_out < 0 {
-            return StepReturn::Continue;
+            // No request can arrive, or none be answered.
+            return StepReturn::Done;
         }
+        let phase = s.phase;
+        let held = (s.held_len, s.inflight, s.answer_len);
+        let worked = step(s, sys);
+        if s.refused != 0 {
+            return StepReturn::error(s.refused);
+        }
+        let moved = worked || s.phase != phase || (s.held_len, s.inflight, s.answer_len) != held;
+        arm_wake(s, sys, moved);
+        StepReturn::Continue
+    }
+}
+
+/// Arm the next step: the next pass when this one moved (a frame read, a
+/// request taken or answered, a phase changed: what follows may already be
+/// waiting, and bytes left unread wake nothing), else the deadline of the
+/// phase it waits in: the connect or response timeout, the backoff, the
+/// boot delay. Frames arriving, a full channel draining and the file
+/// provider deciding step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, moved: bool) {
+    let now = dev_millis(sys);
+    let mut wake = Wake::new(now);
+    if moved || (s.phase == Phase::Idle && s.probe_owed != 0) {
+        wake.again();
+    }
+    let since = |ms: u64| s.state_start_ms.saturating_add(ms);
+    match s.phase {
+        Phase::Idle => {
+            if s.inflight == 0 && s.answer_len == 0 && now < s.boot_delay_ms as u64 {
+                wake.at(s.boot_delay_ms as u64);
+            }
+        }
+        Phase::WaitConnect => wake.at(since(CONNECT_TIMEOUT_MS + 1)),
+        Phase::RecvHeader | Phase::RecvBody => wake.at(since(RESPONSE_TIMEOUT_MS + 1)),
+        Phase::Backoff => wake.at(since(s.backoff_ms)),
+        Phase::Connecting | Phase::Fsync | Phase::Discard => {}
+    }
+    wake.arm(sys);
+}
+
+/// One step's work; true when it read a network frame.
+unsafe fn step(s: &mut State, sys: &SyscallTable) -> bool {
+    {
         // Body bytes the file provider had not taken go first; the wire is
         // not read again until they are written, and its timers do not run
         // while it waits on the file.
@@ -1879,9 +1955,10 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         while drained < 64 && s.spill_len == 0 && pump_net(s) {
             drained += 1;
         }
+        let worked = drained > 0;
         match s.phase {
             Phase::Idle => {
-                if s.inflight == 0 && dev_millis(sys) >= s.boot_delay_ms as u64 {
+                if flush_answer(s) && s.inflight == 0 && dev_millis(sys) >= s.boot_delay_ms as u64 {
                     admit(s);
                 }
             }
@@ -1907,7 +1984,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 };
                 if n == 0 {
                     reply(s, 0);
-                    return StepReturn::Continue;
+                    return worked;
                 }
                 // Each response's body starts where the object stands now.
                 s.resp_base = s.body_received;
@@ -1954,12 +2031,12 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                     if s.leg == LEG_TOKEN {
                         s.body_fill = 0;
                     } else if !restart(s) {
-                        return StepReturn::Continue;
+                        return worked;
                     }
                     begin(s);
                 }
             }
         }
-        StepReturn::Continue
+        worked
     }
 }

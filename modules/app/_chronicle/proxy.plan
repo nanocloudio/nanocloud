@@ -173,7 +173,7 @@ plan nanocloud.proxy {
     pip: string = 70;      // the Pod's address now (related ^1)
   }
   // No hostPort on any of its ports (each `-`), or not yet placed and
-  // addressed: no row (a row once written goes with its Pod, `hp_prune`).
+  // addressed: no row (a row once written goes with its Pod, `hpt_prune`).
   decision hp_row(h: HpPod) -> RowPut {
     when h.ip == "" || h.node == "" || h.hports.replace("-", "").replace(",", "") == "" ->
       RowPut { cid: h.seq, op: NOOP, key: "", sep: "", pod: "",

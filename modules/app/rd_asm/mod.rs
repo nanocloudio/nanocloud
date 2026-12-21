@@ -200,6 +200,9 @@ fn step_read(s: &mut State) {
                 0,
             )
         };
+        if pending(file) {
+            return;
+        }
         if file < 0 {
             return refuse(s, 0, b"cannot open the listing");
         }
@@ -211,7 +214,7 @@ fn step_read(s: &mut State) {
         let n = unsafe {
             (sys.provider_call)(s.file, fs::READ, ptr::null_mut(), 0, one.as_mut_ptr(), 1)
         };
-        if n == abi::kernel_abi::answer::RETRY {
+        if pending(n) {
             return;
         }
         close(s);
@@ -244,10 +247,16 @@ fn step_read(s: &mut State) {
     } else if n == 0 {
         close(s);
         s.phase = PH_ASM;
-    } else if n != abi::kernel_abi::answer::RETRY {
+    } else if !pending(n) {
         close(s);
         refuse(s, 0, b"cannot read the listing");
     }
+}
+
+/// An fs answer that is not one yet: the provider steps this module again
+/// when it has one.
+fn pending(rc: i32) -> bool {
+    rc == abi::kernel_abi::answer::RETRY || rc == abi::kernel_abi::answer::IN_PROGRESS
 }
 
 /// The opcode a statement's name assembles to.
@@ -520,17 +529,23 @@ fn step_asm(s: &mut State) {
     s.phase = PH_WRITE;
 }
 
-fn send(sys: &SyscallTable, chan: i32, buf: &[u8], sent: &mut usize) -> bool {
+/// Write what is left of `buf`: `Ok(true)` once all of it has gone,
+/// `Ok(false)` while the channel is full (its drain steps this module), or
+/// the answer a chunk was refused with for good.
+fn send(sys: &SyscallTable, chan: i32, buf: &[u8], sent: &mut usize) -> Result<bool, i32> {
     while *sent < buf.len() {
         let left = buf.len() - *sent;
         let w =
             unsafe { (sys.channel_write)(chan, buf.as_ptr().add(*sent), left.min(WRITE_CHUNK)) };
-        if w <= 0 {
-            return false;
+        if w == abi::kernel_abi::answer::RETRY || w == 0 {
+            return Ok(false);
+        }
+        if w < 0 {
+            return Err(w);
         }
         *sent += w as usize;
     }
-    true
+    Ok(true)
 }
 
 // --- Module ABI ----------------------------------------------------------
@@ -580,15 +595,28 @@ pub unsafe extern "C" fn module_step(state: *mut c_void) -> StepReturn {
     }
     let s = &mut *(state as *mut State);
     let sys = &*s.syscalls;
+    // Each phase hands on to the next in the same step; the step ends when
+    // one waits: on the fs provider (it steps the module when it answers)
+    // or on a full output (its drain does).
+    loop {
+        let before = (s.phase, s.file, s.src_len, s.sent, s.exit_sent);
+        match phase_step(s, sys) {
+            Ok(true) => return StepReturn::Done,
+            Ok(false) => {}
+            Err(rc) => return StepReturn::error(rc),
+        }
+        if (s.phase, s.file, s.src_len, s.sent, s.exit_sent) == before {
+            return StepReturn::Continue;
+        }
+    }
+}
+
+/// Run the current phase once: `Ok(true)` when the step is finished, or the
+/// answer an output refused a chunk with for good.
+unsafe fn phase_step(s: &mut State, sys: &SyscallTable) -> Result<bool, i32> {
     match s.phase {
-        PH_READ => {
-            step_read(s);
-            StepReturn::Continue
-        }
-        PH_ASM => {
-            step_asm(s);
-            StepReturn::Continue
-        }
+        PH_READ => step_read(s),
+        PH_ASM => step_asm(s),
         PH_WRITE => {
             let done = if s.code == 0 {
                 s.output < 0
@@ -597,14 +625,14 @@ pub unsafe extern "C" fn module_step(state: *mut c_void) -> StepReturn {
                         s.output,
                         s.out.get(..s.out_len).unwrap_or(&[]),
                         &mut s.sent,
-                    )
+                    )?
             } else if s.diagnostics >= 0 {
                 send(
                     sys,
                     s.diagnostics,
                     s.diag.get(..s.diag_len).unwrap_or(&[]),
                     &mut s.sent,
-                )
+                )?
             } else {
                 dev_log(sys, 1, s.diag.as_ptr(), s.diag_len);
                 true
@@ -612,18 +640,17 @@ pub unsafe extern "C" fn module_step(state: *mut c_void) -> StepReturn {
             if done {
                 s.phase = PH_EXIT;
             }
-            StepReturn::Continue
         }
         PH_EXIT => {
             let code = s.code.to_le_bytes();
-            if s.exit < 0 || send(sys, s.exit, &code, &mut s.exit_sent) {
+            if s.exit < 0 || send(sys, s.exit, &code, &mut s.exit_sent)? {
                 s.phase = PH_DONE;
-                return StepReturn::Done;
+                return Ok(true);
             }
-            StepReturn::Continue
         }
-        _ => StepReturn::Done,
+        _ => return Ok(true),
     }
+    Ok(false)
 }
 
 fluxor_rt::wasm_entry!();

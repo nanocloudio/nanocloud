@@ -130,7 +130,7 @@ wn_registry "$REG_PORT"
 
 echo "== 2. the operator's identity, a ready node-1 that advertises 127.0.0.1, the node's image config =="
 WN_NO_NODE=1 wn_seed_identity
-put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"addresses":[{"type":"InternalIP","address":"127.0.0.1"},{"type":"Hostname","address":"node-1"}],"conditions":[{"type":"Ready","status":"True"}]}}'
+put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true,"addresses":[{"type":"InternalIP","address":"127.0.0.1"},{"type":"Hostname","address":"node-1"}],"conditions":[{"type":"Ready","status":"True"}]}}'
 put_text "/config/image" "rootfs=$D/rootfs"
 
 echo "== 3. render the node: the plane + the kubelet + its image plane + Endpoints, on one store scoped to node-1 =="
@@ -171,7 +171,10 @@ img = sub('blobs: "/var/lib/nanocloud.io/image/blobs"', f'blobs: "{blobs}"', img
 # node out of service 30 s after it last saw the Node change.
 wk = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-worker.yaml").read()
 lease = wk[wk.index("  - name: nl_self\n"):wk.index("\nwiring:")]
-facts = f'"kubernetes.io/arch":"arm64","kubernetes.io/os":"linux","kubernetes.io/hostname":"{node}"'
+# Its labels, as nanocloud-graph.sh gives a Linux node whose graph composes
+# the volume chain (the kubelet's, spliced here): it makes a Pod's volumes.
+facts = (f'"kubernetes.io/arch":"arm64","kubernetes.io/os":"linux","kubernetes.io/hostname":"{node}",'
+         '"nanocloud.io/volumes":"true"')
 for k, v in (("__NODE_NAME__", node), ("__NODE_FACTS__", facts),
              ("__NODE_ADDRESS__", "127.0.0.1"),
              ("__NODE_CAPACITY__", '"cpu":"4","memory":"4Gi","pods":"110"')):

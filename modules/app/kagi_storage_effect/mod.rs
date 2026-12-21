@@ -17,6 +17,11 @@ use fluxor_abi as abi;
 
 use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod exchange_call {
     use super::*;
     include!("../_shared/exchange_call.rs");
@@ -101,6 +106,12 @@ struct State {
 
     op: i64,
     started: u64,
+    /// Whether this step moved a record in or out: what is left goes in the
+    /// next pass, since bytes left unread do not step the module again.
+    moved: bool,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
     /// The storage-key exchange in flight.
     call: Call,
     /// The record being answered.
@@ -342,6 +353,8 @@ pub unsafe extern "C" fn module_new(
     s.key_out = -1;
     s.custodian_req = -1;
     s.custodian_in = -1;
+    s.moved = false;
+    s.write_refused = 0;
     s.eng = KagiStorage::empty();
     s.call.reset();
     params_def::set_defaults(s);
@@ -361,38 +374,89 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
-        if s.resolved == 0 {
-            s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
-            s.request_out = dev_channel_port(sys, PORT_OUTPUT, 1);
-            s.key_out = dev_channel_port(sys, PORT_OUTPUT, 2);
-            s.custodian_req = dev_channel_port(sys, PORT_OUTPUT, 3);
-            s.custodian_in = dev_channel_port(sys, PORT_INPUT, 2);
-            s.resolved = 1;
+        s.moved = false;
+        step_body(s, sys);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
-        if s.busy == 0 {
-            drain_foreign(s, sys);
-        }
-        if s.configured == 0 {
-            configure(s, sys);
-        }
-        if s.configured != 1 {
-            return StepReturn::Continue;
-        }
-        name_key(s, sys);
-        if s.request_in < 0 || s.response_out < 0 || s.request_out < 0 || s.response_in < 0 {
-            return StepReturn::Continue;
-        }
-        if s.reply_len != 0 {
-            flush_reply(s, sys);
-            return StepReturn::Continue;
-        }
-        if s.busy != 0 {
-            pump(s, sys);
-            return StepReturn::Continue;
-        }
-        admit(s, sys);
+        arm_wake(s, sys);
         StepReturn::Continue
     }
+}
+
+unsafe fn step_body(s: &mut State, sys: &SyscallTable) {
+    if s.resolved == 0 {
+        s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
+        s.request_out = dev_channel_port(sys, PORT_OUTPUT, 1);
+        s.key_out = dev_channel_port(sys, PORT_OUTPUT, 2);
+        s.custodian_req = dev_channel_port(sys, PORT_OUTPUT, 3);
+        s.custodian_in = dev_channel_port(sys, PORT_INPUT, 2);
+        s.resolved = 1;
+    }
+    if s.busy == 0 {
+        drain_foreign(s, sys);
+    }
+    if s.configured == 0 {
+        configure(s, sys);
+    }
+    if s.configured != 1 {
+        return;
+    }
+    name_key(s, sys);
+    if s.request_in < 0 || s.response_out < 0 || s.request_out < 0 || s.response_in < 0 {
+        return;
+    }
+    if s.reply_len != 0 {
+        flush_reply(s, sys);
+        return;
+    }
+    if s.busy != 0 {
+        pump(s, sys);
+        return;
+    }
+    admit(s, sys);
+}
+
+/// Arm the next step: the custodians asked again while their keys are being
+/// learned, the effect in flight given up at its timeout, and the next pass
+/// when this one moved a record. An answer or a request arriving and a full
+/// output draining step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable) {
+    let mut wake = Wake::new(dev_millis(sys));
+    if s.configured == 0 && s.asked_at != 0 {
+        wake.at(s.asked_at.saturating_add(ASK_EVERY_MS));
+    }
+    if s.configured == 1 && s.busy != 0 {
+        // Given up once strictly past the timeout (`pump`).
+        wake.at(s
+            .started
+            .saturating_add(u64::from(s.timeout_ms))
+            .saturating_add(1));
+    }
+    if s.moved {
+        wake.again();
+    }
+    wake.arm(sys);
+}
+
+/// Write one record to `chan`: true when it went out. A record the channel
+/// can never carry is recorded in `write_refused`, which fails the step.
+unsafe fn put_record(
+    s: &mut State,
+    sys: &SyscallTable,
+    chan: i32,
+    rec: *const u8,
+    len: usize,
+) -> bool {
+    let rc = (sys.channel_write)(chan, rec, len);
+    if rc > 0 {
+        s.moved = true;
+        return true;
+    }
+    if rc < 0 && rc != abi::kernel_abi::answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    false
 }
 
 unsafe fn log(sys: &SyscallTable, m: &[u8]) {
@@ -437,17 +501,20 @@ unsafe fn configure(s: &mut State, sys: &SyscallTable) {
     s.configured = 1;
 }
 
+/// How often a custodian that has not named its key is asked again.
+const ASK_EVERY_MS: u64 = 1000;
+
 /// The custodians' recovery public keys, from the custodians themselves:
 /// `CUSTODIAN_KEY_REQ` to each index until it answers. True once all three
 /// have.
 unsafe fn learn_custodians(s: &mut State, sys: &SyscallTable) -> bool {
-    const ASK_EVERY_MS: u64 = 1000;
     const CORR: u32 = 0x7FFF_FF00;
     while chan::can_read(sys, s.custodian_in) {
         let (t, n) = chan::channel_read_msg(sys, s.custodian_in, &mut s.in_buf);
         if t == 0 {
             break;
         }
+        s.moved = true;
         if t != svc::msg::CUSTODIAN_KEY {
             continue;
         }
@@ -516,7 +583,7 @@ unsafe fn name_key(s: &mut State, sys: &SyscallTable) {
     let Ok(n) = rec.encode_add(&mut out) else {
         return;
     };
-    if (sys.channel_write)(s.key_out, out.as_ptr(), n) == n as i32 {
+    if put_record(s, sys, s.key_out, out.as_ptr(), n) {
         s.key_sent = 1;
     }
 }
@@ -527,6 +594,7 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
         return;
     };
     s.held_len = len as u16;
+    s.moved = true;
     let rec = core::slice::from_raw_parts(s.held.as_ptr(), len);
     s.op = frame_i64(rec, 2);
     if !kagi_effect(s.op) {
@@ -575,10 +643,13 @@ unsafe fn proceed(s: &mut State, sys: &SyscallTable, next: Next) {
 unsafe fn send(s: &mut State, sys: &SyscallTable) {
     let mut abort = [0u8; 32];
     if let Some(n) = s.call.abort_record(&mut abort) {
-        (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+        if put_record(s, sys, s.request_out, abort.as_ptr(), n) {
+            s.call.abort_placed();
+        }
     }
     if let Some(req) = s.call.outgoing() {
-        if (sys.channel_write)(s.request_out, req.as_ptr(), req.len()) > 0 {
+        let (p, n) = (req.as_ptr(), req.len());
+        if put_record(s, sys, s.request_out, p, n) {
             s.call.sent();
         }
     }
@@ -604,6 +675,7 @@ unsafe fn drain_foreign(s: &mut State, sys: &SyscallTable) {
         if (sys.channel_read)(s.response_in, s.rec_buf.as_mut_ptr(), REC) <= 0 {
             break;
         }
+        s.moved = true;
     }
 }
 
@@ -619,6 +691,7 @@ unsafe fn pump(s: &mut State, sys: &SyscallTable) {
         if n <= 0 {
             break;
         }
+        s.moved = true;
         // Answers fan out to every party on the service's edge; the call
         // takes only its own exchange's.
         let rec = core::slice::from_raw_parts(s.rec_buf.as_ptr(), n as usize);
@@ -758,7 +831,7 @@ unsafe fn answer(s: &mut State, sys: &SyscallTable, code: Code) {
 /// Put the finished outcome on `response_out`, or keep it for the next step.
 unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) {
     let n = s.reply_len as usize;
-    if (sys.channel_write)(s.response_out, s.reply.as_ptr(), n) > 0 {
+    if put_record(s, sys, s.response_out, s.reply.as_ptr(), n) {
         s.reply_len = 0;
         s.answered = s.answered.wrapping_add(1);
     }

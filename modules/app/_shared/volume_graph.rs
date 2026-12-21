@@ -393,9 +393,12 @@ fn edge(from: Endpoint, from_port: u8, to: Endpoint, to_port: u8, buffer_bytes: 
         class: EdgeClass::Local,
         buffer_group: 0,
         rate_class: 0,
-        wake_on_write: false,
         retains_send: false,
         buffer_bytes,
+        // Every write wakes the consumer: no member's input port declares a
+        // wake threshold, and every edge here is rate class control.
+        wake_bytes: 1,
+        latency_us: 0,
     }
 }
 
@@ -494,6 +497,11 @@ pub fn encode(g: &VolumeGraph<'_>, scratch: &mut [u8], out: &mut [u8]) -> Option
         step_deadline_us: 0,
         burst_us: 0,
         fault_policy: FaultPolicy::Skip,
+        // No member declares a cadence or asks to be stepped every pass: each
+        // is stepped when its inputs, providers or windows wake it.
+        cadence_earliest_ms: 0,
+        cadence_latest_ms: 0,
+        every_pass: false,
         params: params(m),
     };
     let modules = [

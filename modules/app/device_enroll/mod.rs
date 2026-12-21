@@ -21,6 +21,11 @@ mod enroll {
     include!("enroll.rs");
 }
 use enroll::{Enroll, Outcome, Why, CHAIN_MAX, CSR_MAX, REQ_MAX};
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 /// `identity_req`'s two forms (tls identity.rs).
 const ID_MSG_POINT: u8 = 0x5B;
@@ -428,13 +433,16 @@ impl Line {
 
 /// Requests from `identity_req`: the latest is kept, and an idle module
 /// starts an attempt.
-unsafe fn pump_csr(s: &mut State, now: u64) {
+/// True when it read a frame.
+unsafe fn pump_csr(s: &mut State, now: u64) -> bool {
     let sys = &*s.syscalls;
+    let mut read = false;
     for _ in 0..8 {
         let (msg, plen) = net_read_frame(sys, s.csr_in, s.csr_frame.as_mut_ptr(), CSR_FRAME);
         if msg == 0 {
-            return;
+            return read;
         }
+        read = true;
         if msg == ID_MSG_POINT {
             if s.point_said == 0 {
                 s.point_said = 1;
@@ -458,12 +466,14 @@ unsafe fn pump_csr(s: &mut State, now: u64) {
             begin(s, now);
         }
     }
+    read
 }
 
 /// Frames from `tls_api`: the dial's completion and the answer's bytes,
-/// read straight into the answer buffer.
-unsafe fn pump_net(s: &mut State, now: u64) {
+/// read straight into the answer buffer. True when it read a frame.
+unsafe fn pump_net(s: &mut State, now: u64) -> bool {
     let sys = &*s.syscalls;
+    let mut read = false;
     for _ in 0..16 {
         let at = s.resp_len;
         let room = RESP - at;
@@ -472,13 +482,14 @@ unsafe fn pump_net(s: &mut State, now: u64) {
             if s.phase == PH_SENT {
                 fail(s, now);
             }
-            return;
+            return read;
         }
         let base = s.resp.as_mut_ptr().add(at);
         let (msg, plen) = net_read_frame(sys, s.net_in, base, room);
         if msg == 0 {
-            return;
+            return read;
         }
+        read = true;
         let payload = core::slice::from_raw_parts(base.add(3), plen);
         let id = net_proto::conn_id_of(payload).unwrap_or(NO_CONN);
         match msg {
@@ -529,6 +540,7 @@ unsafe fn pump_net(s: &mut State, now: u64) {
             _ => {}
         }
     }
+    read
 }
 
 unsafe fn answer_if_whole(s: &mut State, now: u64, closed: bool) {
@@ -543,14 +555,19 @@ unsafe fn answer_if_whole(s: &mut State, now: u64, closed: bool) {
     }
 }
 
-/// The chain on `identity_cert`, retried while the channel is full.
-unsafe fn deliver(s: &mut State, now: u64) {
+/// The chain on `identity_cert`, retried while the channel is full (its
+/// drain steps the module). `Err` when the channel can never carry it.
+unsafe fn deliver(s: &mut State, now: u64) -> Result<(), i32> {
     let n = s.chain_len;
     let le = (n as u16).to_le_bytes();
     s.work[..3].copy_from_slice(&[ID_MSG_CERT, le[0], le[1]]);
     let sys = &*s.syscalls;
-    if (sys.channel_write)(s.cert_out, s.work.as_ptr(), 3 + n) != (3 + n) as i32 {
-        return;
+    let rc = (sys.channel_write)(s.cert_out, s.work.as_ptr(), 3 + n);
+    if rc < 0 && rc != abi::answer::RETRY {
+        return Err(rc);
+    }
+    if rc != (3 + n) as i32 {
+        return Ok(());
     }
     s.issued = s.issued.wrapping_add(1);
     let mut d = [0u8; 10];
@@ -568,6 +585,7 @@ unsafe fn deliver(s: &mut State, now: u64) {
     );
     s.phase = PH_IDLE;
     s.settle_until = now + SETTLE_MS;
+    Ok(())
 }
 
 /// # Safety
@@ -652,13 +670,37 @@ pub unsafe extern "C" fn module_step(state: *mut c_void) -> StepReturn {
         return StepReturn::Continue;
     }
     let now = dev_millis(&*s.syscalls);
-    pump_csr(s, now);
-    pump_net(s, now);
+    let phase = s.phase;
+    let mut read = pump_csr(s, now);
+    read |= pump_net(s, now);
     match s.phase {
         PH_WAIT if now >= s.at_ms && s.core.has_csr() => begin(s, now),
         PH_DIALING | PH_SENT if now >= s.at_ms => fail(s, now),
-        PH_DELIVER => deliver(s, now),
+        PH_DELIVER => {
+            if let Err(rc) = deliver(s, now) {
+                return StepReturn::error(rc);
+            }
+        }
         _ => {}
     }
+    arm_wake(s, now, read || s.phase != phase);
     StepReturn::Continue
+}
+
+/// Arm the next step: the next pass when this one read a frame or changed
+/// phase (more may be waiting, and bytes left unread wake nothing), else the
+/// end of the wait before the next attempt, or the attempt's own deadline.
+/// Frames arriving and a full channel draining step the module by
+/// themselves.
+unsafe fn arm_wake(s: &State, now: u64, moved: bool) {
+    let mut wake = Wake::new(now);
+    if moved {
+        wake.again();
+    }
+    match s.phase {
+        PH_WAIT if s.core.has_csr() => wake.at(s.at_ms),
+        PH_DIALING | PH_SENT => wake.at(s.at_ms),
+        _ => {}
+    }
+    wake.arm(&*s.syscalls);
 }

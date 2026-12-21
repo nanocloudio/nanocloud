@@ -68,7 +68,9 @@ print(n)
 PY
 }
 
-PREFIXES="/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+# The control plane's own list, so the test sweeps what production sweeps.
+PREFIXES="$(sed -n '/- name: ns_objects/,/join_scoped/s/^    join: "\(.*\)"$/\1/p' "$ROOT/packaging/debian/fluxor-controlplane.yaml")"
+[ -n "$PREFIXES" ] || { echo "FAIL: no ns_objects join list in fluxor-controlplane.yaml"; exit 1; }
 cat >"$D/graph.yaml" <<YAML
 target: linux
 tick_us: 1000
@@ -80,7 +82,12 @@ modules:
     prefix: "/namespaces/"
     paths: "status.phase"
     join: "${PREFIXES}"
+    join_from: "/crd-scope/"
     join_scoped: 1
+    # Only a Terminating namespace is swept, and swept again each second
+    # while it holds anything: an object made after a pass goes too.
+    where: "status.phase=Terminating"
+    rescan: 1000
   - name: collect
     type: store_effect
     decision:
@@ -91,13 +98,20 @@ modules:
       build: "@plan_compiler"
       from: "$ROOT/modules/app/_chronicle/namespace.plan"
       params: { pipeline: sw, param: plan }
+    tomb: "/~tomb"
   - name: namespaces
     type: store_source
     prefix: "/namespaces/"
     paths: "status.phase"
     count_children: "${PREFIXES}"
+    join_from: "/crd-scope/"
     child_sep: "/"
-    watch: "${PREFIXES}"
+    # Counted again each second while it is Terminating, and at once on a
+    # delete: a delete leaves its tomb BEFORE it lands, so the tomb alone
+    # can wake a count that still sees the object.
+    where: "status.phase=Terminating"
+    rescan: 1000
+    watch: "/~tomb/"
   - name: remove
     type: store_effect
     decision:
@@ -129,23 +143,35 @@ run() { # run <seconds>
 present() { [ -n "$(store_last "$1")" ]; }
 absent()  { [ -z "$(store_last "$1")" ]; }
 
-echo "== 1. 'doomed' is Terminating with objects in four trees; 'default' is Active =="
+# Built-in kinds across the groups (core, apps, batch, autoscaling, policy,
+# rbac, networking), and a custom kind, named by its CRD's scope row.
+DOOMED="/pods/doomed/p1 /pods/doomed/p2 /services/doomed/s1 /configmaps/doomed/c1 /deployments.apps/doomed/d1 /jobs.batch/doomed/j1
+/persistentvolumeclaims/doomed/v1 /horizontalpodautoscalers/doomed/h1 /cronjobs.batch/doomed/cj1 /roles/doomed/r1 /rolebindings/doomed/rb1
+/events/doomed/e1 /poddisruptionbudgets/doomed/pdb1 /ingresses/doomed/i1 /leases/doomed/l1 /widgets.example.com/doomed/w1"
+echo "== 1. 'doomed' is Terminating with objects in 16 collections, a custom one among them; 'default' is Active =="
 store_put "/namespaces/default" '{"metadata":{"name":"default"},"status":{"phase":"Active"}}'
 store_put "/namespaces/doomed"  '{"metadata":{"name":"doomed"},"status":{"phase":"Terminating"}}'
-for k in /pods/doomed/p1 /pods/doomed/p2 /services/doomed/s1 /configmaps/doomed/c1 /deployments.apps/doomed/d1 /jobs.batch/doomed/j1; do
+store_put "/crd-scope/widgets.example.com" "Namespaced"
+store_put "/crd-scope/globals.example.com" "Cluster"
+for k in $DOOMED; do
   store_put "$k" '{"metadata":{"name":"x"},"spec":{}}'
 done
 store_put /pods/default/keep1 '{"metadata":{"name":"keep1"}}'
 store_put /configmaps/default/keep2 '{"metadata":{"name":"keep2"}}'
-run 7
-for k in /pods/doomed/p1 /pods/doomed/p2 /services/doomed/s1 /configmaps/doomed/c1 /deployments.apps/doomed/d1 /jobs.batch/doomed/j1; do
+store_put /widgets.example.com/default/keep3 '{"metadata":{"name":"keep3"}}'
+# A cluster-scoped custom object that shares the namespace's name: not in it.
+store_put /globals.example.com/doomed '{"metadata":{"name":"doomed"}}'
+run 8
+for k in $DOOMED; do
   absent "$k" || fail "$k should be swept"
 done
-echo "   six objects across four trees swept"
+echo "   16 objects across 16 collections swept, the custom kind's included"
 absent /namespaces/doomed || fail "doomed should be finalized once empty"
 echo "   /namespaces/doomed finalized"
-present /namespaces/default && present /pods/default/keep1 && present /configmaps/default/keep2 || fail "default must be untouched"
-echo "   default and its objects untouched"
+present /namespaces/default && present /pods/default/keep1 && present /configmaps/default/keep2 \
+  && present /widgets.example.com/default/keep3 || fail "default must be untouched"
+present /globals.example.com/doomed || fail "a cluster-scoped custom object named 'doomed' was swept"
+echo "   default and its objects untouched; the cluster-scoped custom object kept"
 
 echo "== 2. an Active namespace with objects is never swept; a Terminating EMPTY one is finalized at once =="
 store_put "/namespaces/empty" '{"metadata":{"name":"empty"},"status":{"phase":"Terminating"}}'

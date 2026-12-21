@@ -9,3 +9,9 @@ regex = "\\[fs_clean\\] removed=[0-9]+ failed=0"
 [[fail]]
 source = "telemetry.monitor_udp"
 regex = "PANIC|EXCEPTION|halted"
+
+# A module the kernel faulted (a stranded one among them: waiting with
+# nothing armed to wake it) fails the run.
+[[fail]]
+source = "telemetry.monitor_udp"
+regex = "MON_FAULT|stranded"

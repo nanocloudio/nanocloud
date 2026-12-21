@@ -31,7 +31,10 @@ timer_class = "wall_clock"
 # JOIN (`join: 1`). Once the authority has answered — so the API is serving
 # under it — the node mints its operator's first credential and the secret
 # that releases it:
-#   1. stale /join/* secrets of an earlier boot are deleted;
+#   1. stale /join/* secrets of an earlier boot are deleted, and the
+#      authority's certificate is published at /ca-cert (base64url DER):
+#      the `ca.crt` a Pod's ServiceAccount mount carries, and what
+#      `nanocloud ca` prints;
 #   2. an admin token is asked of the ServiceAccount mint as any request is
 #      (/token-req/join-<id> = `ns=…;sa=…;aud=…;ttl=…`, answered at
 #      /token-resp/join-<id>), and both records are removed once read;

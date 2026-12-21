@@ -91,9 +91,9 @@ run_runtime() { # run_runtime — boot the runtime over the seeded log for one w
 
 echo "== phase A: seed a DaemonSet and 3 nodes (2 ready, 1 not); one pod per ready node =="
 store_put "/daemonsets.apps/default/log" '{"metadata":{"name":"log"},"spec":{"template":{"spec":{"containers":[{"name":"log","image":"fluentd"}]}}}}'
-store_put "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
-store_put "/nodes/node-2" '{"metadata":{"name":"node-2"},"status":{"ready":true}}'
-store_put "/nodes/node-3" '{"metadata":{"name":"node-3"},"status":{"ready":false}}'
+store_put "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
+store_put "/nodes/node-2" '{"metadata":{"name":"node-2","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
+store_put "/nodes/node-3" '{"metadata":{"name":"node-3","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":false}}'
 run_runtime
 case "$(store_last /pods/default/log-node-1)" in *'"nodeName":"node-1"'*'"image":"fluentd"'*|*'"image":"fluentd"'*'"nodeName":"node-1"'*) ;; *) fail "log-node-1 missing/wrong";; esac
 case "$(store_last /pods/default/log-node-2)" in *'"nodeName":"node-2"'*) ;; *) fail "log-node-2 missing";; esac
@@ -101,7 +101,7 @@ case "$(store_last /pods/default/log-node-2)" in *'"nodeName":"node-2"'*) ;; *) 
 echo "   pods on node-1, node-2; none on node-3"
 
 echo "== phase B: node-2 goes not-ready, re-boot → its daemon pod is pruned =="
-store_put "/nodes/node-2" '{"metadata":{"name":"node-2"},"status":{"ready":false}}'
+store_put "/nodes/node-2" '{"metadata":{"name":"node-2","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":false}}'
 run_runtime
 case "$(store_last /pods/default/log-node-1)" in *'"nodeName":"node-1"'*) ;; *) fail "log-node-1 should remain";; esac
 [ -z "$(store_last /pods/default/log-node-2)" ] || fail "log-node-2 should be pruned (node-2 not ready)"

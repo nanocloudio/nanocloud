@@ -18,7 +18,7 @@ hardware_targets = ["bcm2712", "linux"]
 #   [envp] state=<n>              `state_file`'s count, one more than it
 #                                 held (absent: 1), written back and fenced
 #
-# then reads `secret_file` again every 250 steps, and logs a first line that
+# then reads `secret_file` again every 250 ms, and logs a first line that
 # differs from the one it last logged:
 #
 #   [envp] updated=<the first line now>

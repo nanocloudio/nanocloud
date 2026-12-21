@@ -11,8 +11,19 @@
 //   NodeAffinity       spec.nodeSelector, and the required node affinity
 //                      (nodeSelectorTerms ORed, their matchExpressions —
 //                      In, NotIn, Exists, DoesNotExist, Gt, Lt — and
-//                      matchFields on metadata.name ANDed)
+//                      matchFields on metadata.name ANDed); and the Pod's
+//                      runtime offered: a node labelled
+//                      kubernetes.io/os=fluxor (bare metal) runs no
+//                      containers, so it takes only a graph-backed Pod
+//                      (runtimeClassName fluxor), as a RuntimeClass's
+//                      scheduling selector would place it
 //   TaintToleration    every NoSchedule and NoExecute taint tolerated
+//   NodeVolumes        a Pod that needs its node to make volumes
+//                      (podvol.rs `pv_needs`: mounts, a container of an
+//                      image, rendered files, a token asked for) only where
+//                      the node says it makes them (`nanocloud.io/volumes:
+//                      "true"`, podvol.rs `pv_makes`). A node failing it is
+//                      never one to preempt on
 //   NodeResourcesFit   the Pod's requests (cpu, memory; a container's limit
 //                      when it states no request; the largest init
 //                      container's when larger) beside those of the Pods
@@ -40,6 +51,10 @@
 // as the Pod still fits — those a PodDisruptionBudget protects first, then
 // by descending priority. The node chosen has the fewest budget violations,
 // then the lowest highest-victim priority, then the fewest victims.
+//
+// A DaemonSet's placement (`join_place`, [`sk_daemon_fits`]) is the same
+// NodeAffinity filter and TaintToleration's NoSchedule and NoExecute half,
+// with the tolerations upstream's DaemonSet controller adds to its Pods.
 
 const SCH_NODES: usize = 32;
 const SCH_TERMS: usize = 8;
@@ -55,6 +70,7 @@ const R_RES: u8 = 4;
 const R_PODAFF: u8 = 5;
 const R_ANTI: u8 = 6;
 const R_SPREAD: u8 = 7;
+const R_VOLUMES: u8 = 8;
 
 const T_AFF: u8 = 1;
 const T_ANTI: u8 = 2;
@@ -331,6 +347,83 @@ fn sk_node_term(term: &[u8], labels: &[u8], name: &[u8]) -> bool {
     any
 }
 
+/// NodeAffinity's filter for the Pod spec `pspec` on the node with these
+/// labels and this name: its nodeSelector (absent or empty selects every
+/// node), its required node affinity (the terms ORed), and its runtime: a
+/// node labelled kubernetes.io/os=fluxor (bare metal) runs no containers, so
+/// it takes only a graph-backed Pod (runtimeClassName fluxor).
+pub fn sk_node_selects(pspec: &[u8], labels: &[u8], name: &[u8]) -> bool {
+    if let Some(sel) = jp_get(pspec, b"nodeSelector") {
+        if jp_kind(sel) == b'{' && jp_members(sel).next().is_some() && !j_obj_subset(sel, labels) {
+            return false;
+        }
+    }
+    if let Some(rt) = sk_at(
+        pspec,
+        b"affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms",
+    ) {
+        if !jp_elems(rt).any(|t| sk_node_term(t, labels, name)) {
+            return false;
+        }
+    }
+    sk_str(pspec, b"runtimeClassName") == b"fluxor"
+        || sk_label(labels, b"kubernetes.io/os") != Some(&b"fluxor"[..])
+}
+
+/// The tolerations upstream's DaemonSet controller gives every Pod it makes:
+/// not-ready and unreachable (NoExecute); disk, memory and PID pressure and
+/// unschedulable (NoSchedule); and network-unavailable (NoSchedule) for a
+/// hostNetwork Pod.
+fn sk_daemon_tolerates(key: &[u8], effect: &[u8], host_net: bool) -> bool {
+    let Some(k) = key.strip_prefix(b"node.kubernetes.io/") else {
+        return false;
+    };
+    if effect == b"NoExecute" {
+        return k == b"not-ready" || k == b"unreachable";
+    }
+    if effect != b"NoSchedule" {
+        return false;
+    }
+    k == b"disk-pressure"
+        || k == b"memory-pressure"
+        || k == b"pid-pressure"
+        || k == b"unschedulable"
+        || (host_net && k == b"network-unavailable")
+}
+
+/// Whether a DaemonSet whose Pod template's spec is `pspec` runs a Pod on
+/// `node` (its object, named `name`), as upstream's DaemonSet controller
+/// decides: 1 when it places one there, the node selected
+/// ([`sk_node_selects`]) and every NoSchedule and NoExecute taint it carries
+/// tolerated, by the template's tolerations or the DaemonSet's own
+/// ([`sk_daemon_tolerates`]); 2 when it places none but keeps the one it has
+/// (only a NoSchedule taint is not tolerated); 0 when the node has no Pod of
+/// it. A cordoned node is not passed over: a DaemonSet's Pods tolerate
+/// unschedulable.
+pub fn sk_daemon_fits(pspec: &[u8], node: &[u8], name: &[u8]) -> u8 {
+    let labels = sk_at(node, b"metadata.labels").unwrap_or(b"{}");
+    if !sk_node_selects(pspec, labels, name) {
+        return 0;
+    }
+    let tols = jp_get(pspec, b"tolerations").unwrap_or(b"[]");
+    let host_net = jp_get(pspec, b"hostNetwork").map(jp_trim) == Some(&b"true"[..]);
+    let nspec = jp_get(node, b"spec").unwrap_or(b"{}");
+    let mut verdict = 1u8;
+    for t in jp_elems(jp_get(nspec, b"taints").unwrap_or(b"[]")) {
+        let (tk, tv, te) = (sk_str(t, b"key"), sk_str(t, b"value"), sk_str(t, b"effect"));
+        if (te == b"NoSchedule" || te == b"NoExecute")
+            && !sk_daemon_tolerates(tk, te, host_net)
+            && !sk_tolerates(tols, tk, tv, te)
+        {
+            if te == b"NoExecute" {
+                return 0;
+            }
+            verdict = 2;
+        }
+    }
+    verdict
+}
+
 /// A Pod's requests: cpu (millicores) and memory (bytes) — each container's
 /// request, or its limit when it states none (the API's default), summed;
 /// the largest init container's when that is larger.
@@ -506,17 +599,11 @@ unsafe fn sk_gather(
     let pod_pfx = parts.next().unwrap_or(&[]);
     let pspec = jp_get(pod, b"spec").unwrap_or(b"{}");
     let tols = jp_get(pspec, b"tolerations").unwrap_or(b"[]");
-    let nsel = jp_get(pspec, b"nodeSelector");
     let naff = sk_at(pspec, b"affinity.nodeAffinity");
-    let req_terms = naff.and_then(|a| {
-        sk_at(
-            a,
-            b"requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms",
-        )
-    });
     let pref_terms =
         naff.and_then(|a| jp_get(a, b"preferredDuringSchedulingIgnoredDuringExecution"));
     let pns = sk_ns(tail);
+    let needs_vols = pv_needs(pod);
     let total = join_count(s, sys, tail);
     let mut n = 0usize;
     let mut i = 0i64;
@@ -591,18 +678,8 @@ unsafe fn sk_gather(
         {
             slot.fail = R_UNSCHED;
         }
-        // NodeAffinity: the selector, then the required terms.
-        let mut fits = match nsel {
-            Some(sel) if jp_kind(sel) == b'{' && jp_members(sel).next().is_some() => {
-                j_obj_subset(sel, labels)
-            }
-            _ => true,
-        };
-        if fits {
-            if let Some(rt) = req_terms {
-                fits = jp_elems(rt).any(|t| sk_node_term(t, labels, name));
-            }
-        }
+        // NodeAffinity: the selector, the required terms, the runtime.
+        let fits = sk_node_selects(pspec, labels, name);
         slot.eligible = fits;
         if !fits && slot.fail == 0 {
             slot.fail = R_AFFINITY;
@@ -639,6 +716,10 @@ unsafe fn sk_gather(
                     *taint_ml = p;
                 }
             }
+        }
+        // NodeVolumes.
+        if needs_vols && slot.fail == 0 && !pv_makes(labels) {
+            slot.fail = R_VOLUMES;
         }
         n += 1;
     }
@@ -810,7 +891,7 @@ fn sk_message(nodes: &[SchNode], taint: &[u8], out: &mut [u8]) -> usize {
     if nodes.is_empty() {
         return sk_put(out, 0, b"no nodes available to schedule pods");
     }
-    let mut rs: [(&[u8], u32); 9] = [(&[], 0); 9];
+    let mut rs: [(&[u8], u32); 10] = [(&[], 0); 10];
     let mut nr = 0usize;
     for x in nodes {
         let mut texts: [&[u8]; 3] = [&[]; 3];
@@ -832,6 +913,7 @@ fn sk_message(nodes: &[SchNode], taint: &[u8], out: &mut [u8]) -> usize {
             R_PODAFF => texts[0] = b"node(s) didn't match pod affinity rules",
             R_ANTI => texts[0] = b"node(s) didn't match pod anti-affinity rules",
             R_SPREAD => texts[0] = b"node(s) didn't match pod topology spread constraints",
+            R_VOLUMES => texts[0] = b"node(s) make no volumes",
             _ => {}
         }
         for t in texts.iter().filter(|t| !t.is_empty()) {
@@ -881,7 +963,7 @@ fn sk_norm(raw: i64, lo: i64, hi: i64) -> i64 {
 /// The scheduler's pick for the pending Pod `pod` (key tail `tail`): the
 /// chosen node's name into `out`, or None with `o.msg` saying why — and,
 /// when `preempt`, the node and victims a preemption would take.
-pub(crate) unsafe fn sched_pick(
+pub(super) unsafe fn sched_pick(
     s: &State,
     sys: &SyscallTable,
     tail: &[u8],
@@ -1308,7 +1390,7 @@ unsafe fn sk_preempt(cx: &SchPick, nodes: &[SchNode], need: (u64, u64), o: &mut 
 /// -1 evict now (one not tolerated), or the seconds it may stay (the least
 /// tolerationSeconds among the taints it tolerates for a while). None while
 /// a read was not answered.
-pub(crate) unsafe fn sched_noexec(s: &State, sys: &SyscallTable, pod: &[u8]) -> Option<i64> {
+pub(super) unsafe fn sched_noexec(s: &State, sys: &SyscallTable, pod: &[u8]) -> Option<i64> {
     let spec_s = &s.sched[..s.sched_len as usize];
     let node_pfx = spec_s.split(|&b| b == b':').next().unwrap_or(&[]);
     let node = sk_at(pod, b"spec.nodeName").map(sk_unq).unwrap_or(&[]);

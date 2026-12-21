@@ -93,9 +93,9 @@ has() { local v="$1"; shift; for w in "$@"; do case "$v" in *"$w"*) ;; *) return
 
 echo "== 1. a DaemonSet and three Nodes, two ready =="
 store_put "/daemonsets.apps/default/log" '{"metadata":{"name":"log"},"spec":{"template":{"spec":{"containers":[{"name":"log","image":"fluentd"}]}}}}'
-store_put "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
-store_put "/nodes/node-2" '{"metadata":{"name":"node-2"},"status":{"ready":true}}'
-store_put "/nodes/node-3" '{"metadata":{"name":"node-3"},"status":{"ready":false}}'
+store_put "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
+store_put "/nodes/node-2" '{"metadata":{"name":"node-2","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
+store_put "/nodes/node-3" '{"metadata":{"name":"node-3","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":false}}'
 # a Pod that is NOT a DaemonSet's, on the not-ready node: prune must leave it
 store_put "/pods/default/web-0" '{"metadata":{"name":"web-0","namespace":"default","ownerReferences":[{"kind":"ReplicaSet","name":"web"}]},"spec":{"nodeName":"node-3"}}'
 run 6
@@ -114,7 +114,7 @@ echo "   log-node-1, log-node-2 created, node-pinned, template spliced (valid JS
 echo "   web-0 (a ReplicaSet's Pod on the dead node) untouched"
 
 echo "== 2. node-2 goes not-ready: its daemon Pod is pruned; node-1's remains =="
-store_put "/nodes/node-2" '{"metadata":{"name":"node-2"},"status":{"ready":false}}'
+store_put "/nodes/node-2" '{"metadata":{"name":"node-2","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":false}}'
 run 6
 [ -z "$(store_last /ready-nodes/node-2)" ] || fail "node-2 still projected ready"
 [ -z "$(store_last /pods/default/log-node-2)" ] || fail "log-node-2 should be pruned"
@@ -122,7 +122,7 @@ run 6
 echo "   log-node-2 pruned, log-node-1 kept"
 
 echo "== 3. node-3 becomes ready: a daemon Pod appears on it =="
-store_put "/nodes/node-3" '{"metadata":{"name":"node-3"},"status":{"ready":true}}'
+store_put "/nodes/node-3" '{"metadata":{"name":"node-3","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
 run 6
 has "$(store_last /pods/default/log-node-3)" '"nodeName":"node-3"' || fail "log-node-3 should be created once node-3 is ready"
 echo "   log-node-3 created"
@@ -183,7 +183,7 @@ assert len(hashes) == 1
 print("   controller-revision-hash", hashes.pop())
 PYC
 echo "   agent-node-1, agent-node-3: the whole template (48 env, tolerations), its labels + controller-revision-hash, its annotations, owned"
-store_put "/nodes/node-3" '{"metadata":{"name":"node-3"},"status":{"ready":false}}'
+store_put "/nodes/node-3" '{"metadata":{"name":"node-3","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":false}}'
 run 6
 [ -z "$(store_last /pods/default/agent-node-3)" ] || fail "agent-node-3 (a Pod past 4 KiB) was not pruned when node-3 went not-ready"
 [ -n "$(store_last /pods/default/agent-node-1)" ] || fail "agent-node-1 should remain"

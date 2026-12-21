@@ -62,7 +62,8 @@ hardware_targets = ["bcm2712", "linux"]
 #     40..49  `paths` projected from a GET, as bytes
 #     50..58  `ints` projected from a GET, as i64 (absent -> 0) — at most
 #             nine; a tenth path is not projected, and a decision reading
-#             its field would silently produce nothing
+#             its field would silently produce nothing; `a[k=v].b`
+#             selects an element as `paths` do
 #     28      expected revision (i64) for REPLACE / a conditional DELETE
 #     70,71   SPLICE: a write's value with subtrees copied from a STORED
 #             document — 70 the source key's tail, 71

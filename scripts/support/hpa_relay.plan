@@ -1,0 +1,42 @@
+// A metric relay for hpa-api-e2e (a test fixture, not shipped): what a
+// metrics pipeline would write, taken from a ConfigMap the test creates
+// through the API, since nanocloud ships no metrics pipeline.
+//
+//   /configmaps/<ns>/<cm>   data.target, data.cpu
+//   /hpa-metrics/<ns>/<t>   cpu=<pct>
+plan nanocloud.hpa_relay {
+  message Cm {
+    seq: int = 1;
+    key: string = 3;
+    target: string = 4;   // data.target
+    cpu: string = 5;      // data.cpu
+    ns: string = 28;
+  }
+  message Put {
+    cid: int = 1;
+    op: int = 2;
+    key: string = 3;      // the namespace
+    v1: string = 4;
+    v2: string = 5;
+    sep: string = 17;
+    name: string = 18;    // the target
+  }
+  enum NOOP = 0;
+  enum PUT = 3;
+  decision put(c: Cm) -> Put {
+    when c.target == "" || c.cpu == "" ->
+      Put { cid: c.seq, op: NOOP, key: "", v1: "", v2: "", sep: "", name: "" };
+    default ->
+      Put { cid: c.seq, op: PUT, key: c.ns, v1: "cpu=", v2: c.cpu, sep: "/", name: c.target };
+  }
+  transformation pass(c: Cm) -> Cm {
+    Cm { seq: c.seq, key: c.key, target: c.target, cpu: c.cpu, ns: c.ns }
+  }
+  pipeline rl(c: Cm) -> Put {
+    call x = pass(c);
+    call y = put(x);
+    return y;
+  }
+  entry rl = rl;
+  provenance revision "hpa-relay" toolchain "chronicle-authoring";
+}

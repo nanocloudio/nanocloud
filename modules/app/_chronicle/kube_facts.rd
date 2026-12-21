@@ -52,7 +52,7 @@ str "=" ; load 0 ; field 47 ; cat 2 ; load 0 ; field 46 ; load 5 ; gate ; gate ;
 # apiVersion: v1, or <group>/<version>
 load 0 ; field 42 ; load 2 ; gate
 load 0 ; field 42 ; str "/" ; load 0 ; field 43 ; cat 3 ; load 7 ; gate ; coalesce ; store 5
-str "{\"=pods\":\"Pod\",\"=services\":\"Service\",\"=configmaps\":\"ConfigMap\",\"=secrets\":\"Secret\",\"=namespaces\":\"Namespace\",\"=nodes\":\"Node\",\"=events\":\"Event\",\"=endpoints\":\"Endpoints\",\"=serviceaccounts\":\"ServiceAccount\",\"=persistentvolumeclaims\":\"PersistentVolumeClaim\",\"=persistentvolumes\":\"PersistentVolume\",\"=resourcequotas\":\"ResourceQuota\",\"=limitranges\":\"LimitRange\",\"=deployments\":\"Deployment\",\"=replicasets\":\"ReplicaSet\",\"=statefulsets\":\"StatefulSet\",\"=daemonsets\":\"DaemonSet\",\"=jobs\":\"Job\",\"=cronjobs\":\"CronJob\",\"=horizontalpodautoscalers\":\"HorizontalPodAutoscaler\",\"=networkpolicies\":\"NetworkPolicy\",\"=ingresses\":\"Ingress\",\"=roles\":\"Role\",\"=rolebindings\":\"RoleBinding\",\"=clusterroles\":\"ClusterRole\",\"=clusterrolebindings\":\"ClusterRoleBinding\",\"=leases\":\"Lease\",\"=endpointslices\":\"EndpointSlice\",\"=storageclasses\":\"StorageClass\",\"=poddisruptionbudgets\":\"PodDisruptionBudget\",\"=customresourcedefinitions\":\"CustomResourceDefinition\",\"=priorityclasses\":\"PriorityClass\",\"=zonesummaries\":\"ZoneSummary\",\"=managementbindings\":\"ManagementBinding\"}" ; str "=" ; load 3 ; cat 2 ; jsonat ; store 6
+str "{\"=pods\":\"Pod\",\"=services\":\"Service\",\"=configmaps\":\"ConfigMap\",\"=secrets\":\"Secret\",\"=namespaces\":\"Namespace\",\"=nodes\":\"Node\",\"=events\":\"Event\",\"=endpoints\":\"Endpoints\",\"=serviceaccounts\":\"ServiceAccount\",\"=persistentvolumeclaims\":\"PersistentVolumeClaim\",\"=persistentvolumes\":\"PersistentVolume\",\"=resourcequotas\":\"ResourceQuota\",\"=limitranges\":\"LimitRange\",\"=deployments\":\"Deployment\",\"=replicasets\":\"ReplicaSet\",\"=statefulsets\":\"StatefulSet\",\"=daemonsets\":\"DaemonSet\",\"=jobs\":\"Job\",\"=cronjobs\":\"CronJob\",\"=horizontalpodautoscalers\":\"HorizontalPodAutoscaler\",\"=networkpolicies\":\"NetworkPolicy\",\"=ingresses\":\"Ingress\",\"=roles\":\"Role\",\"=rolebindings\":\"RoleBinding\",\"=clusterroles\":\"ClusterRole\",\"=clusterrolebindings\":\"ClusterRoleBinding\",\"=leases\":\"Lease\",\"=endpointslices\":\"EndpointSlice\",\"=storageclasses\":\"StorageClass\",\"=poddisruptionbudgets\":\"PodDisruptionBudget\",\"=customresourcedefinitions\":\"CustomResourceDefinition\",\"=priorityclasses\":\"PriorityClass\",\"=zonesummaries\":\"ZoneSummary\",\"=managementbindings\":\"ManagementBinding\",\"=graphs\":\"Graph\",\"=devices\":\"Device\",\"=ingressclasses\":\"IngressClass\"}" ; str "=" ; load 3 ; cat 2 ; jsonat ; store 6
 # a collection (list or watch): the registration's facts —
 #   {"k","av","l": "1" for a LIST, "h": the List envelope's head (escaped),
 #    …the query's facts (kube_sel.rd, 66)}
@@ -71,12 +71,14 @@ load 0 ; field 66 ;
 str ",\"tb\":\"" ; load 0 ; field 15 ; str "" ; coalesce ; str "\"" ;
 str "}" ; cat 16
 str "{\"=\":\"1\"}" ; load 4 ; jsonat ; gate
-# a named object: a GET registration — {"k","av","g":"1","tb","tl","lb"}; a
-# log read's `tailLines` and `limitBytes` ride along (empty when not asked)
+# a named object: a GET registration — {"k","av","g":"1","tb","tl","lb","fo"};
+# a log read's `tailLines`, `limitBytes` and `follow` ride along (empty when
+# not asked)
 str "{\"k\":\"" ; load 6 ; str "\",\"av\":\"" ; load 5 ; str "\",\"g\":\"1\",\"tb\":\"" ; load 0 ; field 15 ; str "" ; coalesce ;
 str "\",\"tl\":\"" ; str "&" ; load 0 ; field 10 ; cat 2 ; after "&tailLines=" ; before "&" ;
 str "\",\"lb\":\"" ; str "&" ; load 0 ; field 10 ; cat 2 ; after "&limitBytes=" ; before "&" ;
-str "\"}" ; cat 11 ; coalesce
+str "\",\"fo\":\"" ; str "&" ; load 0 ; field 10 ; cat 2 ; after "&follow=" ; before "&" ;
+str "\"}" ; cat 13 ; coalesce
 # only for a GET (method 1); any other request keeps its own body
 str "{\"=1\":\"1\"}" ; str "=" ; load 0 ; field 2 ; cat 2 ; jsonat ; gate
 load 0 ; field 6 ; coalesce ; set 6

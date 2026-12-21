@@ -202,7 +202,11 @@ put_text() { store_put "$1" "$(printf '%s' "$2" | python3 -c 'import sys,binasci
 # wn_seed_identity: the operator's identity (an SA key, its token at
 # $D/token.admin, a cluster-admin binding), the default namespace and a ready
 # node-1, seeded into $STORE — no node-1 with WN_NO_NODE=1 (a node that
-# registers itself).
+# registers itself). node-1 says what the plane wn_splice gives it makes:
+# with WN_KEEP naming `vb_` (the volume chain) it makes a Pod's volumes
+# (`nanocloud.io/volumes: "true"`, as nanocloud-graph.sh labels a node whose
+# graph composes the chain); without, it says nothing of them, and its Pods
+# are given no volume to wait for (_shared/podvol.rs).
 wn_seed_identity() {
   python3 - "$D" <<'PY'
 import base64, json, struct, sys, time, binascii
@@ -234,7 +238,9 @@ PY
   rbac_clusterrole "$STORE/store.log" admin "*" "*"
   rbac_crb "$STORE/store.log" admins admin ServiceAccount admin default
   put_text "/namespaces/default" '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"default"}}'
-  [ "${WN_NO_NODE:-0}" = 1 ] || put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"conditions":[{"type":"Ready","status":"True"}]}}'
+  local labels='{}'
+  case " ${WN_KEEP:-} " in *" vb_ "*) labels='{"nanocloud.io/volumes":"true"}' ;; esac
+  [ "${WN_NO_NODE:-0}" = 1 ] || put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1","labels":'"$labels"'},"status":{"ready":true,"conditions":[{"type":"Ready","status":"True"}]}}'
 }
 
 # api <method> <path> [json-body] -> "<status>|<body>", as the operator, to the

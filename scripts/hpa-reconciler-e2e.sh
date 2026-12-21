@@ -11,12 +11,12 @@
 # Because the store lives INSIDE the runtime process (no shared WAL, no flock),
 # metrics are replayed from `$D/store.log` at boot rather than raced in live. The
 # HPA does NOT reconcile at cold-start (desired is a function of currentReplicas,
-# which it mutates); instead it SUBSCRIBEs /hpa/ and /hpa-metrics/ with the
+# which it mutates); instead it SUBSCRIBEs /horizontalpodautoscalers/ and /hpa-metrics/ with the
 # include-initial-listing flag, so the seeded metrics replay as change events and
 # drive exactly one scaling step. Each phase appends a new metric and re-runs a
 # fresh process.
 #
-#   /hpa/<ns>/<name>             = "target=<dep>;min=<N>;max=<M>;cpu=<targetPct>"
+#   /horizontalpodautoscalers/<ns>/<name> = the HPA (scaleTargetRef, min, max, targetCPU)
 #   /hpa-metrics/<ns>/<dep>      = "cpu=<avgUtilPct>"   (metrics-server's role)
 #   /deployments.apps/<ns>/<dep> = "replicas=<R>;image=<img>"  (the knob)
 #   /pods/<ns>/<dep>-<i>         = "image=<img>;owner=<dep>"
@@ -93,25 +93,28 @@ present() { [ -n "$(store_last "$1")" ]; }
 absent()  { [ -z "$(store_last "$1")" ]; }
 
 echo "== phase A: Deployment replicas=2, HPA (50% CPU, 1..10), 90% load =="
-store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"image":"nginx"}]}}}}'
-store_put "/hpa/default/web-hpa" '{"metadata":{"name":"web-hpa"},"spec":{"scaleTargetRef":{"name":"web"},"minReplicas":1,"maxReplicas":10,"targetCPUUtilizationPercentage":50}}'
+DEP='{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"image":"nginx"}]}}}}'
+store_put "/deployments.apps/default/web" "$DEP"
+# The Deployment's Pods are its ReplicaSet's, `web-<pod-template-hash>-<i>`.
+P="web-$(python3 -B "$ROOT/scripts/support/tplhash.py" "$DEP")"
+store_put "/horizontalpodautoscalers/default/web-hpa" '{"metadata":{"name":"web-hpa"},"spec":{"scaleTargetRef":{"name":"web"},"minReplicas":1,"maxReplicas":10,"targetCPUUtilizationPercentage":50}}'
 store_put "/hpa-metrics/default/web" "cpu=90"
 run_runtime
 echo "   90% > 50% → scale up. desired=ceil(2*90/50)=4"
 case "$(store_last /deployments.apps/default/web)" in *'"replicas":4'*) true ;; *) false ;; esac \
   || fail "HPA should scale the Deployment to 4: got '$(store_last /deployments.apps/default/web)'"
-for i in 0 1 2 3; do present /pods/default/web-$i || fail "pod web-$i should exist after scale-up"; done
-echo "   scaled Deployment to 4; pods web-0..web-3 materialised"
+for i in 0 1 2 3; do present "/pods/default/$P-$i" || fail "pod $P-$i should exist after scale-up"; done
+echo "   scaled Deployment to 4; pods $P-0..$P-3 materialised"
 
 echo "== phase B: load falls to 20%, re-boot → scale down. desired=ceil(4*20/50)=2 =="
 store_put "/hpa-metrics/default/web" "cpu=20"
 run_runtime
 case "$(store_last /deployments.apps/default/web)" in *'"replicas":2'*) true ;; *) false ;; esac \
   || fail "HPA should scale the Deployment back to 2: got '$(store_last /deployments.apps/default/web)'"
-present /pods/default/web-0 || fail "web-0 should remain"
-present /pods/default/web-1 || fail "web-1 should remain"
-absent  /pods/default/web-2 || fail "web-2 should be scaled down"
-absent  /pods/default/web-3 || fail "web-3 should be scaled down"
-echo "   scaled Deployment back to 2; pods web-2, web-3 removed"
+present "/pods/default/$P-0" || fail "$P-0 should remain"
+present "/pods/default/$P-1" || fail "$P-1 should remain"
+absent  "/pods/default/$P-2" || fail "$P-2 should be scaled down"
+absent  "/pods/default/$P-3" || fail "$P-3 should be scaled down"
+echo "   scaled Deployment back to 2; pods $P-2, $P-3 removed"
 
 echo "== E2E green: closed-loop autoscaling — metric → replicas → Pods, over the fluxor-native store =="

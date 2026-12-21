@@ -201,10 +201,11 @@ modules:
     flat: 1
     expand: "volumes[]"
     paths: "volumes.#"
-    # A claim bound, or a ConfigMap or Secret changed: its volumes are
+    # A claim bound, or a ConfigMap or Secret changed, or a ServiceAccount
+    # token minted or renewed, or the authority published: its volumes are
     # prepared again (volume_files projects only what changed), as
-    # upstream's kubelet updates a mounted ConfigMap or Secret.
-    watch: "/volumes/,/configmaps/,/secrets/"
+    # upstream's kubelet updates a mounted ConfigMap, Secret or token.
+    watch: "/volumes/,/configmaps/,/secrets/,/token-resp/,/ca-cert"
   - name: vb_getd
     type: decision
     params:

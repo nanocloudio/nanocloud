@@ -52,7 +52,7 @@ evict() { # evict <pod> -> the HTTP status of POST …/pods/<pod>/eviction
 
 echo "== 0. the control plane, joined; a node; three Ready Pods app=web =="
 kplane_up
-kplane_node node-a '{"kubernetes.io/hostname":"node-a"}'
+kplane_node node-a '{"nanocloud.io/volumes":"true","kubernetes.io/hostname":"node-a"}'
 for p in web-1 web-2 web-3; do ready_pod "$p" web; done
 ready_pod db-1 db
 echo "   web-1..3, db-1 Ready on node-a"

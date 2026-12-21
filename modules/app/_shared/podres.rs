@@ -46,7 +46,15 @@
 //             `@c/<vol>/<ns>/<name>/<mode>/<optional>/<fsGroup>[/<key>=<path>|…]`,
 //             a Secret `@s/…` the same way — each `:<mountPath>[:ro]`; then
 //             the container's rendered files (`files.nanocloud.io/<container>`,
-//             pr_files), each `@f/…:<path>:ro`, which volume_files renders
+//             pr_files), each `@f/…:<path>:ro`, which volume_files renders;
+//             then, unless `automountServiceAccountToken` is false (the
+//             Pod's, else its ServiceAccount's), the ServiceAccount's token,
+//             the cluster's authority and the namespace as upstream mounts
+//             them, `@p/kube-api-access/…:/var/run/secrets/kubernetes.io/serviceaccount:ro`
+//             (pr_sa_mount). Each token a volume names (that one, and a
+//             projected `serviceAccountToken` source) is asked of the mint as
+//             `/token-req/<uid>~<volume>[-<n>]` (`x.tokens`), its file
+//             `k~<that id>`
 //   network   the container's declarations (`network.nanocloud.io/<container>`:
 //             its TUN/TAP interfaces, routes and egress) as `netd=<hex>`, the
 //             host-process source's net part (_shared/netdecl.rs), checked
@@ -173,6 +181,12 @@ pub struct PrScratch {
     /// a line.
     pub claims: [u8; PR_CLAIMS],
     pub claims_len: usize,
+    /// The ServiceAccount tokens the container's volumes name, each asked of
+    /// the mint (`/token-req/<id>`, sa_token.plan): `<id> <request>` lines,
+    /// the request `ns=…;sa=…;aud=…;ttl=<s>;renew=<ms>` (renewed at 80% of
+    /// its life).
+    pub tokens: [u8; PR_TOKENS],
+    pub tokens_len: usize,
     /// The Pod's fsGroup (`fsg_set` when it states one) and its
     /// fsGroupChangePolicy (`a` Always, `r` OnRootMismatch), for the volumes
     /// that take it.
@@ -194,6 +208,151 @@ pub struct PrScratch {
 }
 
 const PR_CLAIMS: usize = 4096;
+
+const PR_TOKENS: usize = 2048;
+
+/// A token's life when its source states none (an hour), and the least a
+/// source may state (ten minutes), in seconds, as upstream's.
+const PR_TOKEN_TTL: u64 = 3600;
+const PR_TOKEN_MIN: u64 = 600;
+
+/// The ServiceAccount a Pod runs as: `serviceAccountName`, else the
+/// deprecated `serviceAccount`, else the namespace's `default`.
+fn pr_sa_name(spec: &[u8]) -> &[u8] {
+    let n = pr_ms(spec, b"serviceAccountName");
+    if !n.is_empty() {
+        return n;
+    }
+    let n = pr_ms(spec, b"serviceAccount");
+    if !n.is_empty() {
+        return n;
+    }
+    b"default"
+}
+
+/// What a ServiceAccount token is asked for: the volume it is mounted from,
+/// its place in a projected volume (`None`: the volume is the token's
+/// alone), its audience and its lifetime in seconds.
+struct PrTokenAsk<'a> {
+    vname: &'a [u8],
+    n: Option<usize>,
+    aud: &'a [u8],
+    ttl: u64,
+}
+
+/// A token of the Pod's ServiceAccount asked of the mint: the line
+/// `<uid>~<vol>[-<n>] ns=…;sa=…;aud=…;ttl=…;renew=…` into `x.tokens` and its
+/// file's source, `k~<id>`, into `out`.
+fn pr_token(x: &mut PrScratch, pod: &[u8], ns: &[u8], ask: &PrTokenAsk<'_>, out: &mut PrOut) {
+    let &PrTokenAsk { vname, n, aud, ttl } = ask;
+    let meta = pr_m(pod, b"metadata").unwrap_or(b"{}");
+    let uid = pr_ms(meta, b"uid");
+    let spec = pr_m(pod, b"spec").unwrap_or(b"{}");
+    let id_into = |o: &mut PrOut| {
+        o.lit(uid);
+        o.byte(b'~');
+        o.lit(vname);
+        if let Some(n) = n {
+            o.byte(b'-');
+            o.dec(n as u64);
+        }
+    };
+    out.lit(b"k~");
+    id_into(out);
+    let at = x.tokens_len;
+    let mut o = PrOut {
+        b: x.tokens.get_mut(at..).unwrap_or(&mut []),
+        n: 0,
+        over: false,
+    };
+    id_into(&mut o);
+    o.lit(b" ns=");
+    o.lit(ns);
+    o.lit(b";sa=");
+    o.lit(pr_sa_name(spec));
+    o.lit(b";aud=");
+    o.lit(aud);
+    o.lit(b";ttl=");
+    o.dec(ttl);
+    o.lit(b";renew=");
+    o.dec(ttl.saturating_mul(800));
+    o.byte(b'\n');
+    if !o.over {
+        x.tokens_len = at + o.n;
+    }
+}
+
+/// The ServiceAccount volume upstream's admission gives every container:
+/// `token` (a token of the Pod's ServiceAccount, an hour's, audience
+/// `nanocloud`, renewed at 80% of its life), `ca.crt` (the cluster's
+/// authority, `a~`) and `namespace`, mode 0644, read-only at
+/// /var/run/secrets/kubernetes.io/serviceaccount — unless
+/// `automountServiceAccountToken` is false on the Pod, or on its
+/// ServiceAccount when the Pod does not say, or a mount of the container's own
+/// is at that path. `sep` puts a comma before it. `None` while the
+/// ServiceAccount's read is not answered; `Some(true)` when it was written.
+fn pr_sa_mount<W: PrWorld>(
+    w: &mut W,
+    x: &mut PrScratch,
+    pod: &[u8],
+    ns: &[u8],
+    mounts: &[u8],
+    sep: bool,
+    out: &mut PrOut,
+) -> Option<bool> {
+    let spec = pr_m(pod, b"spec").unwrap_or(b"{}");
+    let mut k = 0usize;
+    while let Some(m) = pr_at(mounts, k) {
+        if pr_ms(m, b"mountPath") == b"/var/run/secrets/kubernetes.io/serviceaccount" {
+            return Some(false);
+        }
+        k += 1;
+    }
+    let auto = match pr_m(spec, b"automountServiceAccountToken") {
+        Some(v) => v != b"false",
+        None => match w.object(b"serviceaccounts", ns, pr_sa_name(spec), &mut x.obj) {
+            PrLook::Pending => return None,
+            PrLook::Found(n) => {
+                let sa = x.obj.get(..n).unwrap_or(&[]);
+                pr_m(sa, b"automountServiceAccountToken") != Some(&b"false"[..])
+            }
+            PrLook::Absent => true,
+        },
+    };
+    if !auto {
+        return Some(false);
+    }
+    if sep {
+        out.byte(b',');
+    }
+    out.lit(b"@p/kube-api-access/");
+    out.lit(ns);
+    out.lit(b"/644/");
+    if x.fsg_set {
+        out.dec(u64::from(x.fsg));
+    }
+    out.lit(b"/token==");
+    let ask = PrTokenAsk {
+        vname: b"kube-api-access",
+        n: None,
+        aud: b"nanocloud",
+        ttl: PR_TOKEN_TTL,
+    };
+    pr_token(x, pod, ns, &ask, out);
+    out.lit(b"|ca.crt==a~|namespace==t~");
+    pr_text(ns, out);
+    out.lit(b":/var/run/secrets/kubernetes.io/serviceaccount:ro");
+    Some(true)
+}
+
+/// An audience a token request can carry: no separator of its record.
+fn pr_aud_ok(a: &[u8]) -> bool {
+    !a.is_empty()
+        && a.len() <= 128
+        && a.iter().all(|&c| {
+            c > b' ' && !matches!(c, b';' | b'=' | b'%' | b',' | b'|' | b'~' | b'"' | b'\\')
+        })
+}
 
 /// A container's probes record: three probes' argvs and parameters.
 const PR_PROBES: usize = 2048;
@@ -1319,8 +1478,9 @@ fn pr_downward_item(
 /// files, `|`-separated, each `<path>=<mode>=<source>`: `t~<text>` (a
 /// downward-API value, rendered here), `c~<name>~<key>~<optional>` or
 /// `s~…` (a ConfigMap's or Secret's key, read on the node; an empty key and
-/// path: every key, at its own name). A source the node cannot project
-/// (serviceAccountToken, clusterTrustBundle, podCertificate) is refused.
+/// path: every key, at its own name), or `k~<id>` (a token of the Pod's
+/// ServiceAccount, `serviceAccountToken`, [`pr_token`]). A source the node
+/// cannot project (clusterTrustBundle, podCertificate) is refused.
 fn pr_projected(
     x: &mut PrScratch,
     pod: &[u8],
@@ -1412,6 +1572,58 @@ fn pr_projected(
                     return;
                 }
             }
+            continue;
+        }
+        // A token of the Pod's ServiceAccount, for the source's audience
+        // (else `nanocloud`) and life (else an hour; at least ten minutes).
+        if let Some(t) = pr_m(src, b"serviceAccountToken") {
+            let path = pr_ms(t, b"path");
+            if path.is_empty() {
+                err.set(&[
+                    b"volume \"",
+                    vname,
+                    b"\": a serviceAccountToken has no path",
+                ]);
+                return;
+            }
+            let exp = pr_ms(t, b"expirationSeconds");
+            let ttl = if exp.is_empty() {
+                Some(PR_TOKEN_TTL)
+            } else if exp.len() <= 9 && exp.iter().all(u8::is_ascii_digit) {
+                Some(exp.iter().fold(0u64, |a, &c| a * 10 + u64::from(c - b'0')))
+            } else {
+                None
+            };
+            let Some(ttl) = ttl.filter(|&t| t >= PR_TOKEN_MIN) else {
+                err.set(&[
+                    b"volume \"",
+                    vname,
+                    b"\": serviceAccountToken expirationSeconds must be at least 600",
+                ]);
+                return;
+            };
+            let aud = pr_ms(t, b"audience");
+            let aud: &[u8] = if aud.is_empty() { b"nanocloud" } else { aud };
+            if !pr_aud_ok(aud) {
+                err.set(&[
+                    b"volume \"",
+                    vname,
+                    b"\": serviceAccountToken audience \"",
+                    aud,
+                    b"\" cannot be carried by this node",
+                ]);
+                return;
+            }
+            if !item(b"{}", path, out, err) {
+                return;
+            }
+            let ask = PrTokenAsk {
+                vname,
+                n: Some(k - 1),
+                aud,
+                ttl,
+            };
+            pr_token(x, pod, ns, &ask, out);
             continue;
         }
         let (tag, obj, name): (&[u8], &[u8], &[u8]) = if let Some(c) = pr_m(src, b"configMap") {
@@ -2265,14 +2477,34 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
     x.env.clear();
     x.svc.clear();
     x.claims_len = 0;
+    x.tokens_len = 0;
     x.again = false;
 
     // The node: its address (the downward API's hostIP/podIP) and allocatable.
     let mut node_len = 0usize;
+    let mut node_found = false;
     match w.object(b"nodes", b"", node, &mut x.obj) {
         PrLook::Pending => return PrRes::Pending,
-        PrLook::Found(n) => node_len = n,
+        PrLook::Found(n) => {
+            node_len = n;
+            node_found = true;
+        }
         PrLook::Absent => {}
+    }
+    // Whether it makes volumes (podvol.rs): a Pod that needs them on a node
+    // that makes none, or on no node at all, is refused with why — never
+    // left waiting for binds no chain writes. A Pod being deleted is not.
+    let makes = {
+        let nobj = x.obj.get(..node_len).unwrap_or(&[]);
+        let labels = pr_m(pr_m(nobj, b"metadata").unwrap_or(b"{}"), b"labels").unwrap_or(b"{}");
+        node_found && pv_makes(labels)
+    };
+    if !makes && !deleting && pv_needs(pod) {
+        if node_found {
+            err.set(&[b"node \"", node, b"\" makes no volumes"]);
+        } else {
+            err.set(&[b"node \"", node, b"\" not found"]);
+        }
     }
     let mut host_ip = [0u8; 64];
     let mut hl = 0usize;
@@ -2671,7 +2903,7 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
         err.set1(b"network.nanocloud.io and files.nanocloud.io are a container's, not a graph-backed Pod's");
     }
     if graph {
-        return pr_graph(w, x, pod, key, ctr, deleting, &mut err, out);
+        return pr_graph(w, x, pod, key, ctr, deleting, makes, &mut err, out);
     }
 
     // The record.
@@ -3072,8 +3304,15 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
     } else {
         b'a'
     };
+    // Its binds, every one the volume chain's: none on a node that makes no
+    // volumes (a Pod needing one there is refused above).
     o.lit(b";volumes=");
-    let mounts = pr_m(ctr, b"volumeMounts").unwrap_or(b"[]");
+    let vols_at = o.n;
+    let mounts = if makes {
+        pr_m(ctr, b"volumeMounts").unwrap_or(b"[]")
+    } else {
+        b"[]"
+    };
     let mut k = 0usize;
     while let Some(m) = pr_at(mounts, k) {
         if k > 0 {
@@ -3094,20 +3333,24 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
     }
 
     // Its rendered files, each a volume of its own (pr_files).
-    let (nf, file_resolv) = pr_files(
-        &PrCtr {
-            ann,
-            cname,
-            init,
-            idx,
-            ns,
-            mounts,
-        },
-        x,
-        k,
-        &mut err,
-        &mut o,
-    );
+    let (nf, file_resolv) = if !makes {
+        (0, false)
+    } else {
+        pr_files(
+            &PrCtr {
+                ann,
+                cname,
+                init,
+                idx,
+                ns,
+                mounts,
+            },
+            x,
+            k,
+            &mut err,
+            &mut o,
+        )
+    };
     k += nf;
 
     // The Pod's /etc/resolv.conf by its dnsPolicy (_shared/poddns.rs), unless
@@ -3129,7 +3372,7 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
         has_resolv |= pr_ms(m, b"mountPath") == b"/etc/resolv.conf";
         k2 += 1;
     }
-    if !has_resolv && !pr_ms(ctr, b"image").is_empty() {
+    if makes && !has_resolv && !pr_ms(ctr, b"image").is_empty() {
         let mut dns = [0u8; 64];
         let dl = match w.raw(b"/cluster-dns", &mut dns) {
             PrLook::Pending => return PrRes::Pending,
@@ -3184,6 +3427,16 @@ pub fn pr_spec<W: PrWorld>(w: &mut W, x: &mut PrScratch, ask: &PrAsk, out: &mut 
                 pr_ms(spec, b"dnsPolicy"),
                 b"\" is not a policy this node writes",
             ]),
+        }
+    }
+
+    // The ServiceAccount's token, the authority and the namespace, in a
+    // container of an image (as resolv.conf: a host command has no root of
+    // its own to bind into).
+    if makes && !pr_ms(ctr, b"image").is_empty() {
+        let sep = o.n > vols_at;
+        if pr_sa_mount(w, x, pod, ns, mounts, sep, &mut o).is_none() {
+            return PrRes::Pending;
         }
     }
 
@@ -3467,6 +3720,7 @@ fn pr_graph<W: PrWorld>(
     key: &[u8],
     ctr: &[u8],
     deleting: bool,
+    makes: bool,
     err: &mut PrErr,
     out: &mut [u8],
 ) -> PrRes {
@@ -3613,8 +3867,14 @@ fn pr_graph<W: PrWorld>(
     } else {
         b'a'
     };
+    // On a node that makes no volumes, none (a Pod needing one there is
+    // refused: pr_spec).
     o.lit(b";volumes=");
-    let mounts = pr_m(ctr, b"volumeMounts").unwrap_or(b"[]");
+    let mounts = if makes {
+        pr_m(ctr, b"volumeMounts").unwrap_or(b"[]")
+    } else {
+        b"[]"
+    };
     let mut k = 0usize;
     while let Some(m) = pr_at(mounts, k) {
         if k > 0 {
@@ -3632,6 +3892,13 @@ fn pr_graph<W: PrWorld>(
                 b"\": larger than this node carries",
             ]);
         }
+    }
+    // The ServiceAccount's token, lent as the other volumes are, where the
+    // node makes volumes.
+    let slash = key.iter().position(|&c| c == b'/').unwrap_or(0);
+    let ns = key.get(..slash).unwrap_or(&[]);
+    if makes && pr_sa_mount(w, x, pod, ns, mounts, k > 0, &mut o).is_none() {
+        return PrRes::Pending;
     }
     // A subgraph has no exec seam: no probes.
     x.probes_len = 0;

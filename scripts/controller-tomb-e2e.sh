@@ -111,8 +111,8 @@ PY
 echo "== 0. the control plane, joined; two nodes; watches on Pods and Jobs =="
 kplane_up
 nc_store_ready "$STORE" || fail "the store's reader never answered"
-kplane_node node-a '{"kubernetes.io/hostname":"node-a"}'
-kplane_node node-b '{"kubernetes.io/hostname":"node-b"}'
+kplane_node node-a '{"nanocloud.io/volumes":"true","kubernetes.io/hostname":"node-a"}'
+kplane_node node-b '{"nanocloud.io/volumes":"true","kubernetes.io/hostname":"node-b"}'
 watch_kind pods
 watch_kind jobs
 echo "   node-a, node-b ready"

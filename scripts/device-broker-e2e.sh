@@ -157,7 +157,7 @@ echo "   env: LISTEN_PORT SERVER_CERT SERVER_KEY CLIENT_CA DEVICE_URI; no endpoi
 wn_registry "$REG_PORT"
 
 echo "== 1. the node: the plane (device_broker on), its graph-pod slice, volume chain and image plane =="
-wn_seed_identity
+WN_KEEP="vb_" wn_seed_identity
 # The brokers' address and node as a node renders them (nanocloud-graph.sh).
 NANOCLOUD_DEVICE_BROKER_HOST=127.0.0.1 NANOCLOUD_DEVICE_BROKER_NODE=node-1 \
   nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"

@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
 # Live E2E for the Deployment chain (`dp_*`, Chronicle params) as it ships in
-# packaging/debian/fluxor-deployment.yaml — the Deployment → ReplicaSet
-# projection over the control-plane store, consumed through the standard
-# storage contracts (`storage.object` 0x14 + `storage.namespace` 0x13). The
-# store is single-process, owned by the fluxor-linux runtime, and seeded from
-# its durable append-log at init.
+# packaging/debian/fluxor-deployment.yaml — a Deployment's ReplicaSet for its
+# template over the control-plane store, consumed through the standard
+# storage contracts (`storage.object` + `storage.namespace`). The store is
+# single-process, owned by the fluxor-linux runtime, and seeded from its
+# durable append-log at init.
 #
 # Because the store lives INSIDE the runtime process (no shared WAL, no flock),
 # the API plane's writes are replayed from `$D/store.log` at boot rather than
 # raced in live from an external writer. The chain cold-starts: `dp_source`
-# SUBSCRIBEs /deployments.apps/, then a full pass projects the owned ReplicaSet
-# at /replicasets.apps/<ns>/<name>.
+# SUBSCRIBEs /deployments.apps/, then a full pass creates the ReplicaSet for
+# each Deployment's template:
 #
-#   /deployments.apps/<ns>/<name>  = "replicas=<N>;image=<img>"
-#   /replicasets.apps/<ns>/<name>  = "replicas=<N>;image=<img>;owner=<name>"
+#   /deployments.apps/<ns>/<name>               the Deployment
+#   /replicasets.apps/<ns>/<name>-<hash>        its ReplicaSet: owned by it,
+#                                               labelled and selected by the
+#                                               template's hash, revision 1
 #
 # Two phases prove durable reconcile: phase A seeds web=3/api=1 and checks the
-# projection; phase B appends web=5 to the same log and re-runs (a fresh process
-# replays the updated desired state) and checks the reconcile followed.
+# ReplicaSets; phase B appends web=5 (the same template) to the same log and
+# re-runs (a fresh process replays the updated desired state): the same
+# ReplicaSet is scaled, and no other made.
 #
 # Prereqs: `fluxor sync` and `fluxor modules build --target bcm2712` in this repo.
 set -euo pipefail
@@ -90,27 +93,42 @@ run_runtime() { # run_runtime — boot the runtime over the seeded log for one w
 # has <value> <substr...> — assert every substring is present in the value.
 has() { local v="$1"; shift; for w in "$@"; do case "$v" in *"$w"*) ;; *) return 1;; esac; done; }
 
-echo "== phase A: seed two JSON Deployments, boot, project JSON ReplicaSets =="
-store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":3,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
-store_put "/deployments.apps/default/api" '{"metadata":{"name":"api"},"spec":{"replicas":1,"template":{"spec":{"containers":[{"name":"api","image":"redis"}]}}}}'
+hash_of() { python3 -B "$ROOT/scripts/support/tplhash.py" "$1"; }
+
+echo "== phase A: seed two JSON Deployments, boot, one ReplicaSet per template =="
+WEBD='{"metadata":{"name":"web"},"spec":{"replicas":3,"selector":{"matchLabels":{"app":"web"}},"template":{"metadata":{"labels":{"app":"web"}},"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
+APID='{"metadata":{"name":"api"},"spec":{"replicas":1,"template":{"spec":{"containers":[{"name":"api","image":"redis"}]}}}}'
+store_put "/deployments.apps/default/web" "$WEBD"
+store_put "/deployments.apps/default/api" "$APID"
+HW="$(hash_of "$WEBD")"; HA="$(hash_of "$APID")"
 run_runtime
 
-WEB="$(store_last /replicasets.apps/default/web)"
-API="$(store_last /replicasets.apps/default/api)"
-has "$WEB" '"replicas":3' '"image":"nginx"' '"kind":"Deployment"' '"name":"web"' \
+WEB="$(store_last "/replicasets.apps/default/web-$HW")"
+API="$(store_last "/replicasets.apps/default/api-$HA")"
+has "$WEB" '"replicas":3' '"image":"nginx"' '"kind":"Deployment"' "\"name\":\"web-$HW\"" \
+  "\"pod-template-hash\":\"$HW\",\"app\":\"web\"" '"deployment.kubernetes.io/revision":"1"' \
+  "\"selector\":{\"matchLabels\":{\"pod-template-hash\":\"$HW\",\"app\":\"web\"}}" \
   || fail "phase A web replicaset wrong: got '$WEB'"
-has "$API" '"replicas":1' '"image":"redis"' '"kind":"Deployment"' \
+has "$API" '"replicas":1' '"image":"redis"' '"kind":"Deployment"' "\"name\":\"api-$HA\"" \
   || fail "phase A api replicaset wrong: got '$API'"
-echo "   web: $WEB"
-echo "   api: $API"
+[ -z "$(store_last /replicasets.apps/default/web)" ] || fail "a ReplicaSet named as its Deployment was written"
+echo "   web-$HW: $WEB"
+echo "   api-$HA: $API"
+for i in 0 1 2; do
+  case "$(store_last "/pods/default/web-$HW-$i")" in *"\"pod-template-hash\":\"$HW\""*) ;;
+    *) fail "pod web-$HW-$i not made from its ReplicaSet: '$(store_last "/pods/default/web-$HW-$i")'" ;; esac
+done
+echo "   pods web-$HW-0..2 carry the hash"
 
-echo "== phase B: scale web to 5, re-boot, reconcile follows desired state =="
-store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":5,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
+echo "== phase B: scale web to 5, re-boot, the same ReplicaSet follows =="
+WEBD5="${WEBD/\"replicas\":3/\"replicas\":5}"
+[ "$(hash_of "$WEBD5")" = "$HW" ] || fail "a replicas edit changed the template hash"
+store_put "/deployments.apps/default/web" "$WEBD5"
 run_runtime
 
-WEB2="$(store_last /replicasets.apps/default/web)"
-has "$WEB2" '"replicas":5' '"image":"nginx"' \
+WEB2="$(store_last "/replicasets.apps/default/web-$HW")"
+has "$WEB2" '"replicas":5' '"image":"nginx"' '"deployment.kubernetes.io/revision":"1"' \
   || fail "phase B web replicaset wrong: got '$WEB2'"
-echo "   web: $WEB2"
+echo "   web-$HW: $WEB2"
 
-echo "== E2E green: JSON Deployment → owned JSON ReplicaSet over the fluxor-native store =="
+echo "== E2E green: JSON Deployment → its template's owned ReplicaSet over the fluxor-native store =="

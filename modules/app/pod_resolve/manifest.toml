@@ -48,7 +48,10 @@ hardware_targets = ["bcm2712", "linux"]
 # httpGet / tcpSocket as the node's dialer runs it), deleted when it has
 # none; and a StatefulSet's Pod's claims (a volumeMount naming one of the
 # set's volumeClaimTemplates: `<template>-<pod>`) CREATEd from the template
-# when not there yet. A PUT that changes nothing is 204 and spends no revision,
+# when not there yet; and each ServiceAccount token its volumes name (the
+# automounted `kube-api-access`, a projected `serviceAccountToken`) asked of
+# the mint as `/token-req/<uid>~<volume>[-<n>]` =
+# `ns=…;sa=…;aud=…;ttl=<s>;renew=<ms>` (sa_token.plan). A PUT that changes nothing is 204 and spends no revision,
 # so a Pod resolved again (every /pods/ change) costs a read, not a write. A
 # Pod with a container waiting on a ConfigMap or Secret is kept and resolved
 # again every 3 s, so it starts once that exists — at no store subscription

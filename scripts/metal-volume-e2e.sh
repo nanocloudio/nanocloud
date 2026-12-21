@@ -142,6 +142,9 @@ store_put "/authn-keys/sa" "$(cat "$D/keyframe.hex")"
 rbac_clusterrole "$STORE/store.log" admin "*" "*"
 rbac_crb "$STORE/store.log" admins admin ServiceAccount admin default
 put_text "/namespaces/default" '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"default"}}'
+# node-1 says nothing of volumes (no `nanocloud.io/volumes`): its plane
+# composes no volume chain, so its Pods are given no volume to wait for
+# (_shared/podvol.rs).
 put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"conditions":[{"type":"Ready","status":"True"}]}}'
 printf 'localhost' > "$D/hostname"
 # tls: client, peer_auth ca_dns, the clock unchecked (a test CA's 2-day
@@ -208,6 +211,8 @@ edges = "".join(f"  - from: {a}\n    to: {b}\n" for a, b in pairs
 # node out of service 30 s after it last saw the Node change.
 wk = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-worker.yaml").read()
 lease = wk[wk.index("  - name: nl_self\n"):wk.index("\nwiring:")]
+# Its labels: what nanocloud-graph.sh says of a Linux host running this
+# graph — no `nanocloud.io/volumes`, as the graph composes no volume chain.
 facts = f'"kubernetes.io/arch":"arm64","kubernetes.io/os":"linux","kubernetes.io/hostname":"{node}"'
 for k, v in (("__NODE_NAME__", node), ("__NODE_FACTS__", facts),
              ("__NODE_ADDRESS__", "127.0.0.1"),

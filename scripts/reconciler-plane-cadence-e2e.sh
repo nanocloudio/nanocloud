@@ -1,25 +1,22 @@
 #!/usr/bin/env bash
-# Reconciler-plane cadence E2E — takes adaptive tick from a
-# single-module toy to the realistic controller-manager plane, nanocloud-side,
-# no fluxor changes. Four proofs over the 9 agnostic workload reconcilers of
-# packaging/debian/fluxor-reconcilers-adaptive.yaml:
+# Reconciler-plane cadence E2E — adaptive cadence on the realistic
+# controller-manager plane. Four proofs over the 9 agnostic workload
+# reconcilers of packaging/debian/fluxor-reconcilers-adaptive.yaml:
 #
-#   1. ADMISSIBILITY — the whole reconciler group builds on a mechanism-(b)
-#      variable-cadence domain, i.e. all 9 modules pass validate_adaptive_tick's
-#      positive-attestation gate (every one is timer_class = "agnostic").
-#   2. RELAXATION — booted idle on an empty store, the plane's runtime parks far
-#      below the 1ms floor rate (voluntary_ctxt_switches over a wall-clock window;
-#      each loop park/wake is one switch). ~1000/s fixed collapses to ~20/s.
+#   1. ADMISSIBILITY — the whole reconciler group builds on an adaptive-cadence
+#      domain, i.e. all 9 modules pass the build's timer-class attestation gate
+#      (every one is timer_class = "agnostic").
+#   2. IDLE — booted on an empty store, the plane's loop wakes far below the
+#      1ms tick rate (voluntary_ctxt_switches of the runtime's main thread over
+#      a wall-clock window; each loop park/wake is one switch): nothing polls.
 #   3. CORRECTNESS UNDER ADAPTIVE — with nodes + unbound pods seeded, the same
 #      adaptive plane still cold-start reconciles: the scheduler binds every pod
-#      to a ready node. Enabling variable cadence does not break reconcile logic.
+#      to a ready node.
 #   4. FLEET INVARIANT — every nanocloud app module is adaptive-safe
 #      (timer_class agnostic/wall_clock/replicated_clock; none tick_counted,
-#      guaranteed, or unattested). After the node-plane modules were
-#      converted to wall_clock there is no tick_counted module left in the tree,
-#      so the whole control plane AND node plane are admissible on a
-#      variable-cadence domain. This guard fails if a future module reintroduces
-#      tick-as-time timing, which would silently break under a relaxed tick.
+#      guaranteed, or unattested), so the whole control plane AND node plane
+#      are admissible on an adaptive-cadence domain. This guard fails if a
+#      module reintroduces tick-as-time timing.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -83,14 +80,14 @@ print(out.decode() if out is not None else "")
 PY
 }
 
-echo "== 1. admissibility: build the 9-reconciler plane on a variable-cadence domain =="
+echo "== 1. admissibility: build the 9-reconciler plane on an adaptive-cadence domain =="
 BUILD_DIR="$(mktemp -d /tmp/nc-recon-cad-XXXXXX)"
 if ! nc_build_workload "$ROOT" "$GRAPH_ADAPTIVE" "$BUILD_DIR/node.img" "$BUILD_DIR" >"$BUILD_DIR/build.log" 2>&1; then
-  echo "FAIL: adaptive reconciler plane did not build (mechanism-(b) gate?):"; tail -20 "$BUILD_DIR/build.log"; rm -rf "$BUILD_DIR"; exit 1
+  echo "FAIL: adaptive reconciler plane did not build (timer-class gate?):"; tail -20 "$BUILD_DIR/build.log"; rm -rf "$BUILD_DIR"; exit 1
 fi
-echo "   ok: all 9 agnostic reconcilers admitted on domain main (adaptive_flags=3)"
+echo "   ok: all 9 agnostic reconcilers admitted on domain main (adaptive_flags=1)"
 
-echo "== 2. relaxation: boot idle (empty store), measure voluntary context switches =="
+echo "== 2. idle: boot on an empty store, measure voluntary context switches =="
 : > "$BUILD_DIR/store.log"
 FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$BUILD_DIR/node.img" >"$BUILD_DIR/run.log" 2>&1 &
@@ -105,20 +102,20 @@ rm -rf "$BUILD_DIR"
 if [ -z "${V0:-}" ] || [ -z "${V1:-}" ]; then echo "FAIL: no vctx counters"; exit 1; fi
 IDLE=$(( V1 - V0 ))
 echo "   idle wakeups over ${WINDOW}s: $IDLE"
-# A fixed 1ms tick would be ~1000/s (~$(( WINDOW * 1000 )) over ${WINDOW}s). Relaxed
-# toward the 50ms ceiling it is ~20/s. Require well under 100/s to prove the plane
-# actually relaxed (a wide margin over the ~20/s expected).
+# A 1ms tick would be ~1000/s (~$(( WINDOW * 1000 )) over ${WINDOW}s); an idle
+# plane with nothing armed sleeps until a change (measured 0 over 8s on a Pi 5).
+# Require well under 100/s.
 MAX_IDLE=$(( WINDOW * 100 ))
 if [ "$IDLE" -gt "$MAX_IDLE" ]; then
-  echo "FAIL: idle wakeups $IDLE (> $MAX_IDLE over ${WINDOW}s) — plane did not relax toward the ceiling"; exit 1
+  echo "FAIL: idle wakeups $IDLE (> $MAX_IDLE over ${WINDOW}s) — something in the plane polls"; exit 1
 fi
-echo "   ok: relaxed to ~$(( IDLE / WINDOW ))/s (vs ~1000/s at the 1ms floor)"
+echo "   ok: idle at ~$(( IDLE / WINDOW ))/s (vs ~1000/s at a 1ms tick)"
 
 echo "== 3. correctness under adaptive: seed nodes + unbound pods, expect bindings =="
 RD="$(mktemp -d /tmp/nc-recon-cad-run-XXXXXX)"
 nc_build_workload "$ROOT" "$GRAPH_ADAPTIVE" "$RD/node.img" "$RD" >/dev/null 2>&1
-store_put "$RD/store.log" "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
-store_put "$RD/store.log" "/nodes/node-2" '{"metadata":{"name":"node-2"},"status":{"ready":true}}'
+store_put "$RD/store.log" "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
+store_put "$RD/store.log" "/nodes/node-2" '{"metadata":{"name":"node-2","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
 store_put "$RD/store.log" "/pods/default/pod-a" '{"metadata":{"name":"pod-a"},"spec":{"containers":[{"image":"x"}]}}'
 store_put "$RD/store.log" "/pods/default/pod-b" '{"metadata":{"name":"pod-b"},"spec":{"containers":[{"image":"x"}]}}'
 FLUXOR_LOG=warn timeout 4 "$FLUXOR_RUNTIME" \
@@ -131,7 +128,7 @@ for pod in pod-a pod-b; do
   esac
 done
 rm -rf "$RD"
-echo "   ok: scheduler reconciled and bound both pods with adaptive tick enabled"
+echo "   ok: scheduler reconciled and bound both pods with adaptive cadence enabled"
 
 echo "== 4. fleet invariant: every nanocloud app module is adaptive-safe =="
 bad=0
@@ -141,11 +138,11 @@ for mf in "$ROOT"/modules/app/*/manifest.toml; do
   tc="$(grep -oE 'timer_class *= *"[a-z_]+"' "$mf" | grep -oE '"[a-z_]+"' | tr -d '"' || true)"
   case "$tc" in
     agnostic|wall_clock|replicated_clock) ;;
-    "") echo "   UNATTESTED (blocks mechanism-b): ${mf#$ROOT/}"; bad=1 ;;
+    "") echo "   UNATTESTED (refused on an adaptive-cadence domain): ${mf#$ROOT/}"; bad=1 ;;
     *)  echo "   NOT cadence-safe: ${mf#$ROOT/} timer_class=$tc"; bad=1 ;;
   esac
 done
-[ "$bad" -eq 0 ] || { echo "FAIL: a module is not adaptive-safe (see above) — it cannot run on a variable-cadence domain"; exit 1; }
+[ "$bad" -eq 0 ] || { echo "FAIL: a module is not adaptive-safe (see above) — it cannot run on an adaptive-cadence domain"; exit 1; }
 echo "   ok: all $(ls -1 "$ROOT"/modules/app/*/manifest.toml | wc -l) app modules are agnostic/wall_clock — no tick-counted timing remains"
 
-echo "== E2E green: adaptive reconciler plane — admitted, relaxed to ~$(( IDLE / WINDOW ))/s idle, reconciles correctly, and the whole module fleet is adaptive-safe =="
+echo "== E2E green: adaptive reconciler plane — admitted, idle at ~$(( IDLE / WINDOW ))/s, reconciles correctly, and the whole module fleet is adaptive-safe =="

@@ -64,11 +64,17 @@ if g.count(old) != 1:
     sys.exit(f"expected one store, found {g.count(old)}")
 if every != "0":
     # Busy steps reach the store's own lookup (a HEAD that waits), and each
-    # single-store write's log stays pending a few steps so another caller's
+    # single-store write's log stays pending a few milliseconds so another caller's
     # write interleaves: the two board conditions behind the join 401.
     g = g.replace(old, old + f"      fault_read_eagain_every: {every}\n"
                   "      fault_busy_reaches_store: 1\n"
-                  f"      fault_log_hold_steps: {os.environ.get('NC_FAULT_LOG_HOLD', '4')}\n")
+                  f"      fault_log_hold_ms: {os.environ.get('NC_FAULT_LOG_HOLD_MS', '4')}\n")
+    # The store's own heartbeat (`[kvw] store hb`), whose `fault=` counts
+    # the injected waits, is said only while telemetry is collected: a
+    # collector on the ring (fluxor's `observe`) collects it.
+    if g.count("\nmodules:\n") != 1:
+        sys.exit("expected one modules list")
+    g = g.replace("\nmodules:\n", "\nmodules:\n  - name: tlm\n    type: observe\n")
 if "join: 1" not in g:
     sys.exit("nothing mints the join")
 open(path, "w").write(g)

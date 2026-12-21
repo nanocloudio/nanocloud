@@ -71,7 +71,8 @@ cp_until() {
   kill "$RUNTIME_PID"; wait "$RUNTIME_PID" 2>/dev/null || true
   RUNTIME_PID=""
 }
-cli()     { env -C "$D"           "$FLUXOR_RUNTIME" --image "$D/cli.img" -- "$@" 2>/dev/null; }
+# The applet runs --offline: the node's replica, the control plane stopped.
+cli()     { local v="$1"; shift; env -C "$D" "$FLUXOR_RUNTIME" --image "$D/cli.img" -- "$v" --offline "$@" </dev/null 2>/dev/null; }
 
 echo "== 3. control plane reconciles the Deployment → pods =="
 cp_until 2

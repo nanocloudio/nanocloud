@@ -11,16 +11,19 @@ composed graph the kernel admits, in the layout fluxor's one codec
             0 u16  owner_uid (16, zero: the kernel copies the CREATE header's
             identity in)  state_cap u32 = 0  buffer_cap u32 = 0
     order   u16 per module, the stepping order; zero pad to 4
-    module  entry_len u32 (20 + params)  flags u8 = 0  domain u8 = 0
+    module  entry_len u32 (28 + params)  flags u8 = 0  domain u8 = 0
             fault_policy u8 = 0  0  name_hash u32 (FNV-1a of the type name)
             step_deadline_us u32  burst_us u32  (zeros: the node's default
-            budget, skip)  params (the SDK TLV: FE 01 [len LE16]
+            budget, skip)  cadence_earliest_ms u32  cadence_latest_ms u32
+            (zeros: no static window; the module is stepped when what it
+            waits on changes)  params (the SDK TLV: FE 01 [len LE16]
             [tag len value]... FF 00 [extended entries])  zero pad to 4
     edge    from_kind u8  from_port u8  from_idx u16  to_kind u8  to_port u8
             to_idx u16  class u8 = 0  buffer_group u8 = 0  rate_class u8 = 0
             flags u8 (0x04: the consumer's control input)  buffer_bytes u32
             lane_target u32 (the FNV-1a of the type serving the edge's lane
-            end, 0 when it has none)
+            end, 0 when it has none)  wake_bytes u32 = 1  latency_us u32 = 0
+            (every write wakes the consumer)
 
 The composition is fluxor's (`fluxor_contracts::graph::plan`) for the graphs
 this writes: no port carries more than one edge (no fan) and none carries
@@ -51,7 +54,7 @@ import sys
 
 MAGIC = b"FLXG"
 HEADER_LEN = 36
-MODULE_HEAD_LEN = 20
+MODULE_HEAD_LEN = 28
 EDGE_FLAG_TO_CTRL = 0x04
 MAX_PORT_INDEX = 15
 KIND_NEW = 0
@@ -103,7 +106,7 @@ def module(spec: str) -> bytes:
             v, is_ext = value(val)
             (ext if is_ext else entries).append((int(tag), v))
     p = params_tlv(entries, ext) if entries or ext else b""
-    head = struct.pack("<IBBBxIII", MODULE_HEAD_LEN + len(p), 0, 0, 0, name_hash(name), 0, 0)
+    head = struct.pack("<IBBBxIIIII", MODULE_HEAD_LEN + len(p), 0, 0, 0, name_hash(name), 0, 0, 0, 0)
     return pad4(head + p)
 
 
@@ -171,8 +174,8 @@ def encode(modules, edges=(), accept_cycles=False) -> bytes:
     hdr = MAGIC + struct.pack("<HHHH", 0, n, len(edges), 0) + bytes(16) + struct.pack("<II", 0, 0)
     body = pad4(b"".join(struct.pack("<H", m) for m in order(n, edges, accept_cycles)))
     recs = b"".join(
-        struct.pack("<BBHBBHBBBBII", f[0], f[2], f[1], t[0], t[2], t[1], 0, 0, 0,
-                    EDGE_FLAG_TO_CTRL if t[3] else 0, nbytes, f[4] or t[4])
+        struct.pack("<BBHBBHBBBBIIII", f[0], f[2], f[1], t[0], t[2], t[1], 0, 0, 0,
+                    EDGE_FLAG_TO_CTRL if t[3] else 0, nbytes, f[4] or t[4], 1, 0)
         for f, t, nbytes in edges
     )
     return hdr + body + b"".join(modules) + recs

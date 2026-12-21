@@ -17,6 +17,11 @@ const OBJ_CLOSE: u32 = abi::registry::storage_object::CLOSE;
 const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
 
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod store {
     use super::*;
     include!("../_shared/store.rs");
@@ -41,6 +46,11 @@ pub mod netdecl {
     include!("../_shared/netdecl.rs");
 }
 pub use netdecl::*;
+pub mod podvol {
+    use super::*;
+    include!("../_shared/podvol.rs");
+}
+pub use podvol::*;
 pub mod podres {
     use super::*;
     include!("../_shared/podres.rs");
@@ -150,6 +160,12 @@ struct State {
     removed: u32,
     last_hb_ms: u64,
     last_hb_sum: u32,
+    /// Whether this step moved a record in or out: what is left goes in the
+    /// next pass, since bytes left unread do not step the module again.
+    moved: bool,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
     said_root: bool,
     said_memory: bool,
     said_outside: bool,
@@ -219,6 +235,8 @@ pub unsafe extern "C" fn module_new(
     s.mroot_len = 0;
     s.privs = -1;
     s.vol = -1;
+    s.moved = false;
+    s.write_refused = 0;
     set_defaults(s);
     if !params.is_null() && params_len >= 4 {
         parse_tlv(s, params, params_len);
@@ -250,15 +268,94 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
+        s.moved = false;
+        let before = Mark::of(s);
         step(s, sys);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
+        }
         heartbeat(s, sys);
+        if Mark::of(s) != before {
+            s.moved = true;
+        }
+        arm_wake(s, sys);
         StepReturn::Continue
     }
 }
 
+/// What a step that moved the work on changes: the job, the record held and
+/// the one owed downstream, the sweep's place, the counters. A step that
+/// changed none of it is waiting on a provider's answer, an input or a drain.
+#[derive(PartialEq, Eq)]
+struct Mark {
+    job: u8,
+    rec_len: usize,
+    out_len: usize,
+    hm_op: u32,
+    hm_len: usize,
+    gone_n: usize,
+    last_gc_ms: u64,
+    sum: u32,
+}
+
+impl Mark {
+    fn of(s: &State) -> Mark {
+        Mark {
+            job: s.job,
+            rec_len: s.rec_len,
+            out_len: s.out_len,
+            hm_op: s.hm_op,
+            hm_len: s.hm_len,
+            gone_n: s.gone_n,
+            last_gc_ms: s.last_gc_ms,
+            sum: s.prepared.wrapping_add(s.failed).wrapping_add(s.removed),
+        }
+    }
+}
+
+/// Arm the next step: the next sweep while no job runs, the heartbeat while
+/// telemetry is collected and its counters moved, and the next pass when
+/// this one moved the work on. A request arriving, a full output draining
+/// and a provider answering step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable) {
+    let now = dev_millis(sys);
+    let mut wake = Wake::new(now);
+    if s.job == J_IDLE {
+        wake.at(s.last_gc_ms.saturating_add(u64::from(s.gc_ms.max(1000))));
+    }
+    let sum = s.prepared.wrapping_add(s.failed).wrapping_add(s.removed);
+    if sum != s.last_hb_sum && dev_telemetry_enabled(sys) {
+        wake.at(s.last_hb_ms.saturating_add(HB_MS));
+    }
+    if s.moved {
+        wake.again();
+    }
+    wake.arm(sys);
+}
+
+/// Write one record to `chan`: true when it went out. A record the channel
+/// can never carry is recorded in `write_refused`, which fails the step.
+unsafe fn put_record(
+    s: &mut State,
+    sys: &SyscallTable,
+    chan: i32,
+    rec: *const u8,
+    len: usize,
+) -> bool {
+    let rc = (sys.channel_write)(chan, rec, len);
+    if rc > 0 {
+        s.moved = true;
+        return true;
+    }
+    if rc < 0 && rc != abi::kernel_abi::answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    false
+}
+
 unsafe fn step(s: &mut State, sys: &SyscallTable) {
     if s.out_len != 0 {
-        if (sys.channel_write)(s.request_out, s.out.as_ptr(), s.out_len) <= 0 {
+        if !put_record(s, sys, s.request_out, s.out.as_ptr(), s.out_len) {
             return;
         }
         s.out_len = 0;
@@ -1622,6 +1719,83 @@ unsafe fn projected(
             count += 1;
             continue;
         }
+        // `k~<id>`: a token of the Pod's ServiceAccount, as the mint answered
+        // it (`/token-resp/<id>` = `token=<JWT>`, sa_token.plan), renewed
+        // there before it expires; `a~`: the cluster's authority, PEM
+        // (`/ca-cert`, base64url DER, node_pki). No token yet: the volume
+        // waits, as for a ConfigMap that does not exist. No authority (a
+        // cluster whose API certificate is the package's, `pins`): ca.crt is
+        // empty, written again when one is published.
+        if src.starts_with(b"k~") || src == b"a~" {
+            let token = src.starts_with(b"k~");
+            let mut okey = [0u8; MAX_KEY];
+            let mut kl = 0usize;
+            let (pre, id): (&[u8], &[u8]) = if token {
+                (b"/token-resp/", src.get(2..).unwrap_or(&[]))
+            } else {
+                (b"/ca-cert", &[])
+            };
+            for &c in pre.iter().chain(id) {
+                match okey.get_mut(kl) {
+                    Some(d) => {
+                        *d = c;
+                        kl += 1;
+                    }
+                    None => return finish(s, sys, false),
+                }
+            }
+            if token
+                && (id.is_empty()
+                    || !id
+                        .iter()
+                        .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'~')))
+            {
+                return finish(s, sys, false);
+            }
+            let okey = okey.get(..kl).unwrap_or(&[]);
+            // `s.obj` is no longer the object `loaded` names.
+            loaded = 0;
+            s.obj_len = match get_value(&st, okey, &mut s.obj) {
+                Some(n) => n,
+                None if st.waiting() => return,
+                None if !token => 0,
+                None => return finish(s, sys, false),
+            };
+            let raw = s.obj.get(..s.obj_len).unwrap_or(&[]);
+            digest = fnv(fnv(digest, okey), raw);
+            let n = if token {
+                let Some(jwt) = raw.strip_prefix(b"token=") else {
+                    // `error=mint-refused`: nothing to mount.
+                    return finish(s, sys, false);
+                };
+                let Some(dst) = s.file.get_mut(..jwt.len()) else {
+                    return finish(s, sys, false);
+                };
+                for (d, &c) in dst.iter_mut().zip(jwt) {
+                    *d = c;
+                }
+                jwt.len()
+            } else if raw.is_empty() {
+                0
+            } else {
+                match ca_pem(raw, &mut s.file) {
+                    Some(n) => n,
+                    None => return finish(s, sys, false),
+                }
+            };
+            match project_entry(
+                &mut s.hm,
+                p,
+                path,
+                mode_of(&m),
+                s.file.get(..n).unwrap_or(&[]),
+            ) {
+                Some(e) => p = e,
+                None => return finish(s, sys, false),
+            }
+            count += 1;
+            continue;
+        }
         // `c~<name>~<key>~<optional>` / `s~…`.
         let mut f = src.split(|&c| c == b'~');
         let (kind, name, key, opt) = (
@@ -1730,6 +1904,79 @@ unsafe fn projected(
         return finish(s, sys, false);
     }
     hm_begin(s, hm::PROJECT, p);
+}
+
+/// A base64url DER certificate (`/ca-cert`) as one PEM CERTIFICATE block
+/// into `out`; its length. `None` for anything that is not base64url, or
+/// what does not fit.
+fn ca_pem(b64url: &[u8], out: &mut [u8]) -> Option<usize> {
+    let mut der = [0u8; 4096];
+    let mut dl = 0usize;
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for &c in b64url {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'=' | b'\n' | b'\r' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            *der.get_mut(dl)? = (acc >> bits) as u8;
+            dl += 1;
+        }
+    }
+    if dl == 0 {
+        return None;
+    }
+    let der = der.get(..dl)?;
+    let mut o = put_at(out, 0, b"-----BEGIN CERTIFICATE-----\n")?;
+    let mut col = 0usize;
+    let alpha = |v: u32| -> u8 {
+        let v = (v & 63) as u8;
+        match v {
+            0..=25 => b'A' + v,
+            26..=51 => b'a' + v - 26,
+            52..=61 => b'0' + v - 52,
+            62 => b'+',
+            _ => b'/',
+        }
+    };
+    let mut i = 0usize;
+    while i < der.len() {
+        let b0 = u32::from(*der.get(i)?);
+        let b1 = der.get(i + 1).map(|&b| u32::from(b));
+        let b2 = der.get(i + 2).map(|&b| u32::from(b));
+        let n = (b0 << 16) | (b1.unwrap_or(0) << 8) | b2.unwrap_or(0);
+        let quad = [
+            alpha(n >> 18),
+            alpha(n >> 12),
+            if b1.is_some() { alpha(n >> 6) } else { b'=' },
+            if b2.is_some() { alpha(n) } else { b'=' },
+        ];
+        for c in quad {
+            *out.get_mut(o)? = c;
+            o += 1;
+            col += 1;
+            if col == 64 {
+                *out.get_mut(o)? = b'\n';
+                o += 1;
+                col = 0;
+            }
+        }
+        i += 3;
+    }
+    if col > 0 {
+        *out.get_mut(o)? = b'\n';
+        o += 1;
+    }
+    put_at(out, o, b"-----END CERTIFICATE-----\n")
 }
 
 /// `PROJECT`'s head at `b[0..]`: `[dir_len:u16][dir][group:u32]
@@ -2127,11 +2374,14 @@ unsafe fn take(sys: &SyscallTable, chan: i32, out: &mut [u8; REC]) -> Option<usi
     (n > 0).then_some(n as usize)
 }
 
+/// The least time between two heartbeat lines.
+const HB_MS: u64 = 10_000;
+
 /// `[volume_files] hb prepared=… failed=… removed=…` when they moved.
 unsafe fn heartbeat(s: &mut State, sys: &SyscallTable) {
     let now = dev_millis(sys);
     let sum = s.prepared.wrapping_add(s.failed).wrapping_add(s.removed);
-    if sum == s.last_hb_sum || now.wrapping_sub(s.last_hb_ms) < 10_000 {
+    if sum == s.last_hb_sum || now.wrapping_sub(s.last_hb_ms) < HB_MS {
         return;
     }
     s.last_hb_ms = now;

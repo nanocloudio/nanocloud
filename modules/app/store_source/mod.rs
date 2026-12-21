@@ -50,6 +50,11 @@ pub mod moment {
     include!("../_shared/moment.rs");
 }
 pub use moment::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod feedpos {
     use super::*;
     include!("../_shared/feedpos.rs");
@@ -106,6 +111,9 @@ const MAX_PATHS_SPEC: usize = 256;
 /// `related`'s room: nine blocks of ten paths, long ones (a container probe's
 /// fields, read off the Pod).
 const RELATED_SPEC: usize = 768;
+/// `join` and `count_children`'s room: a namespace's teardown lists every
+/// namespaced collection the API serves (27 prefixes, ~500 bytes).
+const COLLECTIONS_SPEC: usize = 768;
 /// The `paths` param itself: fifteen paths into a Pod's container spec
 /// (`spec.containers.0.resources.limits.ephemeral-storage!bytes`) run past
 /// 256 bytes, and a param past its buffer is cut, silently.
@@ -225,8 +233,20 @@ struct State {
     /// builds land at 24/26 with that segment in place of the index. A
     /// DaemonSet is one Pod per ready Node: the cardinality is another
     /// prefix's, and it lives in the source for the same reason a count does.
-    join: [u8; MAX_PATHS_SPEC],
+    join: [u8; COLLECTIONS_SPEC],
     join_len: u16,
+    /// `join_from = <prefix>`: every entry `<prefix><name>` names one more
+    /// collection, `/<name>/`, which `join` and `count_children` walk after
+    /// the ones they list. A CustomResourceDefinition's scope row
+    /// (`/crd-scope/<plural>.<group>`) names its kind's collection, so a
+    /// namespace's teardown reaches every custom kind the API serves. A
+    /// cluster-scoped kind's objects hold no `<ns>/` below their collection,
+    /// so a namespace's scoped walk finds none of them.
+    join_from: [u8; MAX_PREFIX],
+    join_from_len: u8,
+    /// `join` or `count_children` past [`COLLECTIONS_SPEC`], or `join_from`
+    /// past [`MAX_PREFIX`]: refused at the first step.
+    collections_cut: u8,
     /// `join_scoped = 1`: each join prefix is scoped to THIS object — the
     /// listing is `<prefix><tail>/…`, one record per object under the
     /// namespace — and field 24 carries the joined entry's FULL key, so a
@@ -324,6 +344,13 @@ struct State {
     /// position: an unschedulable Pod holds no Pod behind it.
     join_fit: [u8; 96],
     join_fit_len: u8,
+    /// `join_place = "<nodes prefix>:<spec path>"`: every joined entry is a
+    /// node by name, and field 59 says whether the object's Pod spec at
+    /// <spec path> runs a Pod on `<nodes prefix><name>` by a DaemonSet's
+    /// rules (sched.rs `sk_daemon_fits`): "1" places one, "2" keeps one it
+    /// has, "0" has none there (no such node too).
+    join_place: [u8; 96],
+    join_place_len: u8,
     /// `sched = "<nodes prefix>:<pods prefix>[:<pdb prefix>]"` (sched.rs):
     /// beside a `join` over the ready nodes' names and `count = 1`, the
     /// scheduler's pick — the node the pending Pod goes to at 21, or none
@@ -349,16 +376,25 @@ struct State {
     sch_fit: u8,
     sch_ne: i64,
     sch_out: SchOut,
+    /// `rollout = "<replicasets prefix>"` (_shared/rollout.rs): every object
+    /// is a Deployment, and its records are one per ReplicaSet it owns
+    /// under `<prefix><ns>/<name>-` — plus the one its template has yet to
+    /// create — each carrying the set's sums and its own facts at 170..196,
+    /// beside the join trailer (21 the name suffix, 24 `<ns>/<rs>`, 26 the
+    /// ReplicaSet's name). Reads each ReplicaSet whole: a store_scan's.
+    rollout: [u8; MAX_PREFIX],
+    rollout_len: u8,
+    ro: RoSet,
     /// `now = 1`: field 58 is the monotonic clock in ms, read once per scan,
     /// on every record — so a decision compares "now >= deadline" as two
     /// integers. Reading the clock makes this instance `wall_clock` class.
     now: u32,
     /// `due = <path>`: that path holds a deadline in the same ms clock. At
-    /// the end of each scan the EARLIEST deadline still ahead arms a kernel
-    /// timer fd; when it fires the kernel steps this module (a timer is an
-    /// fd), the scan re-arms, and the record whose time has come is emitted
-    /// with `now` past its deadline. Deadlines live in the store; the timer
-    /// is the alarm clock; nothing polls. `<path>+<ms>` is the deadline that
+    /// the end of each scan the EARLIEST deadline still ahead arms the
+    /// module's wake window (`timer_at`); when it comes due the kernel steps
+    /// this module, the scan re-arms, and the record whose time has come is
+    /// emitted with `now` past its deadline. Deadlines live in the store; the
+    /// window is the alarm clock; nothing polls. `<path>+<ms>` is the deadline that
     /// long after the time the path holds — a pause a decision measures from
     /// a recorded moment.
     due: [u8; 96],
@@ -390,15 +426,18 @@ struct State {
     empty: u32,
     /// Objects that qualified in the current scan (for `empty`).
     scan_hits: u32,
-    timer_handle: i32,
+    /// When the source is next due on this boot's ms clock: the earliest
+    /// deadline, retry, watch end or bookmark ahead (0: none). The wake
+    /// window is armed for it; the step that finds it passed scans again.
+    timer_at: i64,
     /// When a pass the store refused runs again (`retry_later`, this boot's
-    /// ms clock); 0: none owed. The timer is armed for it, and every arming
-    /// of the timer keeps it.
+    /// ms clock); 0: none owed. `timer_at` is set for it, and every later
+    /// setting of `timer_at` keeps it.
     retry_at: i64,
     scan_now: i64,
     /// The reading of the clocks `scan_now` came from: every deadline moment
     /// of a scan is said from it, so the record's `now >= deadline` and the
-    /// timer's `deadline > now` are one answer. Past for the one and ahead for
+    /// window's `deadline > now` are one answer. Past for the one and ahead for
     /// the other, a record would be neither decided nor armed.
     scan_clock: MoClock,
     /// Earliest deadline ahead of `scan_now` seen this scan; i64::MAX = none.
@@ -411,6 +450,12 @@ struct State {
     /// source scans again that long after — the clock's becoming trusted is
     /// no store change, and nothing else would wake it. Reads, no writes.
     recheck: u32,
+    /// `rescan = <ms>`: while a scan finds any object that qualifies (its
+    /// `where` and `unless`), the source scans again that long after. A set
+    /// a chain works down — a Terminating namespace's objects — is judged
+    /// again until none qualifies, whatever was written, or not written, in
+    /// between: an object made after a pass, or a delete that wakes nothing.
+    rescan: u32,
     /// A `!wall` read of this scan came back unresolved.
     unresolved: core::cell::Cell<u8>,
     /// `child_sep`: the byte between the tail and a child's name for
@@ -478,7 +523,7 @@ struct State {
     /// is how many children `<prefix><tail><child_sep>*` exist across every
     /// listed prefix, and 21 the same as digits — a per-object fold ("how many of mine are done") that a
     /// per-record decision cannot perform and a status must state.
-    count_children: [u8; MAX_PATHS_SPEC],
+    count_children: [u8; COLLECTIONS_SPEC],
     count_children_len: u16,
     /// `desired = <path>`: field 20 is that path parsed as an integer, so the
     /// decision can compare the fold above against the object's own target
@@ -528,7 +573,9 @@ struct State {
     label_len: u8,
     /// `facts = <text>`: stamped at 49 on every record beside `label` — what
     /// the graph's render knows of the node it runs on (its labels, as JSON
-    /// members: arch, os, the fluxor ABI), which no store record says.
+    /// members: arch, os, hostname, the fluxor ABI, whether it makes
+    /// volumes), which no store record says. At most 192 bytes; longer
+    /// facts are none.
     facts: [u8; 192],
     facts_len: u8,
     /// `capacity = <text>`: stamped at 46 beside `facts` — the node's
@@ -542,7 +589,7 @@ struct State {
     /// now (Unix ms each); -1 at 160 for a schedule or zone that is not one.
     /// While the clock is not trusted (a board before SNTP) all three are 0
     /// — nothing is scheduled from a clock that means nothing — and the
-    /// source scans again `recheck` later. The next minute arms the timer.
+    /// source scans again `recheck` later. The next minute arms the window.
     cron: [u8; 96],
     cron_len: u8,
     /// `address = <ip>`: stamped at 47 on every record beside `label` — the
@@ -551,16 +598,18 @@ struct State {
     /// of the Pods it runs.
     address: [u8; 48],
     address_len: u8,
-    /// `trace` param: a periodic counter line (`[store_source] trace`), for
-    /// a source whose silence needs explaining. Off by default.
-    trace: u8,
-    t_steps: u32,
     t_scans: u32,
     t_wakes: u32,
     t_subrc: i32,
-    t_stalls: u32,
-    /// Reads this step's pass met `RETRY` on (the trace's `waits=`).
+    /// Reads a pass met `RETRY` on (the heartbeat's `waits=`).
     t_waits: u32,
+    /// A write of this step found `record_out` full: its drain steps the
+    /// source again.
+    blocked: u8,
+    /// The answer a write to `record_out` was refused with for good (a
+    /// record the ring can never carry); 0 when none was. Nothing more is
+    /// sent once it is set, and the step fails with it.
+    write_refused: i32,
     /// A read of the pass in hand was not answered yet ([`Wait`]).
     waited: Wait,
     /// Slow-step breakdown, reset every step: time in the scan's LIST and
@@ -668,7 +717,7 @@ mod params_def {
     use super::p_u32;
     use super::ptr_copy;
     use super::State;
-    use super::{LIST_BUF, MAX_PATHS_SPEC, MAX_PREFIX, PATHS_TEXT};
+    use super::{COLLECTIONS_SPEC, LIST_BUF, MAX_PATHS_SPEC, MAX_PREFIX, PATHS_TEXT};
 
     fluxor_rt::define_params! {
         State;
@@ -734,13 +783,18 @@ mod params_def {
                 if n > 0 { ptr_copy(s.expand_over.as_mut_ptr(), d, n); }
             };
 
-        12, count_children, str, 0
+        12, count_children, str_chunked, 0
             => |s, d, len| {
-                // A namespace's teardown lists every namespaced tree: the
-                // list is a paths spec's length, not one prefix's.
-                let n = if len > MAX_PATHS_SPEC { MAX_PATHS_SPEC } else { len };
-                s.count_children_len = n as u16;
-                if n > 0 { ptr_copy(s.count_children.as_mut_ptr(), d, n); }
+                // A namespace's teardown lists every namespaced collection:
+                // the list has a room of its own, arrives in chunks, and a
+                // longer one is refused.
+                let at = s.count_children_len as usize;
+                if at + len > COLLECTIONS_SPEC {
+                    s.collections_cut = 1;
+                } else if len > 0 {
+                    ptr_copy(s.count_children.as_mut_ptr().add(at), d, len);
+                    s.count_children_len = (at + len) as u16;
+                }
             };
 
         13, desired, str, 0
@@ -757,11 +811,25 @@ mod params_def {
                 if n > 0 { ptr_copy(s.ints.as_mut_ptr(), d, n); }
             };
 
-        10, join, str, 0
+        10, join, str_chunked, 0
             => |s, d, len| {
-                let n = if len > MAX_PATHS_SPEC { MAX_PATHS_SPEC } else { len };
-                s.join_len = n as u16;
-                if n > 0 { ptr_copy(s.join.as_mut_ptr(), d, n); }
+                let at = s.join_len as usize;
+                if at + len > COLLECTIONS_SPEC {
+                    s.collections_cut = 1;
+                } else if len > 0 {
+                    ptr_copy(s.join.as_mut_ptr().add(at), d, len);
+                    s.join_len = (at + len) as u16;
+                }
+            };
+
+        58, join_from, str, 0
+            => |s, d, len| {
+                if len > MAX_PREFIX {
+                    s.collections_cut = 1;
+                } else {
+                    s.join_from_len = len as u8;
+                    if len > 0 { ptr_copy(s.join_from.as_mut_ptr(), d, len); }
+                }
             };
 
         15, join_scoped, u32, 0
@@ -957,9 +1025,6 @@ mod params_def {
                 if n > 0 { ptr_copy(s.label.as_mut_ptr(), d, n); }
             };
 
-        45, trace, u8, 0
-            => |s, d, len| { s.trace = super::p_u8(d, len, 0, 0); };
-
         47, facts, str, 0
             => |s, d, len| {
                 let n = if len > 192 { 0 } else { len };
@@ -969,6 +1034,9 @@ mod params_def {
 
         50, recheck, u32, 0
             => |s, d, len| { s.recheck = super::p_u32(d, len, 0, 0); };
+
+        59, rescan, u32, 0
+            => |s, d, len| { s.rescan = super::p_u32(d, len, 0, 0); };
 
         55, cron, str, 0
             => |s, d, len| {
@@ -996,6 +1064,20 @@ mod params_def {
                 let n = if len > 96 { 0 } else { len };
                 s.join_fit_len = n as u8;
                 if n > 0 { ptr_copy(s.join_fit.as_mut_ptr(), d, n); }
+            };
+
+        70, rollout, str, 0
+            => |s, d, len| {
+                let n = if len > MAX_PREFIX { 0 } else { len };
+                s.rollout_len = n as u8;
+                if n > 0 { ptr_copy(s.rollout.as_mut_ptr(), d, n); }
+            };
+
+        60, join_place, str, 0
+            => |s, d, len| {
+                let n = if len > 96 { 0 } else { len };
+                s.join_place_len = n as u8;
+                if n > 0 { ptr_copy(s.join_place.as_mut_ptr(), d, n); }
             };
 
         51, sched, str, 0
@@ -1047,10 +1129,31 @@ struct Wait {
     waited: core::cell::Cell<bool>,
     /// The answer a read of this pass was refused with for good (0: none).
     refused: core::cell::Cell<i32>,
+    /// The store answered "not yet" in this step: it steps the source again
+    /// when it can answer, so the step arms nothing for that read.
+    pended: core::cell::Cell<bool>,
     nag: ReadNag,
 }
 
 impl Wait {
+    /// Begin a step: no pass stopped, nothing pending on the store.
+    fn begin(&self) {
+        self.set(false);
+        self.pended.set(false);
+    }
+
+    /// Stop the pass on the store's "not yet": the store holds this source
+    /// as its waiter.
+    fn pend(&self) {
+        self.waited.set(true);
+        self.pended.set(true);
+    }
+
+    /// Whether the store answered "not yet" in this step.
+    fn pended(&self) -> bool {
+        self.pended.get()
+    }
+
     /// Whether the pass has stopped: a read not answered yet, or refused.
     fn get(&self) -> bool {
         self.waited.get()
@@ -1089,7 +1192,7 @@ impl Wait {
                 false
             }
             _ => {
-                self.set(true);
+                self.pend();
                 false
             }
         }
@@ -1100,7 +1203,7 @@ impl Wait {
     /// it, said at ERROR.
     unsafe fn refused_open(&self, sys: &SyscallTable, op: &[u8], key: &[u8], rc: i32) {
         if not_yet(rc) {
-            self.set(true);
+            self.pend();
         } else {
             say_refused(sys, &self.nag, op, key, rc);
             self.refuse(rc);
@@ -1163,7 +1266,7 @@ unsafe fn head(sys: &SyscallTable, key: &[u8], w: &Wait) -> Option<u64> {
         Got::Found(r) => Some(r),
         Got::Absent => None,
         Got::Pending => {
-            w.set(true);
+            w.pend();
             None
         }
         Got::Refused(rc) => {
@@ -1387,61 +1490,6 @@ unsafe fn slow_line(s: &State, us: u64) {
     let k = dec_into(u64::from(s.st_slow), &mut d);
     put(&d[..k]);
     dev_log(&*s.syscalls, 2, b.as_ptr(), n);
-}
-
-/// `[store_source] trace <prefix> scans= wakes= emitted= subrc= stalls= paging= waits=`.
-unsafe fn trace_line(s: &State) {
-    let mut b = [0u8; 200];
-    let mut n = 0usize;
-    let mut put = |part: &[u8]| {
-        let k = part.len().min(b.len() - n);
-        b[n..n + k].copy_from_slice(&part[..k]);
-        n += k;
-    };
-    let num = |v: u64, neg: bool| {
-        let mut t = [0u8; 21];
-        let mut i = t.len();
-        let mut u = v;
-        loop {
-            i -= 1;
-            t[i] = b'0' + (u % 10) as u8;
-            u /= 10;
-            if u == 0 {
-                break;
-            }
-        }
-        if neg {
-            i -= 1;
-            t[i] = b'-';
-        }
-        (t, i)
-    };
-    put(b"[store_source] trace ");
-    put(&s.prefix[..s.prefix_len as usize]);
-    // Field by field: a table of (tag, value) pairs would be an array of
-    // slice literals, which PIC never relocates.
-    put(b" scans=");
-    let (t, i) = num(u64::from(s.t_scans), false);
-    put(&t[i..]);
-    put(b" wakes=");
-    let (t, i) = num(u64::from(s.t_wakes), false);
-    put(&t[i..]);
-    put(b" emitted=");
-    let (t, i) = num(u64::from(s.emitted), false);
-    put(&t[i..]);
-    put(b" subrc=");
-    let (t, i) = num(u64::from(s.t_subrc.unsigned_abs()), s.t_subrc < 0);
-    put(&t[i..]);
-    put(b" stalls=");
-    let (t, i) = num(u64::from(s.t_stalls), false);
-    put(&t[i..]);
-    put(b" paging=");
-    let (t, i) = num(u64::from(s.paging), false);
-    put(&t[i..]);
-    put(b" waits=");
-    let (t, i) = num(u64::from(s.t_waits), false);
-    put(&t[i..]);
-    dev_log(&*s.syscalls, 3, b.as_ptr(), n);
 }
 
 /// One subscription this source holds: its handle (-1: none), the prefix it
@@ -1927,6 +1975,15 @@ unsafe fn project(
         };
         p = q;
         n += 1;
+    }
+    if s.rollout_len > 0 {
+        if let Some((i, _, _)) = join {
+            let Some(q) = rollout_fields(&s.ro, i, out, p) else {
+                return 0;
+            };
+            p = q.0;
+            n += q.1;
+        }
     }
     if s.sched_len > 0 {
         // The scheduler's verdict (sched.rs): 66 why nothing fits (or, for
@@ -2612,6 +2669,7 @@ unsafe fn project(
             || s.join_match_len > 0
             || s.join_each_len > 0
             || s.join_terms_len > 0
+            || s.join_place_len > 0
         {
             let mut jk = [0u8; MAX_PREFIX + MAX_KEY];
             let mut l = append_bytes(&mut jk, 0, first_join_prefix(s));
@@ -2665,6 +2723,7 @@ unsafe fn project(
             let cc = child_count(
                 sys,
                 &s.count_children[..s.count_children_len as usize],
+                &s.join_from[..s.join_from_len as usize],
                 key_tail,
                 s.child_sep,
                 &s.waited,
@@ -2897,7 +2956,12 @@ unsafe fn joined_fields(
     // The joined object itself: its fields at 60..64 and, at 65, the
     // selector verdict — "1" when the joined object's `<a>` is a
     // superset of this object's `<b>` for `join_match = "a:b"`.
-    if s.join_paths_len > 0 || s.join_match_len > 0 || s.join_each_len > 0 || s.join_terms_len > 0 {
+    if s.join_paths_len > 0
+        || s.join_match_len > 0
+        || s.join_each_len > 0
+        || s.join_terms_len > 0
+        || s.join_place_len > 0
+    {
         let sys = &*s.syscalls;
         // Whole, as the emit walk reads its own objects: a joined Pod with
         // a real template is past the stack, and read as absent it would
@@ -2988,6 +3052,11 @@ unsafe fn joined_fields(
             let hit: &[u8] = if j_obj_subset(sub, sup) { b"1" } else { b"" };
             let q = put_field(out, p, 65, TY_BYTES, hit)?;
             p = q;
+            n += 1;
+        }
+        if s.join_place_len > 0 {
+            let v = [b'0' + join_places(s, sys, value, jkey)];
+            p = put_field(out, p, 59, TY_BYTES, &v)?;
             n += 1;
         }
         if s.join_each_len > 0 {
@@ -3088,25 +3157,78 @@ unsafe fn highest_child(s: &State, sys: &SyscallTable, tail: &[u8]) -> i64 {
     }
 }
 
-/// How many children `<prefix><tail><sep>*` exist, summed over every
-/// comma-separated prefix in `prefixes`.
-unsafe fn child_count(sys: &SyscallTable, prefixes: &[u8], tail: &[u8], sep: u8, w: &Wait) -> i64 {
-    let mut total = 0i64;
-    let mut start = 0usize;
-    while start <= prefixes.len() {
-        let end = prefixes[start..]
-            .iter()
-            .position(|&b| b == b',')
-            .map(|i| start + i)
-            .unwrap_or(prefixes.len());
-        if end > start {
-            total += child_count_one(sys, &prefixes[start..end], tail, sep, w);
+/// Hand `f` every collection a walk covers, in order: each comma-separated
+/// prefix of `spec`, then, with `from` (`join_from`), `/<name>/` for each
+/// entry `<from><name>`. `f` answers false to stop the walk.
+unsafe fn each_collection<F: FnMut(&[u8]) -> bool>(
+    sys: &SyscallTable,
+    spec: &[u8],
+    from: &[u8],
+    w: &Wait,
+    mut f: F,
+) {
+    for one in spec.split(|&b| b == b',') {
+        if !one.is_empty() && !f(one) {
+            return;
         }
-        if end >= prefixes.len() {
-            break;
-        }
-        start = end + 1;
     }
+    if from.is_empty() {
+        return;
+    }
+    let mut cur = [0u8; MAX_CURSOR];
+    let mut clen = 0usize;
+    loop {
+        let mut page = [0u8; LIST_BUF];
+        let mut next = [0u8; MAX_CURSOR];
+        let (pn, nlen) = list_page(
+            sys,
+            from,
+            cur.get(..clen).unwrap_or(&[]),
+            LIST_BUF,
+            &mut page,
+            &mut next,
+            w,
+        );
+        let mut rp = 0usize;
+        while let Some((name, q)) = raw_entry(page.get(..pn).unwrap_or(&[]), rp) {
+            rp = q;
+            let tail = name.get(from.len()..).unwrap_or(&[]);
+            if tail.is_empty() || tail.len() + 2 > MAX_PREFIX {
+                continue;
+            }
+            let mut pb = [0u8; MAX_PREFIX];
+            let mut pl = append_bytes(&mut pb, 0, b"/");
+            pl = append_bytes(&mut pb, pl, tail);
+            pl = append_bytes(&mut pb, pl, b"/");
+            if !f(pb.get(..pl).unwrap_or(&[])) {
+                return;
+            }
+        }
+        if nlen == 0 || nlen > MAX_CURSOR {
+            return;
+        }
+        for (d, s) in cur.iter_mut().zip(next.iter().take(nlen)) {
+            *d = *s;
+        }
+        clen = nlen;
+    }
+}
+
+/// How many children `<prefix><tail><sep>*` exist, summed over every
+/// collection [`each_collection`] hands out.
+unsafe fn child_count(
+    sys: &SyscallTable,
+    prefixes: &[u8],
+    from: &[u8],
+    tail: &[u8],
+    sep: u8,
+    w: &Wait,
+) -> i64 {
+    let mut total = 0i64;
+    each_collection(sys, prefixes, from, w, |one| {
+        total += child_count_one(sys, one, tail, sep, w);
+        true
+    });
     total
 }
 
@@ -3165,68 +3287,59 @@ unsafe fn join_nth(
     out: &mut [u8],
 ) -> Option<usize> {
     let spec = &s.join[..s.join_len as usize];
+    let from = &s.join_from[..s.join_from_len as usize];
     let mut seen = 0i64;
-    let mut start = 0usize;
-    while start <= spec.len() {
-        let end = spec[start..]
-            .iter()
-            .position(|&b| b == b',')
-            .map(|i| start + i)
-            .unwrap_or(spec.len());
-        if end > start {
-            let one = &spec[start..end];
-            let mut jp = [0u8; MAX_PREFIX + MAX_KEY + 2];
-            let mut jl = append_bytes(&mut jp, 0, one);
-            if s.join_scoped != 0 {
-                jl = append_bytes(&mut jp, jl, join_scope(s, tail));
-                jl = append_bytes(&mut jp, jl, b"/");
-            }
-            if jl <= MAX_KEY {
-                let mut cur = [0u8; MAX_CURSOR];
-                let mut clen = 0usize;
-                loop {
-                    let mut page = [0u8; LIST_BUF];
-                    let mut next = [0u8; MAX_CURSOR];
-                    let (pn, nlen) = list_page(
-                        sys,
-                        &jp[..jl],
-                        &cur[..clen],
-                        LIST_BUF,
-                        &mut page,
-                        &mut next,
-                        &s.waited,
-                    );
-                    let mut rp = 0usize;
-                    while let Some((name, q)) = raw_entry(&page[..pn], rp) {
-                        rp = q;
-                        if seen == n {
-                            let got = if s.join_scoped != 0 {
-                                name
-                            } else if name.len() > one.len() {
-                                &name[one.len()..]
-                            } else {
-                                &name[..0]
-                            };
-                            let l = got.len().min(out.len());
-                            out[..l].copy_from_slice(&got[..l]);
-                            return Some(l);
-                        }
-                        seen += 1;
-                    }
-                    if nlen == 0 {
-                        break;
-                    }
-                    cur[..nlen].copy_from_slice(&next[..nlen]);
-                    clen = nlen;
+    let mut found: Option<usize> = None;
+    each_collection(sys, spec, from, &s.waited, |one| {
+        let mut jp = [0u8; MAX_PREFIX + MAX_KEY + 2];
+        let mut jl = append_bytes(&mut jp, 0, one);
+        if s.join_scoped != 0 {
+            jl = append_bytes(&mut jp, jl, join_scope(s, tail));
+            jl = append_bytes(&mut jp, jl, b"/");
+        }
+        if jl > MAX_KEY {
+            return true;
+        }
+        let mut cur = [0u8; MAX_CURSOR];
+        let mut clen = 0usize;
+        loop {
+            let mut page = [0u8; LIST_BUF];
+            let mut next = [0u8; MAX_CURSOR];
+            let (pn, nlen) = list_page(
+                sys,
+                &jp[..jl],
+                &cur[..clen],
+                LIST_BUF,
+                &mut page,
+                &mut next,
+                &s.waited,
+            );
+            let mut rp = 0usize;
+            while let Some((name, q)) = raw_entry(&page[..pn], rp) {
+                rp = q;
+                if seen == n {
+                    let got = if s.join_scoped != 0 {
+                        name
+                    } else if name.len() > one.len() {
+                        &name[one.len()..]
+                    } else {
+                        &name[..0]
+                    };
+                    let l = got.len().min(out.len());
+                    out[..l].copy_from_slice(&got[..l]);
+                    found = Some(l);
+                    return false;
                 }
+                seen += 1;
             }
+            if nlen == 0 {
+                return true;
+            }
+            cur[..nlen].copy_from_slice(&next[..nlen]);
+            clen = nlen;
         }
-        if end >= spec.len() {
-            break;
-        }
-        start = end + 1;
-    }
-    None
+    });
+    found
 }
 
 /// The `where` filter: `<path>=<value>` (exact) or `<path>=` (absent/empty).
@@ -3428,6 +3541,169 @@ unsafe fn list_children(
 ///                              load measured from the facts themselves,
 ///                              not from a projection that lags them
 /// Ties go to the lowest key. None when the join is empty.
+/// `join_place`: whether the object `val`'s Pod spec runs a Pod on the node
+/// the joined entry `jkey` names (its last segment), by a DaemonSet's rules
+/// (sched.rs `sk_daemon_fits`: 0, 1 or 2). A node that cannot be read has
+/// none.
+unsafe fn join_places(s: &State, sys: &SyscallTable, val: &[u8], jkey: &[u8]) -> u8 {
+    let spec = &s.join_place[..s.join_place_len as usize];
+    let c = spec.iter().position(|&b| b == b':').unwrap_or(spec.len());
+    let prefix = &spec[..c];
+    let spath = spec.get(c + 1..).unwrap_or(&[]);
+    let name = match jkey.iter().rposition(|&b| b == b'/') {
+        Some(x) => jkey.get(x + 1..).unwrap_or(&[]),
+        None => jkey,
+    };
+    if name.is_empty() {
+        return 0;
+    }
+    let mut segs: [&[u8]; 6] = [&[]; 6];
+    let ns = split_dots(spath, &mut segs);
+    let pspec = j_sub(val, &segs[..ns]).unwrap_or(b"{}");
+    let mut key = [0u8; MAX_KEY + MAX_PREFIX];
+    let kl = append_bytes(&mut key, 0, prefix);
+    let kl = append_bytes(&mut key, kl, name);
+    let mut v = [0u8; MAX_VALUE];
+    let got = read_value(sys, &key[..kl], &mut v, &s.waited);
+    let _held = HeapDoc::of(sys, &got);
+    if matches!(got, Val::Missing | Val::TooBig) {
+        return 0;
+    }
+    sk_daemon_fits(pspec, val_bytes(&got, &v), name).min(2)
+}
+
+/// `rollout`: the Deployment `doc` at `tail`'s ReplicaSets read into
+/// `s.ro` (rollout.rs) — each `<prefix><tail>-<suffix>` whose first owner
+/// reference names this Deployment, read whole — and the set's facts taken.
+/// A read the store has not answered leaves `s.waited` set, and the
+/// Deployment is scanned again.
+unsafe fn rollout_scan(s: &mut State, sys: &SyscallTable, tail: &[u8], doc: &[u8]) {
+    // The template's digest, as `hash` digests it: the new ReplicaSet's
+    // pod-template-hash and the suffix of its name.
+    let mut segs: [&[u8]; 6] = [&[]; 6];
+    let ns = split_dots(b"spec.template", &mut segs);
+    let tpl = j_sub(doc, &segs[..ns]).unwrap_or(&[]);
+    let v = fnv1a(tpl);
+    let mut h = [0u8; 8];
+    let mut x = v;
+    let mut k = 8usize;
+    while k > 0 {
+        k -= 1;
+        let d = (x & 0xf) as u8;
+        if let Some(slot) = h.get_mut(k) {
+            *slot = if d < 10 { b'0' + d } else { b'a' + d - 10 };
+        }
+        x >>= 4;
+    }
+    ro_begin(&mut s.ro, doc, &h);
+    let name = match tail.iter().rposition(|&b| b == b'/') {
+        Some(i) => tail.get(i + 1..).unwrap_or(&[]),
+        None => tail,
+    };
+    let mut pfx = [0u8; MAX_PREFIX + MAX_KEY + 2];
+    let mut pl = append_bytes(&mut pfx, 0, &s.rollout[..s.rollout_len as usize]);
+    pl = append_bytes(&mut pfx, pl, tail);
+    pl = append_bytes(&mut pfx, pl, b"-");
+    if pl > MAX_KEY || name.is_empty() {
+        ro_finish(&mut s.ro);
+        return;
+    }
+    let mut cur = [0u8; MAX_CURSOR];
+    let mut clen = 0usize;
+    loop {
+        let mut page = [0u8; LIST_BUF];
+        let mut next = [0u8; MAX_CURSOR];
+        let (pn, nlen) = list_page(
+            sys,
+            &pfx[..pl],
+            &cur[..clen],
+            LIST_BUF,
+            &mut page,
+            &mut next,
+            &s.waited,
+        );
+        if s.waited.get() {
+            return;
+        }
+        let mut rp = 0usize;
+        while let Some((rk, q)) = raw_entry(&page[..pn], rp) {
+            rp = q;
+            let seg = rk.get(pl..).unwrap_or(&[]);
+            if seg.is_empty() || seg.len() > RO_SEG || fluxor_rt::has_byte(seg, b'/') {
+                continue;
+            }
+            // Small on the stack: a ReplicaSet carries its template, and is
+            // read onto the heap past this.
+            let mut raw = [0u8; 1024];
+            let got = read_value(sys, rk, &mut raw, &s.waited);
+            let _held = HeapDoc::of(sys, &got);
+            if s.waited.get() {
+                return;
+            }
+            if matches!(got, Val::TooBig) {
+                too_big(sys, &s.waited, rk);
+                continue;
+            }
+            let rs = val_bytes(&got, &raw);
+            if rs.is_empty() || !ro_owned(rs, name) {
+                continue;
+            }
+            ro_add(&mut s.ro, seg, rs);
+        }
+        if nlen == 0 {
+            break;
+        }
+        cur[..nlen].copy_from_slice(&next[..nlen]);
+        clen = nlen;
+    }
+    ro_finish(&mut s.ro);
+}
+
+/// `rollout`'s fields for the record of ReplicaSet `i` (rollout.rs), at
+/// 170..196: (the end, the fields put), None when the record cannot hold
+/// them.
+fn rollout_fields(ro: &RoSet, i: i64, out: &mut [u8], at: usize) -> Option<(usize, u8)> {
+    let e = ro.rs.get(i.max(0) as usize).copied().unwrap_or(RoRs::new());
+    let ints = [
+        (170u8, i64::from(e.new)),
+        (171, i64::from(e.have)),
+        (172, e.rep),
+        (173, e.av),
+        (174, e.pods),
+        (175, e.rev),
+        (176, ro.want),
+        (177, ro.surge),
+        (178, ro.unav),
+        (179, ro.recreate),
+        (180, ro.paused),
+        (181, ro.limit),
+        (182, ro.n_rep),
+        (183, ro.n_av),
+        (184, ro.o_rep),
+        (185, ro.o_av),
+        (186, ro.o_pods),
+        (187, e.before),
+        (188, ro.maxrev),
+        (189, e.zrank),
+        (190, ro.n_pods),
+        (191, ro.ready),
+        (192, ro.deadline),
+        (193, ro.active),
+        (194, ro.minready),
+        (195, e.mr),
+    ];
+    let mut p = at;
+    let mut n = 0u8;
+    for (f, v) in ints {
+        p = put_field(out, p, f, TY_I64, &v.to_le_bytes())?;
+        n += 1;
+    }
+    // 196: the progress digest; 197: the template's hash.
+    p = put_field(out, p, 196, TY_BYTES, &ro.prog)?;
+    p = put_field(out, p, 197, TY_BYTES, &ro.hash)?;
+    Some((p, n + 2))
+}
+
 /// `join_fit`: whether the object `val` fits the joined entry `name`.
 unsafe fn join_fits(s: &State, sys: &SyscallTable, val: &[u8], name: &[u8]) -> bool {
     if s.join_fit_len == 0 {
@@ -3596,55 +3872,44 @@ fn first_join_prefix(s: &State) -> &[u8] {
 /// How many entries the join listings hold, in total.
 unsafe fn join_count(s: &State, sys: &SyscallTable, tail: &[u8]) -> i64 {
     let spec = &s.join[..s.join_len as usize];
+    let from = &s.join_from[..s.join_from_len as usize];
     let mut total = 0i64;
-    let mut start = 0usize;
-    while start <= spec.len() {
-        let end = spec[start..]
-            .iter()
-            .position(|&b| b == b',')
-            .map(|i| start + i)
-            .unwrap_or(spec.len());
-        if end > start {
-            let one = &spec[start..end];
-            let mut jp = [0u8; MAX_PREFIX + MAX_KEY + 2];
-            let mut jl = append_bytes(&mut jp, 0, one);
-            if s.join_scoped != 0 {
-                jl = append_bytes(&mut jp, jl, join_scope(s, tail));
-                jl = append_bytes(&mut jp, jl, b"/");
-            }
-            if jl <= MAX_KEY {
-                let mut cur = [0u8; MAX_CURSOR];
-                let mut clen = 0usize;
-                loop {
-                    let mut page = [0u8; LIST_BUF];
-                    let mut next = [0u8; MAX_CURSOR];
-                    let (pn, nlen) = list_page(
-                        sys,
-                        &jp[..jl],
-                        &cur[..clen],
-                        LIST_BUF,
-                        &mut page,
-                        &mut next,
-                        &s.waited,
-                    );
-                    let mut rp = 0usize;
-                    while let Some((_, q)) = raw_entry(&page[..pn], rp) {
-                        rp = q;
-                        total += 1;
-                    }
-                    if nlen == 0 {
-                        break;
-                    }
-                    cur[..nlen].copy_from_slice(&next[..nlen]);
-                    clen = nlen;
-                }
-            }
+    each_collection(sys, spec, from, &s.waited, |one| {
+        let mut jp = [0u8; MAX_PREFIX + MAX_KEY + 2];
+        let mut jl = append_bytes(&mut jp, 0, one);
+        if s.join_scoped != 0 {
+            jl = append_bytes(&mut jp, jl, join_scope(s, tail));
+            jl = append_bytes(&mut jp, jl, b"/");
         }
-        if end >= spec.len() {
-            break;
+        if jl > MAX_KEY {
+            return true;
         }
-        start = end + 1;
-    }
+        let mut cur = [0u8; MAX_CURSOR];
+        let mut clen = 0usize;
+        loop {
+            let mut page = [0u8; LIST_BUF];
+            let mut next = [0u8; MAX_CURSOR];
+            let (pn, nlen) = list_page(
+                sys,
+                &jp[..jl],
+                &cur[..clen],
+                LIST_BUF,
+                &mut page,
+                &mut next,
+                &s.waited,
+            );
+            let mut rp = 0usize;
+            while let Some((_, q)) = raw_entry(&page[..pn], rp) {
+                rp = q;
+                total += 1;
+            }
+            if nlen == 0 {
+                return true;
+            }
+            cur[..nlen].copy_from_slice(&next[..nlen]);
+            clen = nlen;
+        }
+    });
     total
 }
 
@@ -3838,11 +4103,17 @@ enum Sent {
     Blocked,
 }
 
-/// Write `frame[..flen]` downstream.
+/// Write `frame[..flen]` downstream. A write the ring can never take (a
+/// record past it, `INVALID`) is kept in `write_refused`, which fails the
+/// step, and is `Blocked` here: nothing goes out behind it.
 unsafe fn send(s: &mut State, flen: usize) -> Sent {
     let sys = &*s.syscalls;
+    if s.write_refused != 0 {
+        return Sent::Blocked;
+    }
     let w = (sys.channel_write)(s.record_out, s.frame.as_ptr(), flen);
     if w <= 0 {
+        write_stopped(s, w);
         Sent::Blocked
     } else if w as usize >= flen {
         Sent::Whole
@@ -3853,16 +4124,32 @@ unsafe fn send(s: &mut State, flen: usize) -> Sent {
     }
 }
 
+/// A write to `record_out` that placed nothing (`w`): a full ring, whose
+/// drain steps the source again, or a refusal for good, kept in
+/// `write_refused`.
+fn write_stopped(s: &mut State, w: i32) {
+    if w == answer::RETRY || w == 0 {
+        s.blocked = 1;
+    } else if s.write_refused == 0 {
+        s.write_refused = w;
+    }
+}
+
 /// Deliver what a partial write still owes. True when nothing is owed.
 unsafe fn flush(s: &mut State) -> bool {
     if s.pend_len == 0 {
         return true;
+    }
+    if s.write_refused != 0 {
+        return false;
     }
     let sys = &*s.syscalls;
     let (at, len) = (s.pend_at as usize, s.pend_len as usize);
     let w = (sys.channel_write)(s.record_out, s.frame.as_ptr().add(at), len - at);
     if w > 0 {
         s.pend_at += w as u16;
+    } else {
+        write_stopped(s, w);
     }
     if s.pend_at as usize >= len {
         s.pend_at = 0;
@@ -4014,7 +4301,7 @@ unsafe fn emit_page(s: &mut State) -> u32 {
         }
         if s.due_len > 0 {
             // A comma list: an object may be waiting on several clocks (a kill
-            // grace AND a restart backoff), and the timer must be armed for
+            // grace AND a restart backoff), and the window must be armed for
             // whichever comes first. A zero or absent field is not a deadline.
             let spec = &s.due[..s.due_len as usize];
             let mut ds = 0usize;
@@ -4160,7 +4447,15 @@ unsafe fn emit_page(s: &mut State) -> u32 {
         };
         let mut sch_node = [0u8; SCH_NAME];
         let mut sch_nl = 0usize;
-        let joined = if s.join_len > 0 && span.is_none() && s.sched_len > 0 && s.sched_noexec == 0 {
+        let joined = if s.rollout_len > 0 && span.is_none() {
+            // A Deployment's ReplicaSets (rollout.rs): one record each, and
+            // one for the ReplicaSet its template has yet to create.
+            rollout_scan(s, sys, tail, doc);
+            if s.waited.get() {
+                return hold_at(s, &key[..klen], s.exp_off, wrote);
+            }
+            Some(s.ro.n as i64)
+        } else if s.join_len > 0 && span.is_none() && s.sched_len > 0 && s.sched_noexec == 0 {
             // The scheduler's pick (sched.rs): ONE record, placed or not —
             // or, for the Pod that preempts, one per victim.
             let pod = doc;
@@ -4242,6 +4537,14 @@ unsafe fn emit_page(s: &mut State) -> u32 {
             s.sch_out.vi = ord.max(0) as usize;
             let mut segbuf = [0u8; MAX_KEY];
             let join = match joined {
+                Some(j) if s.rollout_len > 0 => {
+                    let seg =
+                        s.ro.rs
+                            .get(ord.max(0) as usize)
+                            .map_or(&[][..], |e| e.seg());
+                    let l = append_bytes(&mut segbuf, 0, seg);
+                    Some((ord, j, segbuf.get(..l).unwrap_or(&[])))
+                }
                 Some(j) if s.sched_len > 0 && s.sched_noexec == 0 => {
                     Some((ord, j, sch_node.get(..sch_nl).unwrap_or(&[])))
                 }
@@ -4363,7 +4666,7 @@ unsafe fn emit_page(s: &mut State) -> u32 {
     if nlen == 0 {
         s.paging = 0; // listing complete
         s.clen = 0;
-        arm_due(s, sys);
+        arm_due(s);
     } else {
         s.cursor[..nlen].copy_from_slice(&next[..nlen]);
         s.clen = nlen as u16;
@@ -4420,6 +4723,8 @@ pub unsafe extern "C" fn module_new(
         s.count = 0;
         s.hash_len = 0;
         s.join_len = 0;
+        s.join_from_len = 0;
+        s.collections_cut = 0;
         s.join_scoped = 0;
         s.join_match_len = 0;
         s.join_paths_len = 0;
@@ -4438,6 +4743,7 @@ pub unsafe extern "C" fn module_new(
         s.differs_len = 0;
         s.join_pick_len = 0;
         s.join_fit_len = 0;
+        s.join_place_len = 0;
         s.sched_len = 0;
         s.sched_preempt = 0;
         s.sched_noexec = 0;
@@ -4449,17 +4755,20 @@ pub unsafe extern "C" fn module_new(
         s.sch_fit = 0;
         s.sch_ne = 0;
         s.sch_out = SchOut::new();
+        s.rollout_len = 0;
+        s.ro = RoSet::new();
         s.facts_len = 0;
         s.capacity_len = 0;
         s.cron_len = 0;
         s.address_len = 0;
         s.recheck = 0;
+        s.rescan = 0;
         s.unresolved = core::cell::Cell::new(0);
         s.now = 0;
         s.due_len = 0;
         s.related_len = 0;
         s.related_cut = 0;
-        s.timer_handle = -1;
+        s.timer_at = 0;
         s.retry_at = 0;
         s.scan_now = 0;
         s.scan_clock = MoClock {
@@ -4477,14 +4786,13 @@ pub unsafe extern "C" fn module_new(
         s.total = 0;
         s.list_idx = 0;
         s.emitted = 0;
-        s.trace = 0;
-        s.t_steps = 0;
         s.t_scans = 0;
         s.t_wakes = 0;
         s.t_subrc = 0;
-        s.t_stalls = 0;
         s.t_waits = 0;
-        s.waited.set(false);
+        s.blocked = 0;
+        s.write_refused = 0;
+        s.waited.begin();
         s.st_list_us = 0;
         s.st_get_us = 0;
         s.st_lists = 0;
@@ -4589,7 +4897,8 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         let t0 = dev_micros(sys);
         // Each step's pass reads afresh: one the store answered `RETRY`
         // on runs again now.
-        s.waited.set(false);
+        s.waited.begin();
+        s.blocked = 0;
         s.st_list_us = 0;
         s.st_get_us = 0;
         s.st_lists = 0;
@@ -4605,8 +4914,45 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 slow_line(s, us);
             }
         }
+        if rc != StepReturn::Continue {
+            return rc;
+        }
+        // A record `record_out` can never carry: holding it would wait for
+        // a drain that cannot help.
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
+        }
+        arm_wake(s, sys);
         rc
     }
+}
+
+/// Arm what this source waits on next. A change rings its subscriptions, a
+/// full `record_out` drains, and a read the store answered "not yet" is
+/// answered: each of those steps it by itself. Its own clock — the earliest
+/// deadline, retry, watch end or bookmark ahead (`timer_at`) — is its wake
+/// window. Work left for the next pass — a scan or a watch pass part-way, a
+/// change owed a scan, a staged write — runs in the next pass unless this
+/// step stopped on one of those. The heartbeat is on the window too, only
+/// while telemetry is collected and the source has work to say.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable) {
+    let now = dev_millis(sys);
+    let mut wake = Wake::new(now);
+    let stopped = s.blocked != 0 || s.waited.pended();
+    let owed = s.pend_len != 0
+        || s.paging != 0
+        || s.dirty != 0
+        || (s.events != 0 && (s.ev_w != EV_IDLE || !s.wire.is_null()));
+    if owed && !stopped {
+        wake.again();
+    }
+    if s.timer_at > 0 {
+        wake.at(s.timer_at as u64);
+    }
+    if s.hb_work != 0 && dev_telemetry_enabled(sys) {
+        wake.at(s.hb_at.saturating_add(HB_MS).max(0) as u64);
+    }
+    wake.arm(sys);
 }
 
 unsafe fn step_body(s: &mut State) -> StepReturn {
@@ -4622,6 +4968,11 @@ unsafe fn step_body(s: &mut State) -> StepReturn {
             // each one: refused here, where it is a configuration fault.
             if s.related_cut != 0 {
                 let m = b"[store_source] FAULT: `related` longer than its room - REFUSED, a record would miss its last fields";
+                dev_log(sys, 1, m.as_ptr(), m.len());
+                return StepReturn::error(-22);
+            }
+            if s.collections_cut != 0 {
+                let m = b"[store_source] FAULT: `join`, `count_children` or `join_from` longer than its room - REFUSED, a walk would miss collections";
                 dev_log(sys, 1, m.as_ptr(), m.len());
                 return StepReturn::error(-22);
             }
@@ -4675,7 +5026,7 @@ unsafe fn step_body(s: &mut State) -> StepReturn {
                     }
                     let Some(slot) = s.subs.get_mut(n_subs) else {
                         // Past every seat this source keeps: said, and the
-                        // rest wake it only through its timer.
+                        // rest wake it only through its window.
                         sub_refused_log(sys, one, -12);
                         continue;
                     };
@@ -4718,29 +5069,12 @@ unsafe fn step_body(s: &mut State) -> StepReturn {
             s.hb_work = 0;
             hb_line(s);
         }
-        if s.trace != 0 {
-            s.t_steps = s.t_steps.wrapping_add(1);
-            if s.t_steps.is_multiple_of(5000) {
-                trace_line(s);
-            }
-        }
-        // A deadline came due: the kernel stepped us for it. Cancel the
-        // fire (an edge — the scan below re-arms for the next one) and scan.
-        if s.timer_handle >= 0 {
-            let poll = dev_handle_poll(sys, s.timer_handle, POLL_IN);
-            if poll > 0 && (poll as u32 & POLL_IN) != 0 {
-                let mut none = [0u8; 4];
-                (sys.provider_call)(
-                    s.timer_handle,
-                    TIMER_CANCEL,
-                    none.as_mut_ptr(),
-                    0,
-                    core::ptr::null_mut(),
-                    0,
-                );
-                s.retry_at = 0;
-                s.dirty = 1;
-            }
+        // A deadline came due: the kernel stepped us for it. The window is
+        // spent (the scan below sets the next one) and the scan runs.
+        if s.timer_at != 0 && now_ms >= s.timer_at {
+            s.timer_at = 0;
+            s.retry_at = 0;
+            s.dirty = 1;
         }
         // A change starts a scan; a scan in flight advances by ONE page per
         // step. Bounded work per step is the contract a cooperative scheduler
@@ -4748,7 +5082,6 @@ unsafe fn step_body(s: &mut State) -> StepReturn {
         if s.record_out >= 0 {
             s.st_phase = 2;
             if !flush(s) {
-                s.t_stalls = s.t_stalls.wrapping_add(1);
                 return StepReturn::Continue;
             }
             if s.events != 0 {
@@ -4831,8 +5164,8 @@ unsafe fn scan_failed(s: &mut State, rc: i32) {
 /// How long after a pass the store refused it runs again.
 const RETRY_MS: i64 = 2000;
 
-/// Owe a pass `RETRY_MS` from now: the timer is armed for it (the fire sets
-/// `dirty`). A pass the store refused is not dropped to wait for a next
+/// Owe a pass `RETRY_MS` from now: the window is set for it (its passing
+/// sets `dirty`). A pass the store refused is not dropped to wait for a next
 /// change — coalesced rings are not repeated, so that change may already be
 /// the last.
 unsafe fn retry_later(s: &mut State) {
@@ -4841,25 +5174,7 @@ unsafe fn retry_later(s: &mut State) {
     if s.retry_at == 0 || at < s.retry_at {
         s.retry_at = at;
     }
-    if s.timer_handle < 0 {
-        s.timer_handle =
-            (sys.provider_open)(TIMER_CONTRACT, TIMER_CREATE, core::ptr::null_mut(), 0);
-        if s.timer_handle < 0 {
-            let m =
-                b"[store_source] no timer fd - a refused pass is run again only on the next change";
-            dev_log(sys, 1, m.as_ptr(), m.len());
-            return;
-        }
-    }
-    let mut d = (RETRY_MS as u32).to_le_bytes();
-    (sys.provider_call)(
-        s.timer_handle,
-        TIMER_SET,
-        d.as_mut_ptr(),
-        4,
-        core::ptr::null_mut(),
-        0,
-    );
+    s.timer_at = at;
 }
 
 /// The members of a JSON object: everything between its outer braces, with
@@ -4915,8 +5230,9 @@ fn parse_dec_u64(b: &[u8]) -> u64 {
 //   record        the change's object projected by `paths`/`each` as any
 //                 listed object is, the registration projected by
 //                 `join_paths`/`join_each` (60.., 9x), and
-//                   70 type    ADDED | MODIFIED | DELETED | BOOKMARK | ERROR | CLOSE
-//                   71 rev     the change's revision, never past the page's
+//                   70 type    ADDED | MODIFIED | DELETED | BOOKMARK | ERROR | CLOSE,
+//                              or LOG: the next bytes a followed log wrote
+//                   71 rev    the change's revision, never past the page's
 //                              `safe_rev` (i64)
 //                   72 line    the Kubernetes watch event, one JSON line
 //                   73 cid     the registration's connection (i64)
@@ -5021,7 +5337,26 @@ struct Watcher {
     /// A log read's `tailLines` and `limitBytes` (0 = not asked).
     tail: u32,
     lbytes: u32,
+    /// A log read's `follow`: [`FOLLOW_ASKED`] until its tail is sent, then
+    /// [`FOLLOW_ON`] while the exchange is held open on the log.
+    follow: u8,
+    /// How many bytes of the followed stream have been sent: a position in
+    /// every byte the container ever wrote, not in the bounded tail.
+    fsent: u64,
+    /// The followed log's keys, resolved once from the object: the tail,
+    /// the count of every byte written, and the status that says it ended,
+    /// one after another (`fk_log`, `fk_n`, `fk_end` bytes).
+    fk: [u8; FK_MAX],
+    fk_log: u8,
+    fk_n: u8,
+    fk_end: u8,
 }
+
+/// A followed log's three keys, together.
+const FK_MAX: usize = 255;
+/// `follow` states.
+const FOLLOW_ASKED: u8 = 1;
+const FOLLOW_ON: u8 = 2;
 
 const WATCHER_EMPTY: Watcher = Watcher {
     live: 0,
@@ -5051,6 +5386,12 @@ const WATCHER_EMPTY: Watcher = Watcher {
     kind_len: 0,
     tail: 0,
     lbytes: 0,
+    follow: 0,
+    fsent: 0,
+    fk: [0; FK_MAX],
+    fk_log: 0,
+    fk_n: 0,
+    fk_end: 0,
 };
 
 /// One `CHANGES` page of `prefix` from `token` into `out`
@@ -5259,6 +5600,10 @@ unsafe fn ev_sync(s: &mut State, now: i64) {
                 w.get = 1;
                 w.tail = parse_dec_u64(reg_field(v, b"tl")).min(u32::MAX as u64) as u32;
                 w.lbytes = parse_dec_u64(reg_field(v, b"lb")).min(u32::MAX as u64) as u32;
+                let fo = reg_field(v, b"fo");
+                if fo == b"true" || fo == b"1" {
+                    w.follow = FOLLOW_ASKED;
+                }
             }
             if reg_field(v, b"l") == b"1" {
                 w.list = 1;
@@ -6168,11 +6513,42 @@ unsafe fn list_step(s: &mut State, wi: usize) -> bool {
         };
         let mut sc = [0u8; 1024];
         let mut lg = [0u8; MAX_VALUE];
-        let doc: &[u8] = match sch_view(&s.schema[..s.schema_len as usize], view) {
+        // A followed log: its keys and where its tail ends in the stream.
+        let mut fol: Option<(FollowKeys, u64)> = None;
+        let sch = core::slice::from_raw_parts(s.schema.as_ptr(), s.schema_len as usize);
+        let doc: &[u8] = match sch_view(sch, view) {
             SchView::Template(t) => match sch_render(t, doc, &mut sc) {
                 Some(l) => &sc[..l],
                 None => doc,
             },
+            SchView::Text(parts) if w.follow == FOLLOW_ASKED => {
+                match follow_keys(sch, view, doc, parts) {
+                    Some(f) => {
+                        let lo = f.log as usize;
+                        let no = lo + f.n as usize;
+                        let got = log_now(sys, &f.fk[..lo], &f.fk[lo..no], &mut lg, &s.waited);
+                        let Some((n, total)) = got else {
+                            // The count lags its tail: asked again next step.
+                            s.waited.set(true);
+                            if !p.is_null() {
+                                heap_free(sys, p);
+                            }
+                            return true;
+                        };
+                        fol = Some((f, total));
+                        let (a, b) = text_cut(&lg[..n], w.tail, w.lbytes);
+                        &lg[a..b]
+                    }
+                    None => {
+                        let tv = TextView {
+                            parts,
+                            tail: w.tail,
+                            lbytes: w.lbytes,
+                        };
+                        related_text(sys, doc, &tv, &mut lg, &s.waited)
+                    }
+                }
+            }
             SchView::Text(parts) => {
                 let tv = TextView {
                     parts,
@@ -6183,6 +6559,19 @@ unsafe fn list_step(s: &mut State, wi: usize) -> bool {
             }
             SchView::Whole => doc,
         };
+        // Followed once its tail is sent; a log with nothing to follow (a
+        // Pod not on a node) ends as a plain read does.
+        match fol {
+            Some((f, total)) => {
+                let fw = &mut s.watchers[wi];
+                fw.fk = f.fk;
+                fw.fk_log = f.log;
+                fw.fk_n = f.n;
+                fw.fk_end = f.end;
+                fw.fsent = total;
+            }
+            None => s.watchers[wi].follow = 0,
+        }
         let rev = head(sys, key, &s.waited).unwrap_or(0);
         s.watchers[wi].lrev = rev;
         let sent = stamped_emit(s, wi, b"ITEM", key, rev, doc, b"", false);
@@ -6314,6 +6703,19 @@ unsafe fn list_end(s: &mut State, wi: usize, _cut: bool) -> bool {
     let mut line = [0u8; 2048];
     let mut l = 0usize;
     let mut ok = true;
+    if w.get != 0 && w.follow == FOLLOW_ASKED {
+        // A followed log's tail is sent: the exchange stays open, and the
+        // watcher now serves the log (`follow_step`) — first on the next
+        // pass, which sees at once a stream that has already ended.
+        let fw = &mut s.watchers[wi];
+        fw.follow = FOLLOW_ON;
+        fw.list = 0;
+        fw.get = 0;
+        s.lp_cut = 0;
+        s.ev_w += 1;
+        s.dirty = 1;
+        return false;
+    }
     if w.get != 0 {
         // A GET's body was the object: the end carries nothing — or, for a
         // Table, closes its rows.
@@ -6491,6 +6893,84 @@ struct TextView<'v> {
     lbytes: u32,
 }
 
+/// The key a `text:` view's parts make over `doc` (its literals and the
+/// doc's values at its paths in turn) into `key`: its length, 0 when a path
+/// has no value (a Pod not yet on a node) or the key outgrows `key`.
+fn parts_key(doc: &[u8], parts: &[u8], key: &mut [u8]) -> usize {
+    let mut kl = 0usize;
+    for (i, part) in parts.split(|&b| b == b'|').enumerate() {
+        let piece = if i % 2 == 0 {
+            part
+        } else {
+            let v = sch_at(doc, part).unwrap_or(&[]);
+            let v = v
+                .strip_prefix(b"\"")
+                .and_then(|x| x.strip_suffix(b"\""))
+                .unwrap_or(v);
+            if v.is_empty() {
+                return 0;
+            }
+            v
+        };
+        let Some(dst) = key.get_mut(kl..kl + piece.len()) else {
+            return 0;
+        };
+        for (d, &b) in dst.iter_mut().zip(piece.iter()) {
+            *d = b;
+        }
+        kl += piece.len();
+    }
+    kl
+}
+
+/// The text stored at `key` into `out`: its length, 0 when nothing is.
+unsafe fn stored_text(
+    sys: &SyscallTable,
+    key: &[u8],
+    out: &mut [u8; MAX_VALUE],
+    w: &Wait,
+) -> usize {
+    match read_value(sys, key, out, w) {
+        Val::Stack(n) => n,
+        Val::Heap(p, _) => {
+            heap_free(sys, p);
+            0
+        }
+        Val::Missing | Val::TooBig => 0,
+    }
+}
+
+/// The range of `text` a log read keeps: its last `tail` lines, then at most
+/// `lbytes` bytes of them (0: no cut). A trailing newline ends the last line,
+/// it does not start another.
+fn text_cut(text: &[u8], tail: u32, lbytes: u32) -> (usize, usize) {
+    let n = text.len();
+    let mut start = 0usize;
+    if tail > 0 {
+        let body_end = if text.last() == Some(&b'\n') {
+            n - 1
+        } else {
+            n
+        };
+        let mut seen = 0u32;
+        for i in (0..body_end).rev() {
+            if text.get(i) == Some(&b'\n') {
+                seen += 1;
+                if seen == tail {
+                    start = i + 1;
+                    break;
+                }
+            }
+        }
+    }
+    let end = if lbytes > 0 && (lbytes as usize) < n - start {
+        start + lbytes as usize
+    } else {
+        n
+    };
+    (start, end)
+}
+
 /// A `text:` view: the text stored at the key its literals and the doc's
 /// values at its paths make in turn (for a Pod's log, the sandbox's output
 /// tail its node keeps under its uid: `/~node/<nodeName>/sandbox-logs/<uid>`),
@@ -6503,68 +6983,171 @@ unsafe fn related_text<'a>(
     out: &'a mut [u8; MAX_VALUE],
     w: &Wait,
 ) -> &'a [u8] {
-    let TextView {
-        parts,
-        tail,
-        lbytes,
-    } = *view;
     let mut key = [0u8; MAX_KEY];
-    let mut kl = 0usize;
-    for (i, part) in parts.split(|&b| b == b'|').enumerate() {
-        let piece = if i % 2 == 0 {
-            part
-        } else {
-            let v = sch_at(doc, part).unwrap_or(&[]);
-            let v = v
-                .strip_prefix(b"\"")
-                .and_then(|x| x.strip_suffix(b"\""))
-                .unwrap_or(v);
-            if v.is_empty() {
-                return &[];
-            }
-            v
-        };
-        let Some(dst) = key.get_mut(kl..kl + piece.len()) else {
-            return &[];
-        };
-        dst.copy_from_slice(piece);
-        kl += piece.len();
+    let kl = parts_key(doc, view.parts, &mut key);
+    if kl == 0 {
+        return &[];
     }
-    let n = match read_value(sys, &key[..kl], out, w) {
-        Val::Stack(n) => n,
+    let n = stored_text(sys, &key[..kl], out, w);
+    let (a, b) = text_cut(&out[..n], view.tail, view.lbytes);
+    &out[a..b]
+}
+
+/// A followed log's keys, resolved once from the object: the view's own
+/// text, the schema's `follow.<view>` (the count of every byte the stream
+/// ever wrote) and `ended.<view>` (the status that says it has ended), each
+/// a `text:` key's parts over the same object.
+struct FollowKeys {
+    fk: [u8; FK_MAX],
+    log: u8,
+    n: u8,
+    end: u8,
+}
+
+/// Directive `<kind>.<name>` of `sch`.
+fn sch_directive<'a>(sch: &'a [u8], kind: &[u8], name: &[u8]) -> &'a [u8] {
+    let mut dn = [0u8; 48];
+    let l = kind.len() + 1 + name.len();
+    if name.is_empty() || l > dn.len() {
+        return &[];
+    }
+    for (d, &b) in dn
+        .iter_mut()
+        .zip(kind.iter().chain(b".".iter()).chain(name.iter()))
+    {
+        *d = b;
+    }
+    sch_get(sch, &dn[..l])
+}
+
+/// `view`'s follow keys over `doc`, or `None` when the schema names none for
+/// it, the object does not say them yet (a Pod not on a node), or they
+/// outgrow [`FK_MAX`] together.
+fn follow_keys(sch: &[u8], view: &[u8], doc: &[u8], parts: &[u8]) -> Option<FollowKeys> {
+    let np = sch_directive(sch, b"follow", view);
+    let ep = sch_directive(sch, b"ended", view);
+    if np.is_empty() || ep.is_empty() {
+        return None;
+    }
+    let mut f = FollowKeys {
+        fk: [0; FK_MAX],
+        log: 0,
+        n: 0,
+        end: 0,
+    };
+    let mut at = 0usize;
+    let mut lens = [0u8; 3];
+    for (i, p) in [parts, np, ep].iter().enumerate() {
+        let room = f.fk.get_mut(at..)?;
+        let l = parts_key(doc, p, room);
+        if l == 0 {
+            return None;
+        }
+        *lens.get_mut(i)? = l as u8;
+        at += l;
+    }
+    f.log = lens[0];
+    f.n = lens[1];
+    f.end = lens[2];
+    Some(f)
+}
+
+/// The followed log as it stands: its stored tail into `out` (the length)
+/// and where that tail ends in every byte the stream ever wrote. `None`
+/// while the count is older than the tail (the two are written apart): read
+/// again.
+unsafe fn log_now(
+    sys: &SyscallTable,
+    log: &[u8],
+    count: &[u8],
+    out: &mut [u8; MAX_VALUE],
+    w: &Wait,
+) -> Option<(usize, u64)> {
+    let n = stored_text(sys, log, out, w);
+    let mut c = [0u8; 24];
+    let cl = match read_value(sys, count, &mut c, w) {
+        Val::Stack(l) => l,
         Val::Heap(p, _) => {
             heap_free(sys, p);
             0
         }
         Val::Missing | Val::TooBig => 0,
     };
-    let text = &out[..n];
-    // The last `tail` lines: a trailing newline ends the last line, it does
-    // not start another.
-    let mut start = 0usize;
-    if tail > 0 {
-        let body_end = if text.last() == Some(&b'\n') {
-            n - 1
-        } else {
-            n
-        };
-        let mut seen = 0u32;
-        for i in (0..body_end).rev() {
-            if text[i] == b'\n' {
-                seen += 1;
-                if seen == tail {
-                    start = i + 1;
-                    break;
-                }
-            }
+    if cl > 0 && head(sys, count, w).unwrap_or(0) < head(sys, log, w).unwrap_or(0) {
+        return None;
+    }
+    // No count (a tail written before one was kept): the tail is the stream.
+    let total = parse_dec_u64(c.get(..cl).unwrap_or(&[]));
+    Some((n, total.max(n as u64)))
+}
+
+/// Has the followed stream ended? Its status is gone (the Pod's records with
+/// it) or starts with one of the schema's `ended` values (comma-separated).
+fn stream_ended(sch: &[u8], status: Option<&[u8]>) -> bool {
+    let Some(st) = status else {
+        return true;
+    };
+    sch_get(sch, b"ended")
+        .split(|&b| b == b',')
+        .any(|e| !e.is_empty() && st.starts_with(e))
+}
+
+/// One step of a followed log ([`FOLLOW_ON`]): the bytes written past what
+/// was sent, as one LOG record; else, once the stream has ended (or the
+/// watch's deadline passed), its end. True when a record went out.
+unsafe fn follow_step(s: &mut State, wi: usize, now: i64) -> bool {
+    let sys = &*s.syscalls;
+    let w = s.watchers[wi];
+    let reg_key = &w.name[..w.name_len as usize];
+    let (lo, no) = (w.fk_log as usize, w.fk_log as usize + w.fk_n as usize);
+    let eo = no + w.fk_end as usize;
+    let (log, count, status) = (&w.fk[..lo], &w.fk[lo..no], &w.fk[no..eo]);
+    let mut text = [0u8; MAX_VALUE];
+    let Some((n, total)) = log_now(sys, log, count, &mut text, &s.waited) else {
+        // The count lags its tail: asked again next step.
+        s.waited.set(true);
+        return true;
+    };
+    if s.waited.get() {
+        return true;
+    }
+    if total > w.fsent {
+        // Bytes the bounded tail no longer holds were missed, not re-sent.
+        let start = total - n as u64;
+        let from = w.fsent.max(start);
+        let at = (from - start) as usize;
+        // At most a wire chunk a record: the rest goes on the next pass.
+        let end = n.min(at + WIRE_CHUNK);
+        s.watchers[wi].fsent = start + end as u64;
+        s.ev_w += 1;
+        if end < n {
+            s.dirty = 1;
         }
+        if at >= end {
+            return false;
+        }
+        let rev = head(sys, log, &s.waited).unwrap_or(0);
+        return ev_emit(s, wi, b"LOG", reg_key, rev, b"{}", &text[at..end], false) == Emit::Sent;
     }
-    let text = &out[start..n];
-    if lbytes > 0 && (lbytes as usize) < text.len() {
-        &text[..lbytes as usize]
-    } else {
-        text
+    let mut sv = [0u8; 256];
+    let st = match read_value(sys, status, &mut sv, &s.waited) {
+        Val::Stack(l) => Some(&sv[..l]),
+        Val::Heap(p, _) => {
+            heap_free(sys, p);
+            Some(&sv[..0])
+        }
+        Val::Missing | Val::TooBig => None,
+    };
+    if s.waited.get() {
+        return true;
     }
+    if now >= w.deadline || stream_ended(&s.schema[..s.schema_len as usize], st) {
+        s.watchers[wi].done = 1;
+        s.ev_w += 1;
+        return ev_emit(s, wi, b"CLOSE", reg_key, 0, b"{}", b"", false) == Emit::Sent;
+    }
+    s.ev_w += 1;
+    false
 }
 
 /// `doc` with its resourceVersion stamped (on the stack when it fits, the
@@ -6712,7 +7295,7 @@ unsafe fn events_step(s: &mut State) {
         }
     }
     s.ev_w = EV_IDLE;
-    ev_arm(s, sys);
+    ev_arm(s);
 }
 
 /// End watcher `wi`, whose step the store refused a read for (`rc`): its
@@ -6842,6 +7425,10 @@ unsafe fn watcher_step(s: &mut State, wi: usize, now: i64) -> bool {
             return true;
         }
         return false;
+    }
+    // A followed log: the bytes past what was sent, until its stream ends.
+    if w.follow == FOLLOW_ON {
+        return follow_step(s, wi, now);
     }
     let reg_key = &w.name[..w.name_len as usize];
     if s.ev_len == 0 {
@@ -7145,8 +7732,8 @@ fn expired(s: &State, out: &mut [u8; 256]) -> usize {
     n
 }
 
-/// Arm the timer for the earliest watch deadline or bookmark ahead.
-unsafe fn ev_arm(s: &mut State, sys: &SyscallTable) {
+/// Set the window for the earliest watch deadline or bookmark ahead.
+fn ev_arm(s: &mut State) {
     let next = s
         .watchers
         .iter()
@@ -7159,40 +7746,18 @@ unsafe fn ev_arm(s: &mut State, sys: &SyscallTable) {
     } else {
         next
     };
-    if s.timer_handle < 0 {
-        if next == i64::MAX {
-            return;
-        }
-        s.timer_handle =
-            (sys.provider_open)(TIMER_CONTRACT, TIMER_CREATE, core::ptr::null_mut(), 0);
-        if s.timer_handle < 0 {
-            let m = b"[store_source] no timer fd - watch timeouts and bookmarks will NOT fire";
-            dev_log(sys, 1, m.as_ptr(), m.len());
-            return;
-        }
-    }
-    let mut none = [0u8; 4];
+    s.timer_at = due_after(s.scan_now, next);
+}
+
+/// The window for a deadline `next` (`i64::MAX`: none) read at `now`: never
+/// sooner than a millisecond on, so a deadline already passed is a scan in
+/// the next pass, not one in this.
+fn due_after(now: i64, next: i64) -> i64 {
     if next == i64::MAX {
-        (sys.provider_call)(
-            s.timer_handle,
-            TIMER_CANCEL,
-            none.as_mut_ptr(),
-            0,
-            core::ptr::null_mut(),
-            0,
-        );
-        return;
+        0
+    } else {
+        next.max(now.saturating_add(1))
     }
-    let delay = (next - s.scan_now).clamp(1, u32::MAX as i64) as u32;
-    let mut d = delay.to_le_bytes();
-    (sys.provider_call)(
-        s.timer_handle,
-        TIMER_SET,
-        d.as_mut_ptr(),
-        4,
-        core::ptr::null_mut(),
-        0,
-    );
 }
 
 /// store_watch — this source built with `big` — takes a heap arena: a whole
@@ -7215,14 +7780,6 @@ const ARENA_BYTES: usize = if cfg!(feature = "big") || cfg!(feature = "doc_heap"
     0
 };
 
-const TIMER_CONTRACT: u32 = abi::registry::timer::ID as u32;
-const TIMER_CREATE: u32 = abi::registry::timer::CREATE;
-const TIMER_SET: u32 = abi::registry::timer::SET;
-const TIMER_CANCEL: u32 = abi::registry::timer::CANCEL;
-
-/// Arm the kernel timer for the earliest deadline ahead (or cancel it when
-/// none is), at the end of a scan. The kernel wakes this module when it
-/// fires; `module_step` sees POLL_IN and re-arms the scan.
 /// The two modifiers that read a recorded MOMENT (`_shared/moment.rs`),
 /// which need the node's clock and so are the source's, not `pathmod.rs`'s:
 ///   `!wall`  the moment as Unix ms, empty until it can be said truthfully
@@ -7296,9 +7853,18 @@ unsafe fn due_moment(s: &State, value: &[u8], raw: &[u8], m: &[u8]) -> Option<i6
     Some(d)
 }
 
-unsafe fn arm_due(s: &mut State, sys: &SyscallTable) {
+/// Set the window for the earliest deadline ahead (or clear it when none
+/// is), at the end of a scan. The kernel steps this module when it comes
+/// due, and the step scans again.
+fn arm_due(s: &mut State) {
     if s.recheck > 0 && s.unresolved.get() != 0 {
         let d = s.scan_now.saturating_add(i64::from(s.recheck));
+        if d < s.next_due {
+            s.next_due = d;
+        }
+    }
+    if s.rescan > 0 && s.scan_hits > 0 {
+        let d = s.scan_now.saturating_add(i64::from(s.rescan));
         if d < s.next_due {
             s.next_due = d;
         }
@@ -7307,44 +7873,7 @@ unsafe fn arm_due(s: &mut State, sys: &SyscallTable) {
     if s.retry_at != 0 && s.retry_at < s.next_due {
         s.next_due = s.retry_at;
     }
-    if s.due_len == 0
-        && s.cron_len == 0
-        && s.retry_at == 0
-        && (s.recheck == 0 || s.next_due == i64::MAX)
-    {
-        return;
-    }
-    if s.timer_handle < 0 {
-        s.timer_handle =
-            (sys.provider_open)(TIMER_CONTRACT, TIMER_CREATE, core::ptr::null_mut(), 0);
-        if s.timer_handle < 0 {
-            let m = b"[store_source] no timer fd - deadlines will NOT wake this source";
-            dev_log(sys, 1, m.as_ptr(), m.len());
-            return;
-        }
-    }
-    let mut none = [0u8; 4];
-    if s.next_due == i64::MAX {
-        (sys.provider_call)(
-            s.timer_handle,
-            TIMER_CANCEL,
-            none.as_mut_ptr(),
-            0,
-            core::ptr::null_mut(),
-            0,
-        );
-        return;
-    }
-    let delay = (s.next_due - s.scan_now).clamp(1, u32::MAX as i64) as u32;
-    let mut d = delay.to_le_bytes();
-    (sys.provider_call)(
-        s.timer_handle,
-        TIMER_SET,
-        d.as_mut_ptr(),
-        4,
-        core::ptr::null_mut(),
-        0,
-    );
+    s.timer_at = due_after(s.scan_now, s.next_due);
 }
 
 /// Decimal bytes → u32. A projected count arrives as the scalar token.
@@ -7380,6 +7909,16 @@ pub mod cron {
     include!("../_shared/cron.rs");
 }
 pub use cron::*;
+pub mod rollout {
+    use super::*;
+    include!("../_shared/rollout.rs");
+}
+pub use rollout::*;
+pub mod podvol {
+    use super::*;
+    include!("../_shared/podvol.rs");
+}
+pub use podvol::*;
 pub mod sched {
     use super::*;
     include!("../_shared/sched.rs");

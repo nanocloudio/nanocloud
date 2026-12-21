@@ -87,9 +87,9 @@ run() { # run <seconds>
 node_of() { store_last "/pods/default/$1" | sed -n 's/.*"nodeName":"\([^"]*\)".*/\1/p'; }
 
 echo "== 1. two ready nodes, one not; four unbound Pods and one pre-bound to the dead node =="
-store_put "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
-store_put "/nodes/node-2" '{"metadata":{"name":"node-2"},"status":{"ready":true}}'
-store_put "/nodes/node-3" '{"metadata":{"name":"node-3"},"status":{"ready":false}}'
+store_put "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
+store_put "/nodes/node-2" '{"metadata":{"name":"node-2","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
+store_put "/nodes/node-3" '{"metadata":{"name":"node-3","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":false}}'
 for p in a b c d; do store_put "/pods/default/pod-$p" '{"metadata":{"name":"pod-'$p'"},"spec":{"containers":[{"image":"x"}]}}'; done
 store_put "/pods/default/pod-z" '{"metadata":{"name":"pod-z"},"spec":{"nodeName":"node-3","containers":[{"image":"x"}]}}'
 run 10
@@ -122,8 +122,8 @@ N1=0; N2=0; for p in b c d e; do case "$(node_of pod-$p)" in node-1) N1=$((N1+1)
 echo "   pod-e -> $E; spread 2/2 again"
 
 echo "== 3. nodeSelector: a Pod lands only on a node whose labels it names; one that fits no node waits, and holds nobody behind it =="
-store_put "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"kubernetes.io/arch":"arm64","nanocloud.io/fluxor-abi":"d1579ff4"}},"status":{"ready":true}}'
-store_put "/nodes/node-2" '{"metadata":{"name":"node-2","labels":{"kubernetes.io/arch":"amd64","nanocloud.io/fluxor-abi":"d1579ff4"}},"status":{"ready":true}}'
+store_put "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true","kubernetes.io/arch":"arm64","nanocloud.io/fluxor-abi":"d1579ff4"}},"status":{"ready":true}}'
+store_put "/nodes/node-2" '{"metadata":{"name":"node-2","labels":{"nanocloud.io/volumes":"true","kubernetes.io/arch":"amd64","nanocloud.io/fluxor-abi":"d1579ff4"}},"status":{"ready":true}}'
 # pod-0 sorts first among the unbound: an ABI no node has.
 store_put "/pods/default/pod-0" '{"metadata":{"name":"pod-0"},"spec":{"nodeSelector":{"nanocloud.io/fluxor-abi":"00000000"},"containers":[{"image":"x"}]}}'
 store_put "/pods/default/pod-f" '{"metadata":{"name":"pod-f"},"spec":{"nodeSelector":{"kubernetes.io/arch":"amd64"},"containers":[{"image":"x"}]}}'

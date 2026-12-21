@@ -8,6 +8,11 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
+pub mod wake {
+    use super::*;
+    include!("../../app/_shared/wake.rs");
+}
+use wake::Wake;
 
 const FS_OPEN: u32 = abi::registry::fs::OPEN;
 const FS_READ: u32 = abi::registry::fs::READ;
@@ -30,8 +35,8 @@ const P_STATE_FSYNC: u8 = 8;
 const P_DONE: u8 = 9;
 const P_WATCH_OPEN: u8 = 10;
 const P_WATCH_READ: u8 = 11;
-/// Steps between two reads of `secret_file` once the lines are done.
-const WATCH_STEPS: u32 = 250;
+/// Milliseconds between two reads of `secret_file` once the lines are done.
+const WATCH_MS: u64 = 250;
 
 #[repr(C)]
 pub struct State {
@@ -52,11 +57,11 @@ pub struct State {
     state: [u8; STR],
     state_len: usize,
     path: [u8; STR],
-    /// `secret_file`'s first line as last logged, and the steps since it
-    /// was last read.
+    /// `secret_file`'s first line as last logged, and when it is next read
+    /// (`dev_millis`).
     seen: [u8; 128],
     seen_len: usize,
-    idle: u32,
+    watch_at: u64,
 }
 
 fn keep(dst: &mut [u8; STR], n: &mut usize, d: *const u8, len: usize) {
@@ -197,13 +202,37 @@ pub unsafe extern "C" fn module_new(
 #[link_section = ".text.module_step"]
 pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
     if state.is_null() {
-        return StepReturn::Continue;
+        return StepReturn::Done;
     }
     let s = &mut *(state as *mut State);
     if s.syscalls.is_null() {
-        return StepReturn::Continue;
+        return StepReturn::Done;
     }
     let sys = &*s.syscalls;
+    // Each phase hands on to the next in the same step; the step ends when
+    // one waits on the fs provider, which steps the module when it answers.
+    loop {
+        let before = s.phase;
+        if phase_step(s, sys) {
+            return StepReturn::Done;
+        }
+        if s.phase == before {
+            break;
+        }
+    }
+    if s.phase == P_DONE {
+        // The next read of `secret_file`.
+        let now = dev_millis(sys);
+        let mut wake = Wake::new(now);
+        wake.at(s.watch_at);
+        wake.arm(sys);
+    }
+    StepReturn::Continue
+}
+
+/// Run the current phase once: true when the probe has nothing more to do
+/// (no `secret_file` to watch).
+unsafe fn phase_step(s: &mut State, sys: &SyscallTable) -> bool {
     match s.phase {
         P_PARAMS => {
             let mut l = Line::new();
@@ -225,8 +254,8 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
         P_SECRET_OPEN => {
             let n = path_of(&mut s.path, s.secret.get(..s.secret_len).unwrap_or(&[]));
             let rc = fs(sys, -1, FS_OPEN, s.path.as_mut_ptr(), n);
-            if rc == answer::RETRY {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             if rc < 0 {
                 let mut l = Line::new();
@@ -242,8 +271,8 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
         P_SECRET_READ => {
             let mut buf = [0u8; 128];
             let rc = fs_data(sys, s.file, FS_READ, buf.as_mut_ptr(), buf.len());
-            if rc == answer::RETRY {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             let mut l = Line::new();
             l.put(b"[envp] secret=");
@@ -278,8 +307,8 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 }
             }
             let rc = fs(sys, -1, FS_OPEN_CREATE, s.path.as_mut_ptr(), n);
-            if rc == answer::RETRY || rc == answer::IN_PROGRESS {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             if rc >= 0 {
                 let mut z = [0u8; 1];
@@ -294,12 +323,12 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
         P_STATE_OPEN => {
             if s.state_len == 0 {
                 s.phase = P_DONE;
-                return StepReturn::Continue;
+                return false;
             }
             let n = path_of(&mut s.path, s.state.get(..s.state_len).unwrap_or(&[]));
             let rc = fs(sys, -1, FS_OPEN, s.path.as_mut_ptr(), n);
-            if rc == answer::RETRY {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             if rc == answer::NOT_FOUND {
                 s.count = 0;
@@ -318,8 +347,8 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
         P_STATE_READ => {
             let mut buf = [0u8; 32];
             let rc = fs_data(sys, s.file, FS_READ, buf.as_mut_ptr(), buf.len());
-            if rc == answer::RETRY {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             s.count = if rc > 0 {
                 parse(buf.get(..rc as usize).unwrap_or(&[]))
@@ -334,8 +363,8 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
         P_STATE_CREATE => {
             let n = path_of(&mut s.path, s.state.get(..s.state_len).unwrap_or(&[]));
             let rc = fs(sys, -1, FS_OPEN_CREATE, s.path.as_mut_ptr(), n);
-            if rc == answer::RETRY || rc == answer::IN_PROGRESS {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             if rc < 0 {
                 let mut l = Line::new();
@@ -356,16 +385,16 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
             l.int(i64::from(s.count));
             l.put(b"\n");
             let rc = fs_data(sys, s.file, FS_WRITE, l.b.as_mut_ptr(), l.n);
-            if rc == answer::RETRY {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             s.phase = P_STATE_FSYNC;
         }
         P_STATE_FSYNC => {
             let mut z = [0u8; 1];
             let rc = fs(sys, s.file, FS_FSYNC, z.as_mut_ptr(), 0);
-            if rc == answer::RETRY || rc == answer::IN_PROGRESS {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             fs(sys, s.file, FS_CLOSE, z.as_mut_ptr(), 0);
             s.file = -1;
@@ -379,21 +408,20 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
         // once (an update of the mounted Secret, seen by the graph).
         P_DONE => {
             if s.secret_len == 0 {
-                return StepReturn::Continue;
+                return true;
             }
-            s.idle = s.idle.wrapping_add(1);
-            if s.idle >= WATCH_STEPS {
-                s.idle = 0;
+            if dev_millis(sys) >= s.watch_at {
                 s.phase = P_WATCH_OPEN;
             }
         }
         P_WATCH_OPEN => {
             let n = path_of(&mut s.path, s.secret.get(..s.secret_len).unwrap_or(&[]));
             let rc = fs(sys, -1, FS_OPEN, s.path.as_mut_ptr(), n);
-            if rc == answer::RETRY {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             if rc < 0 {
+                s.watch_at = dev_millis(sys).saturating_add(WATCH_MS);
                 s.phase = P_DONE;
             } else {
                 s.file = rc;
@@ -403,15 +431,16 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
         P_WATCH_READ => {
             let mut buf = [0u8; 128];
             let rc = fs_data(sys, s.file, FS_READ, buf.as_mut_ptr(), buf.len());
-            if rc == answer::RETRY {
-                return StepReturn::Continue;
+            if pending(rc) {
+                return false;
             }
             let mut z = [0u8; 1];
             fs(sys, s.file, FS_CLOSE, z.as_mut_ptr(), 0);
             s.file = -1;
+            s.watch_at = dev_millis(sys).saturating_add(WATCH_MS);
             s.phase = P_DONE;
             if rc < 0 {
-                return StepReturn::Continue;
+                return false;
             }
             let got = buf.get(..rc as usize).unwrap_or(&[]);
             let end = got.iter().position(|&c| c == b'\n').unwrap_or(got.len());
@@ -429,5 +458,11 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
         }
         _ => {}
     }
-    StepReturn::Continue
+    false
+}
+
+/// An fs answer that is not one yet: the provider steps this module again
+/// when it has one.
+fn pending(rc: i32) -> bool {
+    rc == answer::RETRY || rc == answer::IN_PROGRESS || rc == answer::BUSY
 }

@@ -26,6 +26,11 @@ const NS_LIST: u32 = abi::registry::storage_namespace::LIST;
 const MAX_KEY: usize = 256;
 const MAX_VALUE: usize = 4096;
 
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod store {
     use super::*;
     include!("../_shared/store.rs");
@@ -153,6 +158,12 @@ struct State {
     last_hb_ms: u64,
     /// The counters' sum at the last heartbeat.
     last_hb_sum: u32,
+    /// Whether this step moved a record in or out: what is left goes in the
+    /// next pass, since bytes left unread do not step the module again.
+    moved: bool,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
     /// This module's refused store reads, said rate-limited (`ReadNag`).
     nag: ReadNag,
 }
@@ -215,6 +226,8 @@ pub unsafe extern "C" fn module_new(
     s.effect_out = dev_channel_port(sys, 1, 1);
     s.issued = [SLOT_FREE; SLOTS];
     s.served = [SLOT_FREE; SLOTS];
+    s.moved = false;
+    s.write_refused = 0;
     set_defaults(s);
     if !params.is_null() && params_len >= 4 {
         parse_tlv(s, params, params_len);
@@ -262,54 +275,135 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         }
         let sys = &*s.syscalls;
         let now = dev_millis(sys);
-        if s.started == 0 {
-            let prefix = if s.side == SIDE_NODE { NODE_OPS } else { ASKS };
-            // The subscription's handle rings when the prefix changes. The
-            // store's "not yet": no subscription was made, and it is asked
-            // again next step (the sweep, `poll_ms`, wakes the relay
-            // meanwhile). A final refusal is said by `store_subscribe`; the
-            // sweep is then all that wakes it.
-            let rc = store_subscribe(sys, prefix, 0);
-            if !not_yet(rc) {
-                s.started = 1;
-                if rc >= 0 {
-                    s.sub = StoreSub::new(rc, prefix);
-                }
+        s.moved = false;
+        let before = mark(s);
+        step_body(s, sys, now);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
+        }
+        if mark(s) != before {
+            s.moved = true;
+        }
+        arm_wake(s, sys, now);
+        StepReturn::Continue
+    }
+}
+
+unsafe fn step_body(s: &mut State, sys: &SyscallTable, now: u64) {
+    if s.started == 0 {
+        let prefix = if s.side == SIDE_NODE { NODE_OPS } else { ASKS };
+        // The subscription's handle rings when the prefix changes. The
+        // store's "not yet": no subscription was made, and it is asked
+        // again when the store can take it (the sweep, `poll_ms`, wakes
+        // the relay meanwhile). A final refusal is said by
+        // `store_subscribe`; the sweep is then all that wakes it.
+        let rc = store_subscribe(sys, prefix, 0);
+        if !not_yet(rc) {
+            s.started = 1;
+            if rc >= 0 {
+                s.sub = StoreSub::new(rc, prefix);
             }
-            s.woken = 1;
         }
-        if store_rang(sys, core::slice::from_mut(&mut s.sub)) > 0 {
-            s.woken = 1;
-        }
-        let swept = now.wrapping_sub(s.last_sweep_ms) >= u64::from(s.poll_ms.max(10));
-        if swept {
-            s.last_sweep_ms = now;
-        }
-        if s.reply_len != 0 && !flush(sys, s.response_out, &mut s.reply, &mut s.reply_len) {
-            return StepReturn::Continue;
-        }
-        if s.effect_len != 0 && !flush(sys, s.effect_out, &mut s.effect, &mut s.effect_len) {
-            return StepReturn::Continue;
-        }
-        let waited = issue(s, sys, now, swept);
-        let waited = serve(s, sys, now, swept) | waited;
-        // A pass whose reads were not all answered (`RETRY`) runs again
-        // next step rather than at the next sweep.
-        s.woken = u8::from(waited);
-        let sum = s
-            .relayed
+        s.woken = 1;
+    }
+    if store_rang(sys, core::slice::from_mut(&mut s.sub)) > 0 {
+        s.woken = 1;
+    }
+    let swept = now.wrapping_sub(s.last_sweep_ms) >= u64::from(s.poll_ms.max(10));
+    if swept {
+        s.last_sweep_ms = now;
+    }
+    if s.reply_len != 0
+        && !flush(
+            sys,
+            s.response_out,
+            &mut s.reply,
+            &mut s.reply_len,
+            &mut s.write_refused,
+        )
+    {
+        return;
+    }
+    if s.effect_len != 0
+        && !flush(
+            sys,
+            s.effect_out,
+            &mut s.effect,
+            &mut s.effect_len,
+            &mut s.write_refused,
+        )
+    {
+        return;
+    }
+    let waited = issue(s, sys, now, swept);
+    let waited = serve(s, sys, now, swept) | waited;
+    // A pass whose reads were not all answered (`RETRY`) runs again
+    // next step rather than at the next sweep.
+    s.woken = u8::from(waited);
+    let sum = s
+        .relayed
+        .wrapping_add(s.answered)
+        .wrapping_add(s.given_up)
+        .wrapping_add(s.dropped)
+        .wrapping_add(s.served_n);
+    let since = now.wrapping_sub(s.last_hb_ms);
+    if since >= HB_MS || (sum != s.last_hb_sum && since >= HB_CHANGED_MS) {
+        s.last_hb_ms = now;
+        s.last_hb_sum = sum;
+        heartbeat(s, sys);
+    }
+}
+
+/// What a step that moved the relay on changes: every slot's phase, the
+/// records held or owed, the counters. A step that changed none of it is
+/// waiting on the store, an input or a drain.
+fn mark(s: &State) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |v: u64| h = (h ^ v).wrapping_mul(0x0100_0000_01b3);
+    for x in s.issued.iter().chain(s.served.iter()) {
+        mix(u64::from(x.phase));
+    }
+    mix(u64::from(s.reply_len));
+    mix(u64::from(s.effect_len));
+    mix(u64::from(s.held_len));
+    mix(u64::from(
+        s.relayed
             .wrapping_add(s.answered)
             .wrapping_add(s.given_up)
             .wrapping_add(s.dropped)
-            .wrapping_add(s.served_n);
-        let since = now.wrapping_sub(s.last_hb_ms);
-        if since >= HB_MS || (sum != s.last_hb_sum && since >= HB_CHANGED_MS) {
-            s.last_hb_ms = now;
-            s.last_hb_sum = sum;
-            heartbeat(s, sys);
-        }
-        StepReturn::Continue
+            .wrapping_add(s.served_n),
+    ));
+    h
+}
+
+/// Arm the next step. The sweep is due while an issued request waits for
+/// its answer (written under a key this relay does not watch) or while no
+/// subscription wakes the relay; the heartbeat within `HB_CHANGED_MS` of a
+/// change, and every `HB_MS` while telemetry is collected; the next pass
+/// when this one moved the relay on. A change under the watched prefix, a
+/// record arriving, a full output draining and the store answering step the
+/// module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, now: u64) {
+    let mut wake = Wake::new(now);
+    let awaiting = s.issued.iter().any(|x| x.phase == PHASE_WAIT);
+    if awaiting || s.sub.h < 0 {
+        wake.at(s.last_sweep_ms.saturating_add(u64::from(s.poll_ms.max(10))));
     }
+    let sum = s
+        .relayed
+        .wrapping_add(s.answered)
+        .wrapping_add(s.given_up)
+        .wrapping_add(s.dropped)
+        .wrapping_add(s.served_n);
+    if sum != s.last_hb_sum {
+        wake.at(s.last_hb_ms.saturating_add(HB_CHANGED_MS));
+    } else if dev_telemetry_enabled(sys) {
+        wake.at(s.last_hb_ms.saturating_add(HB_MS));
+    }
+    if s.moved {
+        wake.again();
+    }
+    wake.arm(sys);
 }
 
 /// `[volume_relay] hb relayed=… answered=… given_up=… dropped=… served=…`
@@ -346,14 +440,27 @@ unsafe fn heartbeat(s: &State, sys: &SyscallTable) {
     dev_log(sys, 3, m.as_ptr(), n);
 }
 
-unsafe fn flush(sys: &SyscallTable, chan: i32, buf: &mut [u8; REC], len: &mut u16) -> bool {
+/// Place the record `buf[..len]` on `chan`: true when nothing is left owed.
+/// A record the channel can never carry is recorded in `refused`, which
+/// fails the step.
+unsafe fn flush(
+    sys: &SyscallTable,
+    chan: i32,
+    buf: &mut [u8; REC],
+    len: &mut u16,
+    refused: &mut i32,
+) -> bool {
     if chan < 0 {
         *len = 0;
         return true;
     }
-    if (sys.channel_write)(chan, buf.as_ptr(), *len as usize) > 0 {
+    let rc = (sys.channel_write)(chan, buf.as_ptr(), *len as usize);
+    if rc > 0 {
         *len = 0;
         return true;
+    }
+    if rc < 0 && rc != answer::RETRY && *refused == 0 {
+        *refused = rc;
     }
     false
 }
@@ -417,6 +524,7 @@ unsafe fn issue(s: &mut State, sys: &SyscallTable, now: u64, swept: bool) -> boo
             take(sys, s.request_in, &mut s.rec, &mut s.dropped)
         };
         if let Some(n) = got {
+            s.moved = true;
             let rec = &s.rec[..n];
             if rl_carries(&s.ops, rl_i64(rec, 2)) && !start_issue(s, &store, i, n, now) {
                 s.held[..n].copy_from_slice(&s.rec[..n]);
@@ -489,7 +597,13 @@ unsafe fn issue(s: &mut State, sys: &SyscallTable, now: u64, swept: bool) -> boo
         }
     }
     if s.reply_len != 0 {
-        flush(sys, s.response_out, &mut s.reply, &mut s.reply_len);
+        flush(
+            sys,
+            s.response_out,
+            &mut s.reply,
+            &mut s.reply_len,
+            &mut s.write_refused,
+        );
     }
     store.waiting()
 }
@@ -604,6 +718,7 @@ unsafe fn serve(s: &mut State, sys: &SyscallTable, now: u64, swept: bool) -> boo
     // Outcomes from the effectors: a served request's (by its id) is
     // written back; the chains' own pass by.
     while let Some(n) = take(sys, s.answer_in, &mut s.rec, &mut s.dropped) {
+        s.moved = true;
         let cid = rl_i64(&s.rec[..n], 1);
         let Some(i) = s
             .served
@@ -707,7 +822,13 @@ unsafe fn serve(s: &mut State, sys: &SyscallTable, now: u64, swept: bool) -> boo
         };
         x.phase = PHASE_SENT;
         s.effect_len = el as u16;
-        flush(sys, s.effect_out, &mut s.effect, &mut s.effect_len);
+        flush(
+            sys,
+            s.effect_out,
+            &mut s.effect,
+            &mut s.effect_len,
+            &mut s.write_refused,
+        );
     }
     // A page or a value not answered yet: the requests past it are found
     // on the next pass.

@@ -85,6 +85,9 @@ store_put "/authn-keys/sa" "$(cat "$D/keyframe.hex")"
 rbac_clusterrole "$STORE/store.log" admin "*" "*"
 rbac_crb "$STORE/store.log" admins admin ServiceAccount admin default
 put_text "/namespaces/default" '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"default"}}'
+# node-1 says nothing of volumes (no `nanocloud.io/volumes`): its plane
+# composes no volume chain, so its Pods are given no volume to wait for
+# (_shared/podvol.rs).
 put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"conditions":[{"type":"Ready","status":"True"}]}}'
 FLXA="$(python3 "$ROOT/scripts/support/flxa.py" churn_probe:1=0)"
 put_text "/graphs.nanocloud.io/probe" "{\"apiVersion\":\"nanocloud.io/v1\",\"kind\":\"Graph\",\"metadata\":{\"name\":\"probe\"},\"spec\":{\"flxa\":\"$FLXA\"}}"
@@ -127,6 +130,8 @@ edges = "".join(f"  - from: {a}\n    to: {b}\n" for a, b in pairs
 # is scheduled after that.
 wk = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-worker.yaml").read()
 lease = wk[wk.index("  - name: nl_self\n"):wk.index("\nwiring:")]
+# Its labels: what nanocloud-graph.sh says of a Linux host running this
+# graph — no `nanocloud.io/volumes`, as the graph composes no volume chain.
 facts = f'"kubernetes.io/arch":"arm64","kubernetes.io/os":"linux","kubernetes.io/hostname":"{node}"'
 for k, v in (("__NODE_NAME__", node), ("__NODE_FACTS__", facts),
              ("__NODE_ADDRESS__", "127.0.0.1"),
@@ -235,11 +240,36 @@ except Exception: print(0)' 2>/dev/null)"
 done
 echo "   Running Pods of deployment/probes, each with a uid: ${running:-0} of 2"
 [ "${running:-0}" -ge 2 ] || { printf '%s\n' "${r#*|}" | head -c 600; echo; fail "the Deployment's Pods did not all reach Running"; }
+# rs_of <app> [<variant>]: "<status>|<ReplicaSet>", the one ReplicaSet
+# labelled app=<app> (a Deployment's, named `<deployment>-<pod-template-hash>`)
+# — with a variant, the one whose template is that variant's (bigdep): a
+# rollout holds the old template's beside the new one's.
+rs_of() {
+  local l
+  l="$(api GET "/apis/apps/v1/namespaces/default/replicasets?labelSelector=app%3D$1")"
+  printf '%s|' "${l%%|*}"
+  printf '%s' "${l#*|}" | python3 -c '
+import json, sys
+v = sys.argv[1]
+def of(r):
+    try:
+        return r["spec"]["template"]["spec"]["containers"][0]["env"][47]["value"].startswith("value-" + v)
+    except (KeyError, IndexError, TypeError):
+        return False
+try:
+    items = json.load(sys.stdin).get("items", [])
+except ValueError:
+    items = []
+if v:
+    items = [r for r in items if of(r)]
+print(json.dumps(items[0]) if len(items) == 1 else json.dumps({"metadata": {"name": "", "count": len(items)}}))
+' "${2:-}"
+}
 # The chain of controller references kubectl follows (describe, rollout):
 # Deployment uid -> its ReplicaSet's controller ref; ReplicaSet uid -> each
 # Pod's. Every object parses as JSON.
 DJ="$(api GET /apis/apps/v1/namespaces/default/deployments/probes)"
-RJ="$(api GET /apis/apps/v1/namespaces/default/replicasets/probes)"
+RJ="$(rs_of probes)"
 PJ="$(api GET '/api/v1/namespaces/default/pods?labelSelector=app%3Dprobes')"
 python3 - "${DJ#*|}" "${RJ#*|}" "${PJ#*|}" <<'PY' || fail "the Deployment's controller references are not a chain"
 import json, sys
@@ -292,7 +322,7 @@ PYB
 bigwait() { # bigwait <variant>: 2 Running Pods on that template, labelled, hashed as their ReplicaSet
   local ok=""
   for _ in $(seq 120); do
-    RJ="$(api GET /apis/apps/v1/namespaces/default/replicasets/bigweb)"
+    RJ="$(rs_of bigweb "$1")"
     PJ="$(api GET '/api/v1/namespaces/default/pods?labelSelector=app%3Dbigweb')"
     if python3 - "$1" "${RJ#*|}" "${PJ#*|}" <<'PYW' 2>/dev/null; then ok=1; break; fi
 import json, sys
@@ -313,7 +343,7 @@ r="$(api POST /apis/apps/v1/namespaces/default/deployments "$(bigdep v1)")"
 case "$r" in 20[01]\|*) echo "   POST deployments/bigweb ($(bigdep v1 | wc -c) bytes) -> ${r%%|*}" ;; *) fail "POST bigweb: ${r:0:200}" ;; esac
 bigwait v1 || { printf '%s\n' "${PJ#*|}" | head -c 600; echo; fail "the large Deployment's Pods did not all reach Running, labelled and hashed"; }
 H1="$(printf '%s' "${RJ#*|}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["labels"]["pod-template-hash"])')"
-echo "   replicaset bigweb (hash $H1): 2 Pods Running, the whole template, labelled app=bigweb,tier=backend + hash"
+echo "   replicaset bigweb-$H1: 2 Pods Running, the whole template, labelled app=bigweb,tier=backend + hash"
 r="$(api PUT /apis/apps/v1/namespaces/default/deployments/bigweb "$(bigdep v2)")"
 case "$r" in 200\|*) echo "   PUT deployments/bigweb (template v2) -> 200" ;; *) fail "PUT bigweb: ${r:0:200}" ;; esac
 bigwait v2 || { printf '%s\n' "${PJ#*|}" | head -c 600; echo; fail "the large Deployment did not roll to its new template"; }

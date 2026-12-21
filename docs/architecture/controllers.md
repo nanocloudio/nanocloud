@@ -266,6 +266,11 @@ A Pod is placed only on a node that offers its runtime. A graph-backed Pod
 that runs containers ([runtimes.md](runtimes.md)). A bare-metal node, labelled
 `kubernetes.io/os=fluxor`, runs none.
 
+A Pod that needs volumes is placed only on a node that makes them, one
+labelled `nanocloud.io/volumes: "true"` ([node.md](node.md)). Elsewhere it
+fails with `node(s) make no volumes`, a reason no preemption is tried for.
+The rule is `_shared/podvol.rs`, which `pod_resolve` applies too.
+
 The taint manager (`te_`) reads each bound Pod with what its node's NoExecute
 taints do to it. An intolerant Pod is evicted at once; one that tolerates a
 taint for `tolerationSeconds` gets a moment at `/taint-evict/<ns>/<pod>` and

@@ -18,6 +18,9 @@
 //   spec    a Pod's tomb gone -> DELETE_FAMILY /~node/<node>/pod-specs/<uid>:
 //           the uid's record and every <uid>~… of its other containers
 //           (store_effect: one listing of the uid's prefix)
+//   tokq,   then its ServiceAccount tokens' requests and answers ->
+//   tokr    DELETE_FAMILY /token-req/<uid>, /token-resp/<uid>: every
+//           <uid>~<volume>… pod_resolve asked the mint for
 //
 // A Pod's node spec (pod_specs.plan) says `desired=deleted` while its tomb
 // lives — rewritten from the tomb's index, so a node catching up still reads
@@ -68,6 +71,9 @@ plan nanocloud.tomb {
     cid: int = 1;
     op: int = 2;
     key: string = 3;
+    c_key: string = 30;
+    c_uid: string = 31;
+    c_node: string = 32;
   }
   enum NOOP = 0;
   enum DELETE = 4;
@@ -93,9 +99,18 @@ plan nanocloud.tomb {
   decision spec(g: tb.Gone) -> tb.Del {
     when has(g.c_key) && g.c_key.startsWith("pods/") && has(g.c_uid) && g.c_uid != ""
          && has(g.c_node) && g.c_node != "" ->
-      tb.Del { cid: g.cid, op: DELETE_FAMILY, key: g.c_node + "/pod-specs/" + g.c_uid };
+      tb.Del { cid: g.cid, op: DELETE_FAMILY, key: g.c_node + "/pod-specs/" + g.c_uid,
+               c_key: g.c_key, c_uid: g.c_uid, c_node: g.c_node };
     default ->
-      tb.Del { cid: g.cid, op: NOOP, key: "" };
+      tb.Del { cid: g.cid, op: NOOP, key: "", c_key: "", c_uid: "", c_node: "" };
+  }
+  // ...then its tokens, by uid (the writer's key_prefix the collection).
+  decision tok(g: tb.Gone) -> tb.Del {
+    when has(g.c_key) && g.c_key.startsWith("pods/") && has(g.c_uid) && g.c_uid != "" ->
+      tb.Del { cid: g.cid, op: DELETE_FAMILY, key: g.c_uid,
+               c_key: g.c_key, c_uid: g.c_uid, c_node: "" };
+    default ->
+      tb.Del { cid: g.cid, op: NOOP, key: "", c_key: "", c_uid: "", c_node: "" };
   }
 
   transformation pass(r: tb.Rec) -> tb.Rec {
@@ -111,8 +126,10 @@ plan nanocloud.tomb {
   pipeline ex(r: tb.Rec) -> tb.Act { call x = pass(r); call y = expire(x); return y; }
   pipeline ex_any(r: tb.At) -> tb.Drop { call x = pass_at(r); call y = expire_any(x); return y; }
   pipeline spec_p(g: tb.Gone) -> tb.Del { call x = pass_gone(g); call y = spec(x); return y; }
+  pipeline tok_p(g: tb.Gone) -> tb.Del { call x = pass_gone(g); call y = tok(x); return y; }
   entry ex = ex;
   entry ex_any = ex_any;
   entry spec_p = spec_p;
+  entry tok_p = tok_p;
   provenance revision "tomb-at-moment" toolchain "chronicle-authoring";
 }

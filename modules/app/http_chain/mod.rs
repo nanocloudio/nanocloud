@@ -35,6 +35,11 @@ pub mod http_chain {
     include!("../_shared/http_chain.rs");
 }
 pub use http_chain::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 const PORT_INPUT: u8 = 0;
 const PORT_OUTPUT: u8 = 1;
@@ -64,6 +69,9 @@ const STAGED_TTL_MS: u64 = 300_000;
 /// of asks. Asked less often, it is taken later (measured), so it is asked
 /// every step.
 const SLOW_STAGE_MS: u64 = 2_000;
+/// A release the store has not decided is asked again no sooner than this:
+/// a pending write asked every step floods the store with asks.
+const RELEASE_REASK_MS: u64 = 100;
 
 // storage.object, for staging (`_shared/store.rs` takes its opcodes from
 // whoever mounts it).
@@ -91,6 +99,15 @@ struct State {
     inline_max: u32,
     prefix: [u8; MAX_PREFIX],
     prefix_len: u8,
+    /// `release_prefix`: `<release_prefix><cid>` is deleted when an exchange
+    /// the chain took ends before its last reply envelope. Empty: nothing is.
+    release: [u8; MAX_PREFIX],
+    release_len: u8,
+    /// The release being asked: its cid (0: none), and when it was last
+    /// asked.
+    rel_cid: u32,
+    rel_asked_ms: u64,
+    released: u32,
 
     /// The body being staged: its slot, the step (0 the body, 1 its
     /// expiry) and its digest.
@@ -108,6 +125,10 @@ struct State {
     /// Exchanges answered 503 because the chain had not answered in time
     /// ([`HC_ANSWER_MS`]).
     late: u32,
+    /// The answer a write was refused with that no drain can change (a
+    /// record larger than the ring); 0 while none was. The step fails with
+    /// it.
+    refused: i32,
 
     desk: HcDesk<SLOTS>,
     buf: [u8; HC_ENV_MAX],
@@ -141,6 +162,17 @@ mod params_def {
                 } else {
                     s.prefix_len = len as u8;
                     if len > 0 { core::ptr::copy_nonoverlapping(d, s.prefix.as_mut_ptr(), len); }
+                }
+            };
+        // `<release_prefix><cid>` is deleted when an exchange the chain took
+        // ends before its last reply envelope; empty releases nothing.
+        4, release_prefix, str, 0
+            => |s, d, len| {
+                if len > MAX_PREFIX {
+                    s.bad_param = 1;
+                } else {
+                    s.release_len = len as u8;
+                    if len > 0 { core::ptr::copy_nonoverlapping(d, s.release.as_mut_ptr(), len); }
                 }
             };
     }
@@ -195,6 +227,10 @@ pub unsafe extern "C" fn module_new(
     s.resolved = 0;
     s.bad_param = 0;
     s.prefix_len = 0;
+    s.release_len = 0;
+    s.rel_cid = 0;
+    s.rel_asked_ms = 0;
+    s.released = 0;
     s.stage_at = -1;
     s.stage_step = 0;
     s.stage_deadline = 0;
@@ -202,12 +238,13 @@ pub unsafe extern "C" fn module_new(
     s.stage_asks = 0;
     s.staged = 0;
     s.late = 0;
+    s.refused = 0;
     params_def::set_defaults(s);
     params_def::parse_tlv(s, params, params_len);
     let sys = &*s.syscalls;
     let max_body = u64::from(s.max_body_kib) * 1024;
     if s.bad_param != 0 || max_body == 0 || max_body > u64::from(ARENA) {
-        let m = b"[http_chain] FAULT: body_ref_prefix past 48 bytes, or max_body_kib 0 or past the arena";
+        let m = b"[http_chain] FAULT: body_ref_prefix or release_prefix past 48 bytes, or max_body_kib 0 or past the arena";
         dev_log(sys, 1, m.as_ptr(), m.len());
         return -3;
     }
@@ -242,69 +279,117 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             s.resolved = 1;
         }
         if s.request_in < 0 || s.response_out < 0 || s.record_out < 0 {
-            return StepReturn::Continue;
+            // Without the server's requests or somewhere to answer them
+            // nothing can be asked.
+            return StepReturn::Done;
         }
-        let late = s.desk.tick(&mut Arena(sys), dev_millis(sys));
+        let now = dev_millis(sys);
+        let late = s.desk.tick(&mut Arena(sys), now);
         if late > 0 {
             s.late = s.late.wrapping_add(late);
             let m = b"[http_chain] the chain did not answer in time - 503 ServiceUnavailable, Retry-After";
             dev_log(sys, 2, m.as_ptr(), m.len());
         }
-        to_server(s, sys);
-        from_server(s, sys);
-        stage(s, sys);
-        to_chain(s, sys);
-        from_chain(s, sys);
-        to_server(s, sys);
+        let mut worked = late > 0;
+        worked |= to_server(s, sys);
+        worked |= from_server(s, sys);
+        worked |= stage(s, sys);
+        release(s, sys);
+        worked |= to_chain(s, sys);
+        worked |= from_chain(s, sys);
+        worked |= to_server(s, sys);
+        if s.refused != 0 {
+            return StepReturn::error(s.refused);
+        }
+        arm_wake(s, sys, now, worked);
         StepReturn::Continue
     }
 }
 
+/// Arm the next step: the next pass when this one moved a record or a
+/// staging (what follows may already be waiting, and bytes left unread wake
+/// nothing), else the earliest of the late answer owed an exchange and the
+/// re-ask of a pending release. Records arriving, a full channel draining
+/// and the store deciding a write step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, now: u64, worked: bool) {
+    let mut wake = Wake::new(now);
+    if worked {
+        wake.again();
+    }
+    if let Some(at) = s.desk.answer_due() {
+        wake.at(at);
+    }
+    if s.rel_cid != 0 && s.rel_asked_ms != 0 {
+        wake.at(s.rel_asked_ms.saturating_add(RELEASE_REASK_MS));
+    } else if s.release_len != 0 && s.desk.next_gone().is_some() {
+        wake.again();
+    }
+    wake.arm(sys);
+}
+
+/// Whether a write's answer placed the record; a refusal no drain can change
+/// is latched in `refused`.
+fn placed(s: &mut State, rc: i32) -> bool {
+    if rc < 0 && rc != answer::RETRY && s.refused == 0 {
+        s.refused = rc;
+    }
+    rc > 0
+}
+
 /// Place what the desk owes the server, in turn, until the channel is full.
-unsafe fn to_server(s: &mut State, sys: &SyscallTable) {
+/// True when it placed a record.
+unsafe fn to_server(s: &mut State, sys: &SyscallTable) -> bool {
+    let mut wrote = false;
     for _ in 0..PER_STEP {
         let Some((what, n)) = s.desk.next_out(&mut s.out) else {
-            return;
+            break;
         };
-        if (sys.channel_write)(s.response_out, s.out.as_ptr(), n) <= 0 {
-            return;
+        let rc = (sys.channel_write)(s.response_out, s.out.as_ptr(), n);
+        if !placed(s, rc) {
+            break;
         }
         s.desk.out_sent(&mut Arena(sys), what);
+        wrote = true;
     }
+    wrote
 }
 
 /// Take the server's request records: requests, their bodies, credit and
-/// aborts.
-unsafe fn from_server(s: &mut State, sys: &SyscallTable) {
+/// aborts. True when it read a record.
+unsafe fn from_server(s: &mut State, sys: &SyscallTable) -> bool {
+    let mut read = false;
     for _ in 0..PER_STEP {
         if !s.desk.can_take() {
-            return;
+            break;
         }
         let poll = (sys.channel_poll)(s.request_in, POLL_IN);
         if poll <= 0 || ((poll as u32) & POLL_IN) == 0 {
-            return;
+            break;
         }
         let n = (sys.channel_read)(s.request_in, s.buf.as_mut_ptr(), HC_ENV_MAX);
         if n <= 0 {
-            return;
+            break;
         }
         let rec = core::slice::from_raw_parts(s.buf.as_ptr(), n as usize);
         s.desk.take_request(&mut Arena(sys), rec);
+        read = true;
     }
+    read
 }
 
 /// Stage the next body past the inline bound: the body at
 /// `<prefix>sha256/<hex>` (content-addressed, so the same body is the same
 /// key), then its expiry at `<prefix>at/<hex>`, which the store's `ttl` chain
 /// collects whether or not a request ever consumed it. A write the store has
-/// not decided is asked again on the next step.
-unsafe fn stage(s: &mut State, sys: &SyscallTable) {
+/// not decided is asked again when the store steps this module. True when
+/// a write was decided or the staging was dropped: the next one is owed.
+unsafe fn stage(s: &mut State, sys: &SyscallTable) -> bool {
     if s.stage_at < 0 {
         let Some((at, cid)) = s.desk.next_stage() else {
-            return;
+            return false;
         };
         let Some(body) = s.desk.stage_body(at, cid) else {
-            return;
+            return false;
         };
         s.stage_hex = hc_hex(&sha256(body));
         s.stage_at = at as i32;
@@ -340,7 +425,7 @@ unsafe fn stage(s: &mut State, sys: &SyscallTable) {
             // Aborted (or answered late) while it waited for the store:
             // nothing is owed.
             s.stage_at = -1;
-            return;
+            return true;
         };
         put_value(&store, &key[..kl], body)
     } else {
@@ -356,7 +441,7 @@ unsafe fn stage(s: &mut State, sys: &SyscallTable) {
     };
     s.stage_asks = s.stage_asks.wrapping_add(1);
     match answer {
-        WriteAnswer::Pending => {}
+        WriteAnswer::Pending => return false,
         WriteAnswer::Decided(0) if s.stage_step == 0 => s.stage_step = 1,
         WriteAnswer::Decided(0) => {
             let hex = s.stage_hex;
@@ -390,6 +475,56 @@ unsafe fn stage(s: &mut State, sys: &SyscallTable) {
             s.stage_at = -1;
         }
     }
+    true
+}
+
+/// Release what the chain holds for an exchange that ended before its last
+/// reply envelope: `<release_prefix><cid>` deleted, oldest first, one at a
+/// time. A delete the store has not decided is asked again
+/// [`RELEASE_REASK_MS`] later; any answer it decides (nothing there is
+/// one) ends the release.
+unsafe fn release(s: &mut State, sys: &SyscallTable) {
+    if s.release_len == 0 {
+        // Nothing to release: what the desk owes is let go.
+        while s.desk.next_gone().is_some() {
+            s.desk.gone_done();
+        }
+        return;
+    }
+    if s.rel_cid == 0 {
+        let Some(cid) = s.desk.next_gone() else {
+            return;
+        };
+        s.rel_cid = cid;
+        s.rel_asked_ms = 0;
+    }
+    let now = dev_millis(sys);
+    if s.rel_asked_ms != 0 && now.saturating_sub(s.rel_asked_ms) < RELEASE_REASK_MS {
+        return;
+    }
+    let mut key = [0u8; MAX_PREFIX + 20];
+    let pl = s.release_len as usize;
+    let mut kl = 0usize;
+    for (d, &c) in key.iter_mut().zip(s.release.iter().take(pl)) {
+        *d = c;
+        kl += 1;
+    }
+    let mut digits = [0u8; 20];
+    let dl = dec_u64(u64::from(s.rel_cid), &mut digits);
+    for (d, &c) in key.iter_mut().skip(kl).zip(digits.iter().take(dl)) {
+        *d = c;
+    }
+    kl += dl;
+    let store = Store::plain(sys, &s.nag);
+    s.rel_asked_ms = now.max(1);
+    match delete_value(&store, key.get(..kl).unwrap_or(&[])) {
+        WriteAnswer::Pending => {}
+        WriteAnswer::Decided(_) => {
+            s.desk.gone_done();
+            s.rel_cid = 0;
+            s.released = s.released.wrapping_add(1);
+        }
+    }
 }
 
 /// `v` in decimal into `out`; its length.
@@ -411,33 +546,41 @@ fn dec_u64(mut v: u64, out: &mut [u8; 20]) -> usize {
 }
 
 /// Hand the chain each whole request, oldest first, until its edge is full.
-unsafe fn to_chain(s: &mut State, sys: &SyscallTable) {
+/// True when it placed one.
+unsafe fn to_chain(s: &mut State, sys: &SyscallTable) -> bool {
+    let mut wrote = false;
     for _ in 0..PER_STEP {
         let Some((at, n)) = s.desk.next_envelope(&mut s.out) else {
-            return;
+            break;
         };
-        if (sys.channel_write)(s.record_out, s.out.as_ptr(), n) <= 0 {
-            return;
+        let rc = (sys.channel_write)(s.record_out, s.out.as_ptr(), n);
+        if !placed(s, rc) {
+            break;
         }
         s.desk.envelope_sent(&mut Arena(sys), at);
+        wrote = true;
     }
+    wrote
 }
 
-/// Take the chain's reply envelopes.
-unsafe fn from_chain(s: &mut State, sys: &SyscallTable) {
+/// Take the chain's reply envelopes. True when it read one.
+unsafe fn from_chain(s: &mut State, sys: &SyscallTable) -> bool {
     if s.reply_in < 0 {
-        return;
+        return false;
     }
+    let mut read = false;
     for _ in 0..PER_STEP {
         let poll = (sys.channel_poll)(s.reply_in, POLL_IN);
         if poll <= 0 || ((poll as u32) & POLL_IN) == 0 {
-            return;
+            break;
         }
         let n = (sys.channel_read)(s.reply_in, s.buf.as_mut_ptr(), HC_ENV_MAX);
         if n <= 0 {
-            return;
+            break;
         }
         let env = core::slice::from_raw_parts(s.buf.as_ptr(), n as usize);
         s.desk.take_reply(&mut Arena(sys), env);
+        read = true;
     }
+    read
 }

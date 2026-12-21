@@ -9,12 +9,16 @@ hardware_targets = ["bcm2712", "linux"]
 # The module a workload's owner-key E2E runs (scripts/workload-owner-key-e2e.sh)
 # beside a `key_vault` with `seal: owner`. That vault answers every labelled
 # op RETRY until its owner's key arrives on `seal_in`, the lane the node
-# agent writes once the workload is created. Each step this asks the vault
-# for a labelled HMAC key (OPEN_OR_GENERATE) and logs, once each:
+# agent writes once the workload is created. It asks the vault for a
+# labelled HMAC key (OPEN_OR_GENERATE), again each time the vault steps it
+# after a RETRY, and logs, once each:
 #
 #   [okp] waiting            the vault answered RETRY (no owner's key yet)
-#   [okp] ready steps=<n>    the key opened, at step n, and a tag made with it
+#   [okp] ready asks=<n>     the key opened, at the n-th ask, and a tag made
+#                            with it
 #   [okp] error=<answer>      any other answer (then it asks no more)
+#
+# Either answer ends the probe (`Done`); the vault runs on.
 timer_class = "agnostic"
 
 [[resources]]

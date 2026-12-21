@@ -53,3 +53,9 @@ regex = "\\[stp\\] .* seeded=1 pods=3 err=0"
 [[pass]]
 source = "telemetry.monitor_udp"
 regex = "\\[store\\] .* push=[1-9][0-9]* blk=0 lost=0"
+
+# A module the kernel faulted (a stranded one among them: waiting with
+# nothing armed to wake it) fails the run.
+[[fail]]
+source = "telemetry.monitor_udp"
+regex = "MON_FAULT|stranded"

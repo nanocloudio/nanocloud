@@ -22,6 +22,11 @@ use fluxor_abi as abi;
 
 use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod exchange_call {
     use super::*;
     include!("../_shared/exchange_call.rs");
@@ -377,6 +382,16 @@ struct State {
     reply: [u8; REC],
     reply_len: u16,
     dropped: u32,
+    /// When the device key is asked for again after the vault refused it
+    /// (0: not refused), and whether the refusal was said.
+    key_retry_at: u64,
+    key_said: bool,
+    /// Whether this step moved a record in or out: what is left goes in the
+    /// next pass, since bytes left unread do not step the module again.
+    moved: bool,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
 }
 
 mod params_def {
@@ -917,6 +932,10 @@ pub unsafe extern "C" fn module_new(
     s.inst = [NO_INST; MAX_INST];
     s.verify_hostname_len = 0;
     s.verify_hostname_refused = false;
+    s.key_retry_at = 0;
+    s.key_said = false;
+    s.moved = false;
+    s.write_refused = 0;
     params_def::set_defaults(s);
     params_def::parse_tlv(s, params, params_len);
     parse_credentials(s, params, params_len);
@@ -943,34 +962,107 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
-        if s.resolved == 0 {
-            s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
-            s.request_out = dev_channel_port(sys, PORT_OUTPUT, 1);
-            s.resolved = 1;
+        s.moved = false;
+        let before = mark(s);
+        step_body(s, sys);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
-        if s.configured == 0 {
-            configure(s, sys);
+        if mark(s) != before {
+            s.moved = true;
         }
-        if s.configured != 1 || s.request_in < 0 || s.response_out < 0 {
-            return StepReturn::Continue;
-        }
-        drain_lanes(s, sys);
-        if s.reply_len != 0 {
-            flush_reply(s, sys);
-            return StepReturn::Continue;
-        }
-        if s.busy != 0 {
-            pump(s, sys);
-            return StepReturn::Continue;
-        }
-        admit(s, sys);
+        arm_wake(s, sys);
         StepReturn::Continue
     }
+}
+
+unsafe fn step_body(s: &mut State, sys: &SyscallTable) {
+    if s.resolved == 0 {
+        s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
+        s.request_out = dev_channel_port(sys, PORT_OUTPUT, 1);
+        s.resolved = 1;
+    }
+    if s.configured == 0 {
+        configure(s, sys);
+    }
+    if s.configured != 1 || s.request_in < 0 || s.response_out < 0 {
+        return;
+    }
+    drain_lanes(s, sys);
+    if s.reply_len != 0 {
+        flush_reply(s, sys);
+        return;
+    }
+    if s.busy != 0 {
+        pump(s, sys);
+        return;
+    }
+    admit(s, sys);
+}
+
+/// What a step that moved the effect on changes: whether one runs and what
+/// it waits on, the files' reading, the CREATE's retry, the reply owed.
+fn mark(s: &State) -> (u8, u8, u8, u8, u32, bool, u16) {
+    (
+        s.configured,
+        s.busy,
+        s.wait,
+        s.rd_stage,
+        s.cap_filled,
+        s.c_destroyed,
+        s.reply_len,
+    )
+}
+
+/// Arm the next step: the device key asked for again after a refusal, the
+/// effect in flight given up at its timeout, and the next pass when this
+/// one moved a record or the effect. A request, a volume graph's lane, an
+/// answer arriving, a full output draining and a provider (vault, file
+/// system, workload, volume) answering step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable) {
+    let mut wake = Wake::new(dev_millis(sys));
+    if s.configured == 0 && s.key_retry_at != 0 {
+        wake.at(s.key_retry_at);
+    }
+    if s.configured == 1 && s.busy != 0 {
+        // Given up once strictly past the timeout (`pump`).
+        wake.at(s
+            .started
+            .saturating_add(u64::from(s.timeout_ms))
+            .saturating_add(1));
+    }
+    if s.moved {
+        wake.again();
+    }
+    wake.arm(sys);
+}
+
+/// Write one record to `chan`: true when it went out. A record the channel
+/// can never carry is recorded in `write_refused`, which fails the step.
+unsafe fn put_record(
+    s: &mut State,
+    sys: &SyscallTable,
+    chan: i32,
+    rec: *const u8,
+    len: usize,
+) -> bool {
+    let rc = (sys.channel_write)(chan, rec, len);
+    if rc > 0 {
+        s.moved = true;
+        return true;
+    }
+    if rc < 0 && rc != abi::kernel_abi::answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    false
 }
 
 unsafe fn log(sys: &SyscallTable, level: u8, m: &[u8]) {
     dev_log(sys, level, m.as_ptr(), m.len());
 }
+
+/// How long after the vault refused the device key it is asked again.
+const KEY_RETRY_MS: u64 = 1000;
 
 /// Open the device key (generated in the vault on first open, persisted)
 /// and say its public half, which enrolment binds; check the params.
@@ -994,11 +1086,30 @@ unsafe fn configure(s: &mut State, sys: &SyscallTable) {
         s.configured = 2;
         return;
     }
-    let label = &s.key_label[..s.key_label_len as usize];
-    if !s.device_key.open(sys, suite, label) {
-        // No durable vault yet: asked again next step.
+    let now = dev_millis(sys);
+    if now < s.key_retry_at {
         return;
     }
+    let label = &s.key_label[..s.key_label_len as usize];
+    let rc = s.device_key.open_status(sys, suite, label);
+    if rc == answer::RETRY {
+        // No durable vault yet: the vault steps the module when it can
+        // answer, and the same open is asked again.
+        return;
+    }
+    if rc != 0 {
+        if !s.key_said {
+            s.key_said = true;
+            log(
+                sys,
+                1,
+                b"[volume_host] the vault refused the device key; asking again",
+            );
+        }
+        s.key_retry_at = now.saturating_add(KEY_RETRY_MS);
+        return;
+    }
+    s.key_retry_at = 0;
     let public = s.device_key.public_key();
     if !s.attach.configure(
         &s.issuer[..s.issuer_len as usize],
@@ -1020,6 +1131,7 @@ unsafe fn configure(s: &mut State, sys: &SyscallTable) {
 /// Take what every live instance's lanes carry: the latest recipient and
 /// status.
 unsafe fn drain_lanes(s: &mut State, sys: &SyscallTable) {
+    let mut moved = false;
     for i in 0..MAX_INST {
         let inst = &mut s.inst[i];
         if !inst.used {
@@ -1036,6 +1148,7 @@ unsafe fn drain_lanes(s: &mut State, sys: &SyscallTable) {
                 if n != sk::RECIPIENT_LEN as i32 {
                     break;
                 }
+                moved = true;
                 if sk::recipient_public(&buf).is_some() {
                     inst.recipient = buf;
                     inst.has_recipient = true;
@@ -1053,12 +1166,16 @@ unsafe fn drain_lanes(s: &mut State, sys: &SyscallTable) {
                 if n != STATUS_LEN as i32 {
                     break;
                 }
+                moved = true;
                 if &buf[..4] == b"FXST" {
                     inst.status = buf;
                     inst.has_status = true;
                 }
             }
         }
+    }
+    if moved {
+        s.moved = true;
     }
 }
 
@@ -1084,6 +1201,7 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
         return;
     };
     s.held_len = len as u16;
+    s.moved = true;
     let rec = core::slice::from_raw_parts(s.held.as_ptr(), len);
     s.op = frame_i64(rec, 2);
     if !ours(s.op) {
@@ -1138,10 +1256,7 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
             s.epoch = want;
             let share_set = inst.share_set;
             let ctrl = inst.ctrl_out;
-            if ctrl < 0
-                || (sys.channel_write)(ctrl, share_set.as_ptr(), share_set.len())
-                    != share_set.len() as i32
-            {
+            if ctrl < 0 || !put_record(s, sys, ctrl, share_set.as_ptr(), share_set.len()) {
                 answer(s, sys, Outcome::Unavailable);
                 return;
             }
@@ -1235,7 +1350,7 @@ unsafe fn control(s: &mut State, sys: &SyscallTable, slot: usize, magic: &[u8; 4
     let ctrl = s.inst[slot].ctrl_out;
     let mut r = [0u8; 8];
     r[..4].copy_from_slice(magic);
-    ctrl >= 0 && (sys.channel_write)(ctrl, r.as_ptr(), r.len()) == 8
+    ctrl >= 0 && put_record(s, sys, ctrl, r.as_ptr(), r.len())
 }
 
 /// `GRAPH_START`: the volume's subgraph, staged as a workload under its own
@@ -1612,10 +1727,13 @@ unsafe fn send_kagi(s: &mut State, sys: &SyscallTable) {
     }
     let mut abort = [0u8; 32];
     if let Some(n) = s.call.abort_record(&mut abort) {
-        (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+        if put_record(s, sys, s.request_out, abort.as_ptr(), n) {
+            s.call.abort_placed();
+        }
     }
     if let Some(req) = s.call.outgoing() {
-        if (sys.channel_write)(s.request_out, req.as_ptr(), req.len()) > 0 {
+        let (p, n) = (req.as_ptr(), req.len());
+        if put_record(s, sys, s.request_out, p, n) {
             s.call.sent();
         }
     }
@@ -1637,6 +1755,7 @@ unsafe fn kagi_reply(s: &mut State, sys: &SyscallTable) {
         if n <= 0 {
             return;
         }
+        s.moved = true;
         let rec = core::slice::from_raw_parts(s.kin.as_ptr(), n as usize);
         match s.call.take(rec) {
             CallEvent::Answered => break,
@@ -1928,7 +2047,7 @@ unsafe fn answer(s: &mut State, sys: &SyscallTable, o: Outcome) {
 
 unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) {
     let n = s.reply_len as usize;
-    if (sys.channel_write)(s.response_out, s.reply.as_ptr(), n) > 0 {
+    if put_record(s, sys, s.response_out, s.reply.as_ptr(), n) {
         s.reply_len = 0;
     }
 }

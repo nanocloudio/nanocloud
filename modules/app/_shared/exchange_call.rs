@@ -110,8 +110,11 @@ impl Call {
         self.body_len = 0;
     }
 
+    /// No call is open and no ABORT is owed: a new call may begin. An
+    /// ABORT names the call it ends, so the next call waits until it is
+    /// placed.
     pub fn idle(&self) -> bool {
-        !self.open
+        !self.open && !self.abort_owed
     }
 
     /// The id of call `n` from the connector whose request port is `port`.
@@ -128,12 +131,13 @@ impl Call {
     /// Open a call: `write` lays its request record (a request HEAD under the
     /// id it is given, granting `CALL_BODY` of response credit) and answers
     /// its length. False, and nothing opened, when no call can open (one is
-    /// already) or the request does not fit one record.
+    /// already, or an ABORT for the last one is still owed) or the request
+    /// does not fit one record.
     pub fn begin<F>(&mut self, port: i32, write: F) -> bool
     where
         F: FnOnce(&exch::ExchangeId, &mut [u8]) -> Option<usize>,
     {
-        if self.open {
+        if !self.idle() {
             return false;
         }
         let n = self.n.wrapping_add(1);
@@ -188,14 +192,18 @@ impl Call {
     }
 
     /// An ABORT owed to the provider for a call given up on, laid into
-    /// `out`; the length. Taken once.
-    pub fn abort_record(&mut self, out: &mut [u8]) -> Option<usize> {
+    /// `out`; the length. Owed until [`abort_placed`](Self::abort_placed)
+    /// says the channel took it.
+    pub fn abort_record(&self, out: &mut [u8]) -> Option<usize> {
         if !self.abort_owed {
             return None;
         }
-        let n = exch::write_abort(&self.id, self.abort_reason, out)?;
+        exch::write_abort(&self.id, self.abort_reason, out)
+    }
+
+    /// The owed ABORT was placed.
+    pub fn abort_placed(&mut self) {
         self.abort_owed = false;
-        Some(n)
     }
 
     fn collect(&mut self, data: &[u8]) -> bool {

@@ -1,25 +1,21 @@
-# Adaptive-tick reconciler plane — the controller-manager
-# equivalent: the store-driven workload reconcilers as Chronicle chains on
-# ONE relaxable domain. This is the realistic unit that benefits from adaptive
-# cadence, as opposed to the apiserver front door (linux_net/tls/http),
-# which is socket-driven and stays hot — see fluxor-controlplane.yaml.
+# Adaptive-cadence reconciler plane, the controller-manager equivalent: the
+# store-driven workload reconcilers as Chronicle chains on one domain with
+# adaptive cadence. The apiserver front door (linux_net/tls/http) stays on a
+# fixed-cadence graph (fluxor-controlplane.yaml).
 #
 # Every engine and connector here declares timer_class = "agnostic" (a pure
-# store transform,
-# cadence-independent), so the whole group clears the mechanism-(b) attestation
-# gate in `validate_adaptive_tick`. A module that counts ticks as time
-# (timer_class = "tick_counted") would make fluxor's build gate reject this
-# graph outright; the node liveness plane relaxes on its own domain
-# (fluxor-node-adaptive.yaml).
+# store transform, cadence-independent), so the whole group clears the
+# timer-class attestation gate of an adaptive-cadence domain. A module that
+# counts ticks as time would make `fluxor build` reject this graph; the node
+# liveness plane runs on its own adaptive domain (fluxor-node-adaptive.yaml).
 #
-# Domain `main` enables adaptive tick:
-#   adaptive_flags = 3 = IDLE (bit 0) | CADENCE (bit 1)
-#   tick_min_us = 1000    hard floor — the responsive base tick, never crossed
-#   tick_max_us = 50000   idle backstop — the pacer walks up to here when the
-#                         plane has no pending store change; any SUBSCRIBE push
-#                         latches an event wake that snaps back to the floor.
-# Net: an idle controller-manager parks ~20x/s instead of ~1000x/s, with no
-# added latency on real reconcile work.
+# Domain `main` sets:
+#   adaptive_flags = 1 = ADAPTIVE_CADENCE (the busy tick moves between floor
+#                        and ceiling by AIMD)
+#   tick_min_us = 1000    floor, never crossed
+#   tick_max_us = 50000   ceiling the pacer relaxes a busy domain toward
+# Idle is no flag: with no store change pending the plane sleeps until one
+# (a SUBSCRIBE push) or a window wakes it.
 target: linux
 tick_us: 1000
 
@@ -29,7 +25,7 @@ scheduler:
 execution:
   domains:
     - name: main
-      adaptive_flags: 3
+      adaptive_flags: 1
       tick_min_us: 1000
       tick_max_us: 50000
 
@@ -109,34 +105,18 @@ modules:
     key_prefix: "/ready-nodes/"
     domain: main
 
+  # The Deployment controller (deployment.plan): one record per ReplicaSet
+  # a Deployment owns, plus the one its template has yet to have, each with
+  # the set's sums (store_scan `rollout`, _shared/rollout.rs) -> the
+  # ReplicaSet created, scaled by the strategy, or past revisionHistoryLimit
+  # deleted -> the ScalingReplicaSet Event.
   - name: dp_source
     type: store_scan
     prefix: "/deployments.apps/"
-    paths: "spec!hash,spec.replicas,metadata.uid"
-    hash: "spec.template"
-  - name: dp_current
-    type: store_stamped
-    decision:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: rd, stage: y }
-    plan:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: rd, param: plan }
-    key_prefix: "/replicasets.apps/"
-    paths: "metadata.labels.pod-template-hash,spec!hash"
-  - name: dp_history
-    type: store_big
-    decision:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: arch, stage: y }
-    plan:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: arch, param: plan }
-    key_prefix: "/controllerrevisions.apps/"
+    paths: "metadata.uid"
+    rollout: "/replicasets.apps/"
+    # A ReplicaSet's Pods coming and going is what moves a rollout on.
+    watch: "/replicasets.apps/"
   - name: dp_apply
     type: store_big
     # Objects this controller creates get their identity as the API's do:
@@ -146,12 +126,14 @@ modules:
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: wr, stage: y }
+      params: { pipeline: st, stage: y }
     plan:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: wr, param: plan }
+      params: { pipeline: st, param: plan }
     key_prefix: "/replicasets.apps/"
+    # A ReplicaSet past revisionHistoryLimit leaves its tomb.
+    tomb: "/~tomb"
   - name: dp_events
     type: store_effect
     decision:
@@ -258,7 +240,12 @@ modules:
     prefix: "/daemonsets.apps/"
     paths: "metadata.uid"
     join: "/ready-nodes/"
-    watch: "/ready-nodes/,/pods/"
+    # Whether the template places a Pod on each ready node (field 59): its
+    # nodeSelector, required node affinity and runtime, and the node's
+    # taints tolerated, by the scheduler's rules (sched.rs). A node's labels
+    # or taints changing wake it.
+    join_place: "/nodes/:spec.template.spec"
+    watch: "/ready-nodes/,/pods/,/nodes/"
   - name: ds_exists
     type: store_effect
     decision:
@@ -285,6 +272,8 @@ modules:
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: mk, param: plan }
     key_prefix: "/pods/"
+    # A Pod a node no longer takes is deleted as any is: its tomb left.
+    tomb: "/~tomb"
   - name: ds_pods
     type: store_scan
     prefix: "/pods/"
@@ -605,7 +594,7 @@ modules:
   # own write. Params from modules/app/_chronicle/hpa.plan.
   - name: hp_source
     type: store_source
-    prefix: "/hpa/"
+    prefix: "/horizontalpodautoscalers/"
     paths: "spec.scaleTargetRef.name"
     ints: "spec.minReplicas,spec.maxReplicas,spec.targetCPUUtilizationPercentage"
     watch: "/hpa-metrics/"
@@ -765,8 +754,13 @@ modules:
     type: store_source
     prefix: "/namespaces/"
     paths: "status.phase"
-    join: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+    join: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/persistentvolumeclaims/,/events/,/resourcequotas/,/limitranges/,/leases/,/roles/,/rolebindings/,/networkpolicies/,/ingresses/,/poddisruptionbudgets/,/horizontalpodautoscalers/,/deployments.apps/,/replicasets.apps/,/statefulsets.apps/,/daemonsets.apps/,/controllerrevisions.apps/,/jobs.batch/,/cronjobs.batch/,/devices.nanocloud.io/"
+    join_from: "/crd-scope/"
     join_scoped: 1
+    # Only a Terminating namespace is swept, and swept again each second
+    # while it holds anything: an object made after a pass goes too.
+    where: "status.phase=Terminating"
+    rescan: 1000
   - name: ns_collect
     type: store_effect
     decision:
@@ -777,13 +771,21 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/namespace.plan
       params: { pipeline: sw, param: plan }
+    # Each object swept leaves its tomb, which wakes the count.
+    tomb: "/~tomb"
   - name: ns_source
     type: store_source
     prefix: "/namespaces/"
     paths: "status.phase"
-    count_children: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+    count_children: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/persistentvolumeclaims/,/events/,/resourcequotas/,/limitranges/,/leases/,/roles/,/rolebindings/,/networkpolicies/,/ingresses/,/poddisruptionbudgets/,/horizontalpodautoscalers/,/deployments.apps/,/replicasets.apps/,/statefulsets.apps/,/daemonsets.apps/,/controllerrevisions.apps/,/jobs.batch/,/cronjobs.batch/,/devices.nanocloud.io/"
+    join_from: "/crd-scope/"
     child_sep: "/"
-    watch: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+    # Counted again each second while it is Terminating, and at once on a
+    # delete: a delete leaves its tomb BEFORE it lands, so the tomb alone
+    # can wake a count that still sees the object.
+    where: "status.phase=Terminating"
+    rescan: 1000
+    watch: "/~tomb/"
   - name: ns_remove
     type: store_effect
     decision:
@@ -815,10 +817,6 @@ wiring:
   - from: ds_nodes.record_out
     to: ds_mark.request_in
   - from: dp_source.record_out
-    to: dp_current.request_in
-  - from: dp_current.response_out
-    to: dp_history.request_in
-  - from: dp_history.response_out
     to: dp_apply.request_in
   - from: dp_apply.response_out
     to: dp_events.request_in

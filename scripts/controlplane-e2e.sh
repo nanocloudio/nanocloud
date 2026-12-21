@@ -63,8 +63,12 @@ nc_controlplane_graph "$D" "$D/graph.yaml" || fail "the control plane did not re
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"
 
 echo "== 2. project one Deployment (replicas=2) + a ready node (the API plane's role) =="
-store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
-store_put "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
+DEP='{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
+store_put "/deployments.apps/default/web" "$DEP"
+# The Deployment's ReplicaSet is `web-<pod-template-hash>`, its Pods
+# `web-<hash>-<i>`.
+RSN="web-$(python3 -B "$ROOT/scripts/support/tplhash.py" "$DEP")"
+store_put "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
 
 echo "== 3. run the whole control plane; the cascade settles over the store =="
 # The store is lattice's: the runtime runs in the state directory, which the
@@ -76,19 +80,19 @@ RUNTIME_PID=$!
 nc_store_ready "$D" || fail "the store never answered"
 grep -q "store ready at construction" "$D/run.log" || fail "the lattice store never became ready"
 for _ in $(seq 60); do
-  case "$(nc_store_get "$D" /pods/default/web-1)" in *'"nodeName"'*) break ;; esac
+  case "$(nc_store_get "$D" "/pods/default/$RSN-1")" in *'"nodeName"'*) break ;; esac
   sleep 0.5
 done
 
 echo "== 4. verify Deployment -> ReplicaSet -> Pods -> scheduled =="
-RS="$(nc_store_get "$D" /replicasets.apps/default/web)"
+RS="$(nc_store_get "$D" "/replicasets.apps/default/$RSN")"
 case "$RS" in *'"replicas":2'*'"image":"nginx"'*) ;; *) fail "replicaset wrong: got '$RS'";; esac
 echo "   replicaset: $RS"
 for i in 0 1; do
-  POD="$(nc_store_get "$D" /pods/default/web-$i)"
+  POD="$(nc_store_get "$D" "/pods/default/$RSN-$i")"
   case "$POD" in
-    *'"nodeName":"node-1"'*) echo "   pod web-$i: scheduled" ;;
-    *) fail "pod web-$i not materialised+scheduled: '$POD'" ;;
+    *'"nodeName":"node-1"'*) echo "   pod $RSN-$i: scheduled" ;;
+    *) fail "pod $RSN-$i not materialised+scheduled: '$POD'" ;;
   esac
 done
 

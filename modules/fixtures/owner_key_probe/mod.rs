@@ -21,7 +21,8 @@ pub struct State {
     syscalls: *const SyscallTable,
     phase: u8,
     said_wait: bool,
-    steps: u32,
+    /// How many times the vault has been asked.
+    asks: u32,
 }
 
 /// One log line: `text`, then `v` in decimal when given.
@@ -141,12 +142,13 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
     }
     let s = &mut *(state as *mut State);
     if s.syscalls.is_null() || s.phase == P_DONE {
-        return StepReturn::Continue;
+        return StepReturn::Done;
     }
     let sys = &*s.syscalls;
-    s.steps = s.steps.saturating_add(1);
+    s.asks = s.asks.saturating_add(1);
     let rc = ask(sys);
     if rc == answer::RETRY {
+        // The vault steps this module again when its owner's key arrives.
         if !s.said_wait {
             s.said_wait = true;
             say(sys, b"[okp] waiting", None);
@@ -155,9 +157,9 @@ pub unsafe extern "C" fn module_step(state: *mut u8) -> StepReturn {
     }
     s.phase = P_DONE;
     if rc == 32 {
-        say(sys, b"[okp] ready steps=", Some(i64::from(s.steps)));
+        say(sys, b"[okp] ready asks=", Some(i64::from(s.asks)));
     } else {
         say(sys, b"[okp] error=", Some(i64::from(rc)));
     }
-    StepReturn::Continue
+    StepReturn::Done
 }

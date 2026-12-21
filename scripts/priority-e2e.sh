@@ -44,7 +44,7 @@ class() { # class <name> <value> [globalDefault] [preemptionPolicy]
 
 echo "== 0. the control plane, joined; one node of cpu 1 =="
 kplane_up
-kplane_node node-a '{"kubernetes.io/hostname":"node-a"}' \
+kplane_node node-a '{"nanocloud.io/volumes":"true","kubernetes.io/hostname":"node-a"}' \
   '"capacity":{"cpu":"1","memory":"4Gi","pods":"110"},"allocatable":{"cpu":"1","memory":"4Gi","pods":"110"}'
 echo "   node-a: cpu 1"
 

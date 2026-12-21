@@ -52,7 +52,7 @@ nc_loam_start() {
   mkdir -p "$dir/bodies"
   env -C "$NC_LOAM_PROJECT" fluxor run loam-admin --param port="$port" --param mesh_roots="$mesh" \
     --param ns_wal="$dir/ns.wal" --param obj_wal="$dir/obj.wal" --param body_dir="$dir/bodies" \
-    --param gc_interval=0 --param ca="$ca" --param cert="$cert" --param key="$key" \
+    --param gc_interval_ms=0 --param ca="$ca" --param cert="$cert" --param key="$key" \
     > "$log" 2>&1 < /dev/null &
   LOAM_PID=$!
   local _

@@ -249,7 +249,13 @@ pub fn sch_first_path(list: &[u8]) -> &[u8] {
 //                                     paths make, in turn: a Pod's log is
 //                                     `/~node/|spec.nodeName|/sandbox-logs/|
 //                                     metadata.uid`, its node's own record
-//   write.<name>=<path>,…             a write through the view changes these
+//   follow.<name>=<lit>|<path>…       a followed text view (a log read with
+//                                     `follow`): the key of the count of every
+//                                     byte its stream ever wrote
+//   ended.<name>=<lit>|<path>…        and the key of the status that says the
+//                                     stream ended: gone, or starting with one
+//                                     of `ended=<value>,…`
+//   write.<name>=<path>,…           a write through the view changes these
 //                                     paths only (the object's revision rides
 //                                     along as the write's precondition)
 //

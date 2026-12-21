@@ -75,9 +75,9 @@ echo "== 1. build the config + module table from the packaged graph =="
 nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 echo "== 2. project 2 ready nodes, 1 not-ready node, 4 unbound + 1 pre-bound pod =="
-store_put "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
-store_put "/nodes/node-2" '{"metadata":{"name":"node-2"},"status":{"ready":true}}'
-store_put "/nodes/node-3" '{"metadata":{"name":"node-3"},"status":{"ready":false}}'  # never eligible
+store_put "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
+store_put "/nodes/node-2" '{"metadata":{"name":"node-2","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
+store_put "/nodes/node-3" '{"metadata":{"name":"node-3","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":false}}'  # never eligible
 store_put "/pods/default/pod-a" '{"metadata":{"name":"pod-a"},"spec":{"containers":[{"image":"x"}]}}'
 store_put "/pods/default/pod-b" '{"metadata":{"name":"pod-b"},"spec":{"containers":[{"image":"x"}]}}'
 store_put "/pods/default/pod-c" '{"metadata":{"name":"pod-c"},"spec":{"containers":[{"image":"x"}]}}'

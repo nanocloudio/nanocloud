@@ -10,8 +10,8 @@
 # tag of its `nanocloud/owner-key` over the owner's uid), and once the
 # CREATE answers writes it on the lane (`workload::LANE [k, FROM_CALLER]`),
 # before START. Until the key arrives the vault answers every labelled op
-# RETRY; owner_key_probe (modules/fixtures) asks it for a labelled key every
-# step and logs `[okp] ready` once it is served.
+# RETRY; owner_key_probe (modules/fixtures) asks it for a labelled key, again
+# each time the vault steps it, and logs `[okp] ready` once it is served.
 #
 # A graph not built as a workload's — encoded by hand, its owner-sealed vault
 # with no lane to its `seal_in` — is refused at its CREATE (-22), never run
@@ -86,7 +86,8 @@ p = 36 + 2 * mods
 p += (-p) % 4
 # A module record (fluxor_contracts::graph): [len u32][flags u8][domain u8]
 # [fault_policy u8][0][name_hash u32][step_deadline_us u32][burst_us u32]
-# then its params, aligned to 4.
+# [cadence_earliest_ms u32][cadence_latest_ms u32] then its params, aligned
+# to 4. An edge record is 28 bytes, its endpoints first.
 hashes = []
 for _ in range(mods):
     n = struct.unpack_from("<I", b, p)[0]
@@ -98,7 +99,7 @@ def fnv(s):
         h = ((h ^ c) * 0x01000193) & 0xffffffff
     return h
 vault = hashes.index(fnv(b"key_vault"))
-lanes = [b[p + 20 * i:p + 20 * (i + 1)] for i in range(edges)]
+lanes = [b[p + 28 * i:p + 28 * (i + 1)] for i in range(edges)]
 # Caller (kind 4) -> New(vault) (kind 0), input 1 (seal_in).
 assert any(e[0] == 4 and e[4] == 0 and e[5] == 1 and struct.unpack_from("<H", e, 6)[0] == vault
            for e in lanes), lanes

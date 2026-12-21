@@ -23,6 +23,11 @@ pub mod store {
 }
 pub use store::write;
 pub use store::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
@@ -977,19 +982,26 @@ unsafe fn status_pass(s: &mut State, store: &Store) -> bool {
     false
 }
 
-/// One pass: the first action owed, in the manifest's order.
-unsafe fn pass(s: &mut State) -> Pass {
+/// One pass, and whether a store read of it answered "not yet" (the store
+/// then steps this module when it can answer).
+unsafe fn pass(s: &mut State) -> (Pass, bool) {
     let sys = &*s.syscalls;
     let store = Store::plain(sys, &s.nag);
+    let p = pass_in(s, &store);
+    (p, store.waiting())
+}
+
+/// One pass over `store`: the first action owed, in the manifest's order.
+unsafe fn pass_in(s: &mut State, store: &Store) -> Pass {
     // claim, and find the first Service owed something
     let mut owed = [0u8; MAX_KEY];
     let mut owed_len = 0usize;
     let mut walk = ListWalk::new(SERVICES);
-    while let Some(key) = walk.next(&store) {
+    while let Some(key) = walk.next(store) {
         let mut k = [0u8; MAX_KEY];
         let kl = key.len().min(MAX_KEY);
         k[..kl].copy_from_slice(&key[..kl]);
-        let Some(dl) = get_value(&store, &k[..kl], &mut s.doc) else {
+        let Some(dl) = get_value(store, &k[..kl], &mut s.doc) else {
             continue;
         };
         let mut svc = read_svc(&s.doc[..dl]);
@@ -997,10 +1009,10 @@ unsafe fn pass(s: &mut State) -> Pass {
             continue;
         }
         let owner = &k[SERVICES.len()..kl];
-        resolve_lb(&store, owner, &mut svc);
+        resolve_lb(store, owner, &mut svc);
         let mut ow = [0u8; MAX_KEY];
         ow[..owner.len()].copy_from_slice(owner);
-        if claim_held(s, &store, &ow[..owner.len()], &svc) {
+        if claim_held(s, store, &ow[..owner.len()], &svc) {
             return Pass::Again;
         }
         let owes = !svc.ports[..svc.nports].iter().all(|&p| p != 0)
@@ -1017,9 +1029,9 @@ unsafe fn pass(s: &mut State) -> Pass {
         return Pass::Again;
     }
     // release
-    if release(s, &store, NP_CLAIMS, false)
-        || release(s, &store, LB_CLAIMS, true)
-        || release_addrs(s, &store)
+    if release(s, store, NP_CLAIMS, false)
+        || release(s, store, LB_CLAIMS, true)
+        || release_addrs(s, store)
     {
         return Pass::Again;
     }
@@ -1030,7 +1042,7 @@ unsafe fn pass(s: &mut State) -> Pass {
         return Pass::Again;
     }
     // allocate
-    if owed_len > 0 && allocate(s, &store, &owed[..owed_len]) {
+    if owed_len > 0 && allocate(s, store, &owed[..owed_len]) {
         return Pass::Again;
     }
     if store.refusal().is_some() {
@@ -1040,7 +1052,7 @@ unsafe fn pass(s: &mut State) -> Pass {
         return Pass::Again;
     }
     // the status of the Services whose load balancer this is
-    if status_pass(s, &store) {
+    if status_pass(s, store) {
         return Pass::Again;
     }
     if store.refusal().is_some() {
@@ -1050,7 +1062,7 @@ unsafe fn pass(s: &mut State) -> Pass {
         return Pass::Again;
     }
     // the Nodes' Pod CIDRs
-    nodes_pass(s, &store)
+    nodes_pass(s, store)
 }
 
 // ---- module ABI ----
@@ -1210,6 +1222,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             }
             let rc = store_subscribe(sys, prefix, 0);
             if not_yet(rc) {
+                // The store steps this module when it can take it.
                 return StepReturn::Continue;
             }
             // Refused (the store's capacity spent, said at ERROR): a change
@@ -1241,11 +1254,20 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             }
             s.dirty = 1;
         }
+        let mut wake = Wake::new(dev_millis(sys));
         if s.dirty != 0 {
             s.dirty = 0;
             match pass(s) {
-                Pass::Again => s.dirty = 1,
-                Pass::Failed => {
+                (Pass::Again, waited) => {
+                    s.dirty = 1;
+                    // A pass that acted, or stopped for its probe budget, is
+                    // run again next step; one waiting on the store, or on
+                    // the write it owes, is stepped when the store answers.
+                    if !waited && s.owed == 0 {
+                        wake.again();
+                    }
+                }
+                (Pass::Failed, _) => {
                     // Still owed: run again POLL_MS from now, not on a next
                     // change that may never come.
                     let m = b"[svc_alloc] ERROR a pass FAILED (the store refused a read, or a listing failed) - run again in POLL_MS";
@@ -1253,9 +1275,13 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                     s.retry = 1;
                     s.poll_ms = dev_millis(sys);
                 }
-                Pass::Idle => {}
+                (Pass::Idle, _) => {}
             }
         }
+        if s.poll != 0 || s.retry != 0 {
+            wake.at(s.poll_ms.saturating_add(POLL_MS));
+        }
+        wake.arm(sys);
         StepReturn::Continue
     }
 }

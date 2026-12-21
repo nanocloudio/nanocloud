@@ -6,12 +6,17 @@
 //   COUNT its Pods (/pods/<ns>/, count_where: owned by its uid, not being
 //   deleted, not terminal) -> COUNT the Ready ones (their Ready condition
 //   True: the node's readiness probe, or running when none is declared) ->
-//   PATCH status {replicas, fullyLabeledReplicas, readyReplicas,
-//   availableReplicas, observedGeneration}
+//   COUNT the available ones (Ready for longer than the ReplicaSet's
+//   minReadySeconds, by the condition's lastTransitionTime and the wall
+//   clock the first stage read) -> PATCH status {replicas,
+//   fullyLabeledReplicas, readyReplicas, availableReplicas,
+//   observedGeneration}
 //
-// availableReplicas is readyReplicas: minReadySeconds is 0 here. The PATCH
-// is put-if-changed: a re-count that finds what the status already says
-// writes nothing.
+// A Pod's minReadySeconds running out changes nothing in the store, so a
+// second source scans the ReplicaSets whose readyReplicas and
+// availableReplicas differ again every second, through the same stages,
+// until they agree. The PATCH is put-if-changed: a re-count that finds what
+// the status already says writes nothing.
 plan nanocloud.replicasetstatus {
 
   enum NOOP = 0;
@@ -32,6 +37,8 @@ plan nanocloud.replicasetstatus {
     ready: int = 38;
     avail: int = 39;
     name: string = 40;
+    mr: int = 41;         // spec.minReadySeconds
+    now: int = 42;        // the wall clock, Unix ms, as the first stage read it
   }
 
   message ws.Count {
@@ -54,6 +61,7 @@ plan nanocloud.replicasetstatus {
     phase: string = 42;   // status.phase
     ready: string = 43;   // status.conditions[type=Ready].status
     hash: string = 44;    // metadata.labels.pod-template-hash
+    rt: int = 50;         // status.conditions[type=Ready].lastTransitionTime, Unix s (0: none)
     ctx: Ctx = 254;
   }
   message ws.Keep {
@@ -77,13 +85,15 @@ plan nanocloud.replicasetstatus {
     key: string = 3;      // "<ns>/<name>"
     uid: string = 4;      // metadata.uid
     gen: int = 50;        // metadata.generation (0 when unstated)
+    mr: int = 51;         // spec.minReadySeconds (0 when unstated)
+    now: int = 60;        // the wall clock, Unix ms (the node's `wall`)
     ns: string = 28;
   }
   decision rs_count(r: ws.Rs) -> ws.Count {
     when r.uid != "" && r.ns != "" ->
-      ws.Count { cid: r.seq, op: COUNT, key: r.ns + "/", ctx: Ctx { key: r.key, ns: r.ns, ouid: r.uid, gen: r.gen } };
+      ws.Count { cid: r.seq, op: COUNT, key: r.ns + "/", ctx: Ctx { key: r.key, ns: r.ns, ouid: r.uid, gen: r.gen, mr: r.mr, now: r.now } };
     default ->
-      ws.Count { cid: r.seq, op: NOOP, key: "", ctx: Ctx { key: "", ns: "", ouid: "", gen: 0 } };
+      ws.Count { cid: r.seq, op: NOOP, key: "", ctx: Ctx { key: "", ns: "", ouid: "", gen: 0, mr: 0, now: 0 } };
   }
   // A Pod counts while it is the ReplicaSet's, not being deleted, and not
   // done (upstream's active Pods).
@@ -95,12 +105,30 @@ plan nanocloud.replicasetstatus {
   decision rs_ready_count(c: ws.Counted) -> ws.Count {
     when c.status == 200 && has(c.n) ->
       ws.Count { cid: c.cid, op: COUNT, key: c.ctx.ns + "/",
-                 ctx: Ctx { key: c.ctx.key, ns: c.ctx.ns, ouid: c.ctx.ouid, gen: c.ctx.gen, all: c.n } };
+                 ctx: Ctx { key: c.ctx.key, ns: c.ctx.ns, ouid: c.ctx.ouid, gen: c.ctx.gen, all: c.n,
+                            mr: c.ctx.mr, now: c.ctx.now } };
     default ->
-      ws.Count { cid: c.cid, op: NOOP, key: "", ctx: Ctx { key: "", ns: "", ouid: "", gen: 0, all: 0 } };
+      ws.Count { cid: c.cid, op: NOOP, key: "", ctx: Ctx { key: "", ns: "", ouid: "", gen: 0, all: 0, mr: 0, now: 0 } };
   }
   decision rs_ready(p: ws.Pod) -> ws.Keep {
     when p.owner == p.ctx.ouid && p.ctx.ouid != "" && p.del == "" && p.phase != "Succeeded" && p.phase != "Failed" && p.ready == "True" ->
+      ws.Keep { k: 1 };
+    default -> ws.Keep { };
+  }
+  decision rs_avail_count(c: ws.Counted) -> ws.Count {
+    when c.status == 200 && has(c.n) ->
+      ws.Count { cid: c.cid, op: COUNT, key: c.ctx.ns + "/",
+                 ctx: Ctx { key: c.ctx.key, ns: c.ctx.ns, ouid: c.ctx.ouid, gen: c.ctx.gen, all: c.ctx.all,
+                            ready: c.n, mr: c.ctx.mr, now: c.ctx.now } };
+    default ->
+      ws.Count { cid: c.cid, op: NOOP, key: "", ctx: Ctx { key: "", ns: "", ouid: "", gen: 0, all: 0, ready: 0, mr: 0, now: 0 } };
+  }
+  // Available: Ready, and with minReadySeconds, Ready since longer ago than
+  // that (upstream's IsPodAvailable: a condition with no time is not).
+  decision rs_avail(p: ws.Pod) -> ws.Keep {
+    when p.owner == p.ctx.ouid && p.ctx.ouid != "" && p.del == "" && p.phase != "Succeeded" && p.phase != "Failed" && p.ready == "True" && p.ctx.mr == 0 ->
+      ws.Keep { k: 1 };
+    when p.owner == p.ctx.ouid && p.ctx.ouid != "" && p.del == "" && p.phase != "Succeeded" && p.phase != "Failed" && p.ready == "True" && p.rt > 0 && (p.rt + p.ctx.mr) * 1000 < p.ctx.now ->
       ws.Keep { k: 1 };
     default -> ws.Keep { };
   }
@@ -108,7 +136,7 @@ plan nanocloud.replicasetstatus {
     when c.status == 200 && has(c.n) && c.ctx.key != "" ->
       ws.Set { cid: c.cid, op: PATCH, key: c.ctx.key, path: "status",
                v1: "{\"replicas\":", v2: c.ctx.all, v3: ",\"fullyLabeledReplicas\":", v4: c.ctx.all,
-               v5: ",\"readyReplicas\":", v6: c.n, v7: ",\"availableReplicas\":", v8: c.n,
+               v5: ",\"readyReplicas\":", v6: c.ctx.ready, v7: ",\"availableReplicas\":", v8: c.n,
                v9: ",\"observedGeneration\":", v10: c.ctx.gen, v11: "}" };
     default ->
       ws.Set { cid: c.cid, op: NOOP, key: "" };
@@ -118,11 +146,15 @@ plan nanocloud.replicasetstatus {
   pipeline rs_owned_p(p: ws.Pod) -> ws.Keep { call x = rs_owned(p); return x; }
   pipeline rs_rdy_p(c: ws.Counted) -> ws.Count { call x = rs_ready_count(c); return x; }
   pipeline rs_ready_p(p: ws.Pod) -> ws.Keep { call x = rs_ready(p); return x; }
+  pipeline rs_av_p(c: ws.Counted) -> ws.Count { call x = rs_avail_count(c); return x; }
+  pipeline rs_avail_p(p: ws.Pod) -> ws.Keep { call x = rs_avail(p); return x; }
   pipeline rs_st_p(c: ws.Counted) -> ws.Set { call x = rs_status(c); return x; }
   entry rs_p = rs_p;
   entry rs_owned_p = rs_owned_p;
   entry rs_rdy_p = rs_rdy_p;
   entry rs_ready_p = rs_ready_p;
+  entry rs_av_p = rs_av_p;
+  entry rs_avail_p = rs_avail_p;
   entry rs_st_p = rs_st_p;
   provenance revision "replicaset-status" toolchain "chronicle-authoring";
 }

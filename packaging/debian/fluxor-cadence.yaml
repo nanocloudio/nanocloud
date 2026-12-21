@@ -1,35 +1,31 @@
-# Adaptive-tick cadence graph — the scheduler fmod on a single
-# relaxable domain, proving fluxor's upward-only variable cadence for an idle
-# nanocloud control plane.
+# Adaptive-cadence scheduler graph: the scheduler fmod on one domain with
+# adaptive cadence, for a nanocloud control plane whose busy spells need not
+# run at the 1 ms tick.
 #
-# Same module as fluxor-scheduler.yaml, but domain `main` enables
-# adaptive tick:
+# Same modules as fluxor-scheduler.yaml, but domain `main` sets:
 #
-#   adaptive_flags = 3 = ADAPTIVE_FLAG_IDLE (bit 0, demand-driven idle relax)
-#                      | ADAPTIVE_FLAG_CADENCE (bit 1, AIMD variable cadence)
-#   tick_min_us = 1000   the HARD floor — the responsive base tick. The pacer
-#                        never goes below it (no sub-floor busy-spin); a burst is
-#                        absorbed intra-tick by the existing burst/multi-pass
-#                        machinery, not by shrinking the period.
-#   tick_max_us = 50000  the idle backstop. When the domain has no pending wake
-#                        and no burst, the pacer walks the next deadline UP toward
-#                        this ceiling. Any store change (a SUBSCRIBE push) latches
-#                        an event wake that snaps the loop straight back to the
-#                        floor, so relaxation costs no latency on real work.
+#   adaptive_flags = 1 = ADAPTIVE_CADENCE: while the domain is busy its pacer
+#                        moves the tick between the floor and the ceiling by
+#                        AIMD instead of holding the nominal 1 ms tick.
+#   tick_min_us = 1000   the floor: the pacer never drives the tick below it,
+#                        so a burst is absorbed by the burst/multi-pass
+#                        machinery, not by shortening the period.
+#   tick_max_us = 50000  the ceiling the pacer relaxes a busy domain toward.
 #
-# Net: an idle control plane parks ~20x/s (50ms) instead of ~1000x/s (1ms), with
-# unchanged responsiveness. Only the power/thermal idle cost changes.
+# Idle is no flag: on any domain a module is stepped only when something it
+# waits on changes (a store watch, an input, a window), and a domain with
+# nothing due sleeps until the next wake. This graph and the fixed one both
+# idle at a low wake rate (scripts/cadence-e2e.sh measures both).
 #
-# Admissibility (I1): the scheduler declares timer_class = "agnostic"
-# (cadence-independent — it reads no tick-as-time), so it clears the mechanism-(b)
-# attestation gate in `validate_adaptive_tick`. A tick-counting module here would
-# make `fluxor build` reject this graph outright.
+# Admissibility: on an adaptive-cadence domain every module must attest a
+# cadence-safe timer_class; the store modules declare `agnostic`, so the
+# graph builds. A module that counts ticks as time would make `fluxor build`
+# reject it.
 #
-# Single-domain by design on the linux host: the linux runner is single-threaded
-# and paces the base graph off domain 0, so the relaxable domain IS domain 0
-# here. The two-domain split (a fixed-cadence tenant co-resident beside this
-# relaxable one) becomes operative on the multicore bcm2712 target and once a
-# native/RT workload that must not relax shares the node.
+# Single-domain by design on the linux host: the linux runner paces the base
+# graph off domain 0, so the adaptive domain is domain 0 here. A
+# fixed-cadence tenant beside it becomes operative on the multicore bcm2712
+# target.
 target: linux
 tick_us: 1000
 
@@ -39,7 +35,7 @@ scheduler:
 execution:
   domains:
     - name: main
-      adaptive_flags: 3
+      adaptive_flags: 1
       tick_min_us: 1000
       tick_max_us: 50000
 

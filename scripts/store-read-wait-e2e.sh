@@ -123,8 +123,8 @@ if [ -n "${NC_LATTICE_ROOT:-}" ]; then
   echo "   lattice modules from $NC_LATTICE_ROOT, pinned in a scratch store"
 fi
 [ -f "$KVW" ] || fail "no kv_state_worker_store at $KVW (fluxor sync)"
-grep -aq fault_log_hold_steps "$KVW" \
-  || fail "this kv_state_worker_store has no fault_log_hold_steps (set NC_LATTICE_ROOT to a lattice checkout that has it)"
+grep -aq fault_log_hold_ms "$KVW" \
+  || fail "this kv_state_worker_store has no fault_log_hold_ms (set NC_LATTICE_ROOT to a lattice checkout that has it)"
 # Every graph this test builds takes the project's own modules from that root.
 export FLUXOR_MODULE_ROOT="$MODROOT"
 
@@ -159,6 +159,9 @@ store_put "/authn-keys/sa" "$(cat "$D/keyframe.hex")"
 rbac_clusterrole "$STORE/store.log" admin "*" "*"
 rbac_crb "$STORE/store.log" admins admin ServiceAccount admin default
 put_text "/namespaces/default" '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"default"}}'
+# node-1 says nothing of volumes (no `nanocloud.io/volumes`): its plane
+# composes no volume chain, so its Pods are given no volume to wait for
+# (_shared/podvol.rs).
 put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"conditions":[{"type":"Ready","status":"True"}]}}'
 FLXA="$(python3 "$ROOT/scripts/support/flxa.py" churn_probe:1=0)"
 put_text "/graphs.nanocloud.io/probe" "{\"apiVersion\":\"nanocloud.io/v1\",\"kind\":\"Graph\",\"metadata\":{\"name\":\"probe\"},\"spec\":{\"flxa\":\"$FLXA\"}}"
@@ -181,8 +184,12 @@ sub('      scope: ""\n      scoped: ""\n', f'      scope: "{node}"\n      scoped
 sub('      history_revisions: 65536\n',
     f'      history_revisions: 65536\n      fault_read_eagain_every: {every}\n'
     '      fault_busy_reaches_store: 1\n'
-    f'      fault_log_hold_steps: {os.environ.get("NC_FAULT_LOG_HOLD", "4")}\n')
+    f'      fault_log_hold_ms: {os.environ.get("NC_FAULT_LOG_HOLD_MS", "4")}\n')
 sub('    port: 7443\n', f'    port: {port}\n')
+# The store's own heartbeat (`[kvw] store hb`), whose `fault=` counts the
+# injected waits, is said only while telemetry is collected: a collector on
+# the ring (fluxor's `observe`) collects it.
+sub('\nmodules:\n', '\nmodules:\n  - name: tlm\n    type: observe\n')
 kube = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-podlifecycle.yaml").read()
 kube_mods = kube[kube.index("modules:\n") + len("modules:\n"):kube.index("\nwiring:")]
 kube_wire = kube[kube.index("wiring:\n") + len("wiring:\n"):]
@@ -332,8 +339,13 @@ echo "   Running Pods of deployment/probes, each with a uid: ${running:-0} of 2"
 # The chain of controller references kubectl follows (describe, rollout):
 # Deployment uid -> its ReplicaSet's controller ref; ReplicaSet uid -> each
 # Pod's. Every object parses as JSON.
+# Its ReplicaSet, `probes-<pod-template-hash>`: the one labelled app=probes.
 DJ="$(api GET /apis/apps/v1/namespaces/default/deployments/probes)"
-RJ="$(api GET /apis/apps/v1/namespaces/default/replicasets/probes)"
+RL="$(api GET '/apis/apps/v1/namespaces/default/replicasets?labelSelector=app%3Dprobes')"
+RJ="${RL%%|*}|$(printf '%s' "${RL#*|}" | python3 -c '
+import json, sys
+items = json.load(sys.stdin).get("items", [])
+print(json.dumps(items[0]) if len(items) == 1 else json.dumps({"metadata": {"name": "", "count": len(items)}}))')"
 PJ="$(api GET '/api/v1/namespaces/default/pods?labelSelector=app%3Dprobes')"
 python3 - "${DJ#*|}" "${RJ#*|}" "${PJ#*|}" <<'PY' || fail "the Deployment's controller references are not a chain"
 import json, sys

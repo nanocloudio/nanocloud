@@ -11,6 +11,13 @@
 //   store  the reply -> PUT /token-resp/<id>; a refusal is answered too
 //          (`error=mint-refused`), so a caller polling for its token is told
 //          rather than left to time out
+//   mark   a request that asks to be renewed (`renew=<ms>`: a Pod's token,
+//          pod_resolve) -> MERGE `t=<the moment it was minted>` into it
+//   renew  a renewable request whose `t` + `renew` has come (the source's
+//          `due`: 80% of its life) -> minted again; the new token is written
+//          over the old at /token-resp/<id>, where the Pod's volume reads it
+//   sa     every namespace not Terminating -> CREATE its `default`
+//          ServiceAccount: made with the namespace, made again if deleted
 plan nanocloud.sa_token {
 
   // The context each chain here carries across its effects: ONE nested
@@ -20,9 +27,12 @@ plan nanocloud.sa_token {
   // carried by: MintCall, Minted
   message Ctx {
     id: string = 30;
+    renew: string = 31;   // the request's `renew` ms: marked when minted
   }
   enum NOOP = 0;
   enum PUT = 3;
+  enum MERGE = 6;
+  enum CREATE = 8;
 
   message TokReq {          // store_source, flat: ns / sa / aud
     seq: int = 1;
@@ -31,6 +41,7 @@ plan nanocloud.sa_token {
     sa: string = 5;
     aud: string = 6;
     ttl: string = 7;
+    renew: string = 8;
   }
   message MintCall {        // kagi_mint's request record
     cid: int = 1;
@@ -76,7 +87,7 @@ plan nanocloud.sa_token {
                  s3: ":", s4: r.sa, aud: r.aud, ck: "kubernetes.io",
                  j1: "{\"namespace\":\"", j2: r.ns,
                  j3: "\",\"serviceaccount\":{\"name\":\"", j4: r.sa, j5: "\"}}",
-                 ttl: int(r.ttl), ctx: Ctx { id: r.key } };
+                 ttl: int(r.ttl), ctx: Ctx { id: r.key, renew: r.renew } };
     when r.sa == "" ->
       MintCall { cid: r.seq, s1: "", s2: "", s3: "", s4: "", aud: "",
                  ck: "", j1: "", j2: "", j3: "", j4: "", j5: "", ttl: 0, ctx: Ctx { id: r.key } };
@@ -113,15 +124,108 @@ plan nanocloud.sa_token {
       RespPut { cid: m.cid, op: PUT, key: m.ctx.id, v1: "error=mint-refused", v2: "" };
   }
 
+  // ---- mark: when a renewable token was minted ----
+  message Marked {          // kagi_mint's reply, with the moment (`wall = 2`)
+    cid: int = 1;
+    status: int = 2;
+    token: string = 3;
+    moment: string = 62;
+    ctx: Ctx = 254;
+  }
+  message Mark {
+    cid: int = 1;
+    op: int = 2;
+    key: string = 3;
+    v1: string = 4;
+    v2: string = 5;
+  }
+  decision mark(m: Marked) -> Mark {
+    when has(m.ctx) && m.status == 0 && has(m.ctx.renew) && m.ctx.renew != "" ->
+      Mark { cid: m.cid, op: MERGE, key: m.ctx.id, v1: "t=", v2: m.moment };
+    default ->
+      Mark { cid: m.cid, op: NOOP, key: "", v1: "", v2: "" };
+  }
+
+  // ---- renew: a token at 80% of its life, minted again ----
+  message Due {             // store_source over /token-req/, flat
+    seq: int = 1;
+    key: string = 3;
+    ns: string = 4;
+    sa: string = 5;
+    aud: string = 6;
+    ttl: string = 7;
+    renew: string = 8;
+    t: string = 9;
+    due: int = 50;          // ints = t!due+renew (this boot's monotonic ms)
+    now: int = 58;
+  }
+  // Not due: a call naming nobody and carrying nothing, which the mint
+  // refuses without signing and no writer acts on.
+  decision renew(d: Due) -> MintCall {
+    when d.t != "" && d.renew != "" && d.sa != "" && d.ns != "" && d.aud != "" && d.ttl != ""
+         && d.due > 0 && d.now >= d.due ->
+      MintCall { cid: d.seq, s1: "system:serviceaccount:", s2: d.ns,
+                 s3: ":", s4: d.sa, aud: d.aud, ck: "kubernetes.io",
+                 j1: "{\"namespace\":\"", j2: d.ns,
+                 j3: "\",\"serviceaccount\":{\"name\":\"", j4: d.sa, j5: "\"}}",
+                 ttl: int(d.ttl), ctx: Ctx { id: d.key, renew: d.renew } };
+    default ->
+      MintCall { cid: d.seq, s1: "", s2: "", s3: "", s4: "", aud: "",
+                 ck: "", j1: "", j2: "", j3: "", j4: "", j5: "", ttl: 0 };
+  }
+
+  // ---- sa: every namespace's `default` ServiceAccount ----
+  message SaNs {            // store_source over /namespaces/
+    seq: int = 1;
+    key: string = 3;        // the namespace
+    phase: string = 4;      // status.phase
+  }
+  message SaPut {
+    cid: int = 1;
+    op: int = 2;
+    key: string = 3;
+    k2: string = 17;
+    v1: string = 4;
+    v2: string = 5;
+    v3: string = 6;
+  }
+  // CREATE: written only when absent (409 otherwise), so an edited one is
+  // kept and a deleted one is made again; never in a namespace being torn
+  // down, whose objects its teardown is deleting.
+  decision sa_default(n: SaNs) -> SaPut {
+    when n.key != "" && n.phase != "Terminating" ->
+      SaPut { cid: n.seq, op: CREATE, key: n.key, k2: "/default",
+              v1: "{\"apiVersion\":\"v1\",\"kind\":\"ServiceAccount\",\"metadata\":{\"name\":\"default\",\"namespace\":\"",
+              v2: n.key, v3: "\"}}" };
+    default ->
+      SaPut { cid: n.seq, op: NOOP, key: "", k2: "", v1: "", v2: "", v3: "" };
+  }
+
   transformation pt(r: TokReq) -> TokReq {
-    TokReq { seq: r.seq, key: r.key, ns: r.ns, sa: r.sa, aud: r.aud, ttl: r.ttl }
+    TokReq { seq: r.seq, key: r.key, ns: r.ns, sa: r.sa, aud: r.aud, ttl: r.ttl, renew: r.renew }
+  }
+  transformation pmk(m: Marked) -> Marked {
+    Marked { cid: m.cid, status: m.status, token: m.token, moment: m.moment, ctx: m.ctx }
+  }
+  transformation pd(d: Due) -> Due {
+    Due { seq: d.seq, key: d.key, ns: d.ns, sa: d.sa, aud: d.aud, ttl: d.ttl,
+          renew: d.renew, t: d.t, due: d.due, now: d.now }
+  }
+  transformation pns(n: SaNs) -> SaNs {
+    SaNs { seq: n.seq, key: n.key, phase: n.phase }
   }
   transformation pm(m: Minted) -> Minted {
     Minted { cid: m.cid, status: m.status, token: m.token, ctx: m.ctx }
   }
   pipeline tk_mint(r: TokReq) -> MintCall { call x = pt(r); call y = mint(x); return y; }
   pipeline tk_store(m: Minted) -> RespPut { call x = pm(m); call y = store(x); return y; }
+  pipeline tk_mark(m: Marked) -> Mark { call x = pmk(m); call y = mark(x); return y; }
+  pipeline tk_renew(d: Due) -> MintCall { call x = pd(d); call y = renew(x); return y; }
+  pipeline sa_dflt(n: SaNs) -> SaPut { call x = pns(n); call y = sa_default(x); return y; }
   entry tk_mint = tk_mint;
   entry tk_store = tk_store;
+  entry tk_mark = tk_mark;
+  entry tk_renew = tk_renew;
+  entry sa_dflt = sa_dflt;
   provenance revision "sa-token" toolchain "chronicle-authoring";
 }

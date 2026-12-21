@@ -70,9 +70,9 @@ hardware_targets = ["bcm2712", "linux"]
 # `enforced=` is the table's own state, read back (net.policy READ): 1 when
 # its enforcer has applied exactly this generation, `pending` while an
 # enforcer is bound (or the provider can enforce) and has not — read again
-# every 100 steps until it has — and 0 when the platform records the table
+# every 100 ms until it has — and 0 when the platform records the table
 # and enforces nothing (wasm; a dry run; bare metal with no filter attached).
-# A REPLACE answered RETRY is asked again the next step. A NetworkPolicy that
+# A REPLACE answered RETRY is asked again when the provider can take it. A NetworkPolicy that
 # exists and is not enforced is a gap the cluster must be able to see.
 timer_class = "agnostic"
 # REPLACE rewrites the host's packet policy: privileged, as spawning is.

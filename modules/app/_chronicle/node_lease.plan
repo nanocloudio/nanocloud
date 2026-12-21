@@ -70,6 +70,10 @@ plan nanocloud.nodelease {
   // the node's network. A render that did not fill its placeholder in
   // (`__NODE_ADDRESS__`) has no address to give, and none is advertised.
   //
+  // Its status.nodeInfo names the version it serves the API as
+  // (`kubeletVersion`, the `/version` gitVersion), which `kubectl get nodes`
+  // shows as VERSION.
+  //
   // A node whose render knows its capacity (cpu, memory, pods) reports it as
   // status.capacity and status.allocatable — what the scheduler fits a Pod's
   // requests within. A placeholder left unfilled (no `"` in it) reports
@@ -102,7 +106,7 @@ plan nanocloud.nodelease {
                c5: "}".substring(0, math.least(1, n.cap.indexOf("\"") + 1)),
                v7: ",\"addresses\":[{\"type\":\"InternalIP\",\"address\":\"" + n.addr + "\"},{\"type\":\"Hostname\",\"address\":\"",
                v8: n.label,
-               v9: "\"}],\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}]}",
+               v9: "\"}],\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}],\"nodeInfo\":{\"kubeletVersion\":\"v1.29.0-nanocloud\"}}",
                s1: ",\"spec\":{\"podCIDR\":\"", s2: n.cidr, s3: "\",\"podCIDRs\":[\"", s4: n.cidr, s5: "\"]}", s6: "}" };
     when has(n.facts) && n.facts != "" && has(n.addr) && n.addr != "" && !n.addr.startsWith("_")
          && (n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000
@@ -120,7 +124,7 @@ plan nanocloud.nodelease {
                c5: "}".substring(0, math.least(1, n.cap.indexOf("\"") + 1)),
                v7: ",\"addresses\":[{\"type\":\"InternalIP\",\"address\":\"" + n.addr + "\"},{\"type\":\"Hostname\",\"address\":\"",
                v8: n.label,
-               v9: "\"}],\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}]}",
+               v9: "\"}],\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}],\"nodeInfo\":{\"kubeletVersion\":\"v1.29.0-nanocloud\"}}",
                s1: "", s2: "", s3: "", s4: "", s5: "", s6: "}" };
     when has(n.cidr) && n.cidr != "" && (has(n.facts) && n.facts != ""
          && (n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000
@@ -136,7 +140,7 @@ plan nanocloud.nodelease {
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
                c4: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c5: "}".substring(0, math.least(1, n.cap.indexOf("\"") + 1)),
-               v7: ",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}]}",
+               v7: ",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}],\"nodeInfo\":{\"kubeletVersion\":\"v1.29.0-nanocloud\"}}",
                s1: ",\"spec\":{\"podCIDR\":\"", s2: n.cidr, s3: "\",\"podCIDRs\":[\"", s4: n.cidr, s5: "\"]}", s6: "}" };
     when has(n.facts) && n.facts != ""
          && (n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000
@@ -152,7 +156,7 @@ plan nanocloud.nodelease {
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
                c4: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c5: "}".substring(0, math.least(1, n.cap.indexOf("\"") + 1)),
-               v7: ",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}]}",
+               v7: ",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}],\"nodeInfo\":{\"kubeletVersion\":\"v1.29.0-nanocloud\"}}",
                s1: "", s2: "", s3: "", s4: "", s5: "", s6: "}" };
     when has(n.facts) && n.facts != "" ->
       nl.Put { cid: n.seq, op: NOOP, key: "" };
@@ -168,7 +172,7 @@ plan nanocloud.nodelease {
                c5: "}".substring(0, math.least(1, n.cap.indexOf("\"") + 1)),
                v7: ",\"addresses\":[{\"type\":\"InternalIP\",\"address\":\"" + n.addr + "\"},{\"type\":\"Hostname\",\"address\":\"",
                v8: n.label,
-               v9: "\"}],\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}]}",
+               v9: "\"}],\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}],\"nodeInfo\":{\"kubeletVersion\":\"v1.29.0-nanocloud\"}}",
                s1: ",\"spec\":{\"podCIDR\":\"", s2: n.cidr, s3: "\",\"podCIDRs\":[\"", s4: n.cidr, s5: "\"]}", s6: "}" };
     when has(n.addr) && n.addr != "" && !n.addr.startsWith("_")
          && (n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000) ->
@@ -182,7 +186,7 @@ plan nanocloud.nodelease {
                c5: "}".substring(0, math.least(1, n.cap.indexOf("\"") + 1)),
                v7: ",\"addresses\":[{\"type\":\"InternalIP\",\"address\":\"" + n.addr + "\"},{\"type\":\"Hostname\",\"address\":\"",
                v8: n.label,
-               v9: "\"}],\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}]}",
+               v9: "\"}],\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}],\"nodeInfo\":{\"kubeletVersion\":\"v1.29.0-nanocloud\"}}",
                s1: "", s2: "", s3: "", s4: "", s5: "", s6: "}" };
     when has(n.cidr) && n.cidr != "" && (n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000) ->
       nl.Put { cid: n.seq, op: PUT, key: n.label,
@@ -193,7 +197,7 @@ plan nanocloud.nodelease {
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
                c4: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c5: "}".substring(0, math.least(1, n.cap.indexOf("\"") + 1)),
-               v7: ",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}]}",
+               v7: ",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}],\"nodeInfo\":{\"kubeletVersion\":\"v1.29.0-nanocloud\"}}",
                s1: ",\"spec\":{\"podCIDR\":\"", s2: n.cidr, s3: "\",\"podCIDRs\":[\"", s4: n.cidr, s5: "\"]}", s6: "}" };
     when n.total == 0 || n.ready != "true" || n.hb == 0 || n.now < n.hb || n.now >= n.hb + 10000 ->
       nl.Put { cid: n.seq, op: PUT, key: n.label,
@@ -204,7 +208,7 @@ plan nanocloud.nodelease {
                c3: "},\"allocatable\":{".substring(0, 17 * math.least(1, n.cap.indexOf("\"") + 1)),
                c4: n.cap.substring(0, size(n.cap) * math.least(1, n.cap.indexOf("\"") + 1)),
                c5: "}".substring(0, math.least(1, n.cap.indexOf("\"") + 1)),
-               v7: ",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}]}",
+               v7: ",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"reason\":\"KubeletReady\"}],\"nodeInfo\":{\"kubeletVersion\":\"v1.29.0-nanocloud\"}}",
                s1: "", s2: "", s3: "", s4: "", s5: "", s6: "}" };
     default ->
       nl.Put { cid: n.seq, op: NOOP, key: "" };
@@ -247,11 +251,12 @@ plan nanocloud.nodelease {
   // Three missed renewals. The whole status goes, heartbeat included: a
   // node that comes back sees hb == 0 and renews at once; kubectl sees
   // Ready=False meanwhile. `ready` stays beside `conditions` because the
-  // plane's own decisions read it.
+  // plane's own decisions read it, and `nodeInfo` is restated as the node
+  // wrote it.
   decision stale(n: nl.Seen) -> nl.Patch {
     when n.ready == "true" && n.at > 0 && n.now >= n.at + 30000 ->
       nl.Patch { cid: n.seq, op: PATCH, key: n.key,
-                 value: "{\"ready\":false,\"conditions\":[{\"type\":\"Ready\",\"status\":\"False\",\"reason\":\"NodeStatusUnknown\"}]}",
+                 value: "{\"ready\":false,\"conditions\":[{\"type\":\"Ready\",\"status\":\"False\",\"reason\":\"NodeStatusUnknown\"}],\"nodeInfo\":{\"kubeletVersion\":\"v1.29.0-nanocloud\"}}",
                  path: "status" };
     default ->
       nl.Patch { cid: n.seq, op: NOOP, key: "" };

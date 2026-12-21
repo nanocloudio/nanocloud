@@ -358,9 +358,10 @@ struct State {
     paths_len: u16,
     /// `flat = 1`: the value is `k=v;k=v`, so `paths`/`ints` name fields.
     flat: u32,
-    /// Dotted paths projected out of a GET as INTEGERS into fields 45..49
-    /// (absent or non-numeric → 0). A decision compares numbers as numbers;
-    /// a projected string cannot be converted in the VM.
+    /// Dotted paths projected out of a GET as INTEGERS into fields 50..58
+    /// (absent or non-numeric → 0), `a[k=v].b` selecting as `paths` do. A
+    /// decision compares numbers as numbers; a projected string cannot be
+    /// converted in the VM.
     ints: [u8; MAX_PATHS_SPEC],
     ints_len: u16,
     /// `rv_path = <a.b>`: the dotted path (two segments) where an object
@@ -505,6 +506,13 @@ struct State {
     /// stream (two 2 KiB chunks, silently); a partial write cut a frame.
     out_at: u32,
     out_len: u32,
+    /// This step took a record off `request_in`, or finished one it held:
+    /// what is left on the input is the next pass's.
+    worked: u8,
+    /// The answer a reply was refused with for good (a record
+    /// `response_out`'s ring can never carry); 0 when none was. The step
+    /// fails with it.
+    write_refused: i32,
     /// The store calls of the record in `in_buf` ([`Journal`]). While it
     /// holds the record for a write the store has not decided, the record is
     /// served again each step — the decided request in `dec_buf`, its
@@ -957,10 +965,21 @@ fn reply_projected_from(
         if !one.is_empty() {
             // `.` is the whole value and `<path>!<mod>` decodes first, as in
             // store_source: `.!ip4` reads a raw lease address as a number.
+            // `a[k=v].b` selects as the byte projections do, the modifier
+            // applied to the element: a Pod's
+            // `status.conditions[type=Ready].lastTransitionTime!unix`.
+            let query = !flat && fluxor_rt::has_byte(one, b'[');
+            let whole = one;
             let (one, modifier) = split_mod(one);
             let mut segs: [&[u8]; 6] = [&[]; 6];
             let ns = split_dots(one, &mut segs);
-            let raw = if one == b"." {
+            let mut qbuf = [0u8; 64];
+            let raw = if query {
+                match jq(value, whole, &mut qbuf) {
+                    Some(n) => qbuf.get(..n).unwrap_or(&[]),
+                    None => &[],
+                }
+            } else if one == b"." {
                 value
             } else if flat {
                 flat_field(value, one).unwrap_or(&[])
@@ -972,11 +991,11 @@ fn reply_projected_from(
             };
             let mut modbuf = [0u8; 64];
             let raw = match modifier {
-                Some(m) => {
+                Some(m) if !query => {
                     let n = apply_mod(m, raw, &mut modbuf);
                     &modbuf[..n]
                 }
-                None => raw,
+                _ => raw,
             };
             // u64, not u32: a projection may be a time in milliseconds.
             let v = parse_dec_u64(raw).min(i64::MAX as u64) as i64;
@@ -3621,6 +3640,8 @@ pub unsafe extern "C" fn module_new(
         s.journal.init();
         s.out_at = 0;
         s.out_len = 0;
+        s.worked = 0;
+        s.write_refused = 0;
         s.malformed = 0;
         s.unchanged = 0;
         s.paths_len = 0;
@@ -3733,11 +3754,12 @@ unsafe fn take_request(s: &mut State, sys: &SyscallTable) -> Option<i32> {
             None => {
                 (sys.channel_read)(s.request_in, s.in_buf.as_mut_ptr(), BUF);
                 s.dec_failed = s.dec_failed.wrapping_add(1);
+                s.worked = 1;
                 return None;
             }
         }
     };
-    if n <= 0 || s.dec_fault != 0 {
+    if n <= 0 {
         return None;
     }
     Some(n)
@@ -3753,6 +3775,10 @@ unsafe fn flush_reply(s: &mut State) -> bool {
     let w = (sys.channel_write)(s.response_out, s.out_buf.as_ptr().add(at), len - at);
     if w > 0 {
         s.out_at += w as u32;
+    } else if w != answer::RETRY && w != 0 && s.write_refused == 0 {
+        // A full ring drains and steps the module; any other refusal is
+        // for good.
+        s.write_refused = w;
     }
     if s.out_at >= s.out_len {
         s.out_at = 0;
@@ -3775,8 +3801,35 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         if s.syscalls.is_null() || s.request_in < 0 {
             return StepReturn::Continue;
         }
+        // A decision that was given but cannot run (said at load): the
+        // records it would decide are refused, not dropped one by one.
+        if s.dec_fault != 0 {
+            return StepReturn::error(answer::INVALID);
+        }
         let sys = &*s.syscalls;
+        s.worked = 0;
+        let rc = serve(s, sys);
+        if rc != StepReturn::Continue {
+            return rc;
+        }
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
+        }
+        // A record served (or dropped) leaves the rest of the input for the
+        // next pass. A reply `response_out` has no room for waits for its
+        // drain, and a held record for the store's answer: each steps the
+        // module by itself.
+        if s.worked != 0 && s.out_len == 0 && !s.journal.held() {
+            dev_wake_self(sys);
+        }
+        rc
+    }
+}
 
+/// Serve one record: the held one, asked again, or the next off
+/// `request_in`.
+unsafe fn serve(s: &mut State, sys: &SyscallTable) -> StepReturn {
+    unsafe {
         // What is owed goes first; nothing new is read until it has.
         if !flush_reply(s) {
             return StepReturn::Continue;
@@ -3791,6 +3844,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 None => return StepReturn::Continue,
             }
         };
+        s.worked = 1;
         // The fused decision: the arriving record is ITS input, and the
         // outcome it constructs is the request served below. An empty outcome
         // is the decision's filter — nothing is served and nothing answers.

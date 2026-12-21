@@ -1,22 +1,26 @@
 version = "1.0.0"
 hardware_targets = ["bcm2712", "linux"]
 
-# The nanocloud CLI as a fluxor cli-applet fmod: ONE PIC module dispatches
-# nanocloud subcommands (status/get/describe/create/apply/delete/scale,
-# rollout, watch, logs, exec, diagnostics, policy, volume, config, bundle,
-# restore, install/uninstall, ca, token, help), reading argv from cli_in and driving the control-plane store. The
+# The nanocloud applet as a fluxor cli-applet fmod: ONE PIC module dispatches
+# the nanocloud verbs (status/get/describe/create/apply/delete/scale, pause,
+# resume, rollout, watch, logs, exec, diagnostics, policy, volume, config,
+# bundle, restore, ca, token, join, help), reading argv from cli_in. The
 # `cli` stack injects the host I/O surface (cli_in/cli_out). Installed + run
 # as `fluxor exec nanocloud -- <cmd>` (busybox symlink → `nanocloud <cmd>`).
-# On-node commands read the store directly; remote/API-backed commands are a
-# follow-up (need a net/api-client surface).
+# Every verb takes `--offline`, `--node <host:port>` and `--kubeconfig
+# <file>` after it. With `--offline` the applet is a stopped node's replica
+# of the store and its verbs read and write the store directly; `join`,
+# `token`, `logs` and `exec` are refused there.
 timer_class = "agnostic"
 
 # argv after `--`, NUL-separated (from cli_in.args_out): [subcommand, args...].
+# One record, up to the 64 KiB cli_in sends: a longer argv is refused by
+# cli_in at launch, never cut.
 [[ports]]
 name = "args"
 direction = "input"
 content_type = "OctetStream"
-buffer_size = 4096
+buffer_size = 65536
 
 # stdin bytes (from cli_in.stdin_out) — consumed only by interactive `exec -it`.
 [[ports]]
@@ -25,6 +29,16 @@ index = 1
 direction = "input"
 content_type = "OctetStream"
 buffer_size = 4096
+
+# The store's consensus state (clustor `consensus.partition_state`,
+# enveloped records), drained every step: what `diagnostics` reports as the
+# store's voters, learners and leader. Wired where the applet is a replica.
+[[ports]]
+name = "members"
+index = 2
+direction = "input"
+content_type = "OctetStream"
+buffer_size = 1024
 
 # stdout → cli_out.bytes_in.
 [[ports]]
@@ -50,3 +64,11 @@ access = "write"
 
 [observability]
 exempt = "One-shot CLI command dispatcher — reads the store, prints, exits"
+
+[capacities]
+# The heap grows from its working set (the module's declared arena) to this
+# on demand: an object read whole for `get`, `describe` or `bundle export`,
+# and the line `bundle apply` is reading, each up to the largest object the
+# store holds (3 MiB). Charged only as it is carved.
+heap_cap = 8388608
+store_subscriptions = 0

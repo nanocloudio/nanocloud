@@ -9,7 +9,7 @@
 # (`/deployments/...`), so `kubectl apply` on a board stored an object no
 # controller ever saw. This test is the seam: the SHIPPED control-plane
 # graph, one authenticated request over its TLS front, and the store's
-# `/replicasets.apps/<ns>/<name>` as the verdict.
+# `/replicasets.apps/<ns>/<name>-<pod-template-hash>` as the verdict.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -83,7 +83,7 @@ store_put "/authn-keys/sa" "$(cat "$D/keyframe.hex")"
 rbac_clusterrole "$STORE/store.log" admin "*" "*"
 rbac_crb "$STORE/store.log" admins admin ServiceAccount admin default
 put_text "/namespaces/default" '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"default"}}'
-put_text "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
+put_text "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
 
 echo "== 2. render the SHIPPED control plane for this node, build it =="
 nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"
@@ -151,39 +151,39 @@ case "$STORED" in *'"name":"web"'*) echo "   stored at /deployments.apps/default
   *) echo "   /deployments.apps/default/web: '$STORED'"; echo "   /deployments/default/web: '$(nc_store_get "$STORE" /deployments/default/web)'"; fail "the API stored the Deployment under a key no controller watches" ;;
 esac
 
-echo "== 5. the controllers act: a ReplicaSet, then Pods =="
+echo "== 5. the controllers act: the template's ReplicaSet, then Pods =="
+H="$(python3 -B "$ROOT/scripts/support/tplhash.py" "$STORED")"
+RSN="web-$H"
 for _ in $(seq 60); do
-  case "$(nc_store_get "$STORE" /replicasets.apps/default/web)" in *'"replicas":2'*) break ;; esac
+  case "$(nc_store_get "$STORE" "/replicasets.apps/default/$RSN")" in *'"replicas":2'*) break ;; esac
   sleep 0.5
 done
-RS="$(nc_store_get "$STORE" /replicasets.apps/default/web)"
-case "$RS" in *'"replicas":2'*'"image":"nginx"'*) echo "   replicaset: ${RS:0:110}..." ;; *) fail "no ReplicaSet for web: '$RS'" ;; esac
+RS="$(nc_store_get "$STORE" "/replicasets.apps/default/$RSN")"
+case "$RS" in *'"replicas":2'*'"image":"nginx"'*) echo "   replicaset $RSN: ${RS:0:110}..." ;; *) fail "no ReplicaSet $RSN for web: '$RS'" ;; esac
 # The ReplicaSet is one a client can decode and select: kind, and the
 # template's labels beside the hash (kubectl get rs -l app=web).
 case "$RS" in *'"kind":"ReplicaSet"'*) ;; *) fail "ReplicaSet lacks its kind: ${RS:0:200}" ;; esac
 case "$RS" in *'"app":"web"'*) echo "   kind ReplicaSet, label app=web" ;; *) fail "ReplicaSet lacks the template's labels: ${RS:0:200}" ;; esac
 for _ in $(seq 60); do
-  case "$(nc_store_get "$STORE" /pods/default/web-1)" in *'"nodeName"'*) break ;; esac
+  case "$(nc_store_get "$STORE" "/pods/default/$RSN-1")" in *'"nodeName"'*) break ;; esac
   sleep 0.5
 done
 for i in 0 1; do
-  POD="$(nc_store_get "$STORE" /pods/default/web-$i)"
-  case "$POD" in *'"nodeName":"node-1"'*) echo "   pod web-$i: scheduled" ;; *) fail "pod web-$i not scheduled" ;; esac
-  case "$POD" in *'"kind":"Pod"'*) ;; *) fail "pod web-$i lacks its kind: ${POD:0:200}" ;; esac
-  case "$POD" in *'"app":"web"'*) ;; *) fail "pod web-$i lacks the template's labels: ${POD:0:200}" ;; esac
-  case "$POD" in *'"pod-template-hash"'*) ;; *) fail "pod web-$i lacks pod-template-hash: ${POD:0:200}" ;; esac
+  POD="$(nc_store_get "$STORE" "/pods/default/$RSN-$i")"
+  case "$POD" in *'"nodeName":"node-1"'*) echo "   pod $RSN-$i: scheduled" ;; *) fail "pod $RSN-$i not scheduled" ;; esac
+  case "$POD" in *'"kind":"Pod"'*) ;; *) fail "pod $RSN-$i lacks its kind: ${POD:0:200}" ;; esac
+  case "$POD" in *'"app":"web"'*) ;; *) fail "pod $RSN-$i lacks the template's labels: ${POD:0:200}" ;; esac
   # The hash is the ReplicaSet's, never empty: a rollout and the selectors
   # tell this template's Pods from another's by it.
-  RSH="$(printf '%s' "$RS" | sed -n 's/.*"pod-template-hash":"\([0-9a-f]*\)".*/\1/p')"
-  case "$POD" in *"\"pod-template-hash\":\"$RSH\""*) [ ${#RSH} = 8 ] || fail "ReplicaSet hash '$RSH' is not 8 hex digits" ;;
-    *) fail "pod web-$i's pod-template-hash is not its ReplicaSet's ($RSH): ${POD:0:300}" ;; esac
+  case "$POD" in *"\"pod-template-hash\":\"$H\""*) ;;
+    *) fail "pod $RSN-$i's pod-template-hash is not its ReplicaSet's ($H): ${POD:0:300}" ;; esac
 done
 r="$(api GET '/api/v1/namespaces/default/pods?labelSelector=app%3Dweb')"
 n="$(printf '%s' "${r#*|}" | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("items",[])))' 2>/dev/null || echo 0)"
 [ "$n" = 2 ] || fail "kubectl get pods -l app=web lists $n Pods, not 2"
-echo "   both Pods hashed as their ReplicaSet ($RSH); -l app=web lists them"
+echo "   both Pods hashed as their ReplicaSet ($H); -l app=web lists them"
 # And the API reads the controllers' ReplicaSet back under the same key.
-r="$(api GET /apis/apps/v1/namespaces/default/replicasets/web)"
-case "$r" in 200\|*'"name":"web"'*) echo "   GET replicasets/web -> 200" ;; *) fail "GET replicaset through the API: ${r:0:160}" ;; esac
+r="$(api GET "/apis/apps/v1/namespaces/default/replicasets/$RSN")"
+case "$r" in 200\|*"\"name\":\"$RSN\""*) echo "   GET replicasets/$RSN -> 200" ;; *) fail "GET replicaset through the API: ${r:0:160}" ;; esac
 
 echo "== E2E green: a Deployment POSTed through the API cascades to scheduled Pods, and the API reads the controllers' objects back =="

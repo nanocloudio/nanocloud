@@ -106,24 +106,28 @@ echo "== 1. build the config + module table from the 3-module lifecycle graph ==
 nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 echo "== 2. create a Deployment (replicas=2) — the forward cascade =="
-store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
+DEP='{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
+store_put "/deployments.apps/default/web" "$DEP"
+# The Deployment's ReplicaSet is `web-<pod-template-hash>`, its Pods
+# `web-<hash>-<i>`.
+RSN="web-$(python3 -B "$ROOT/scripts/support/tplhash.py" "$DEP")"
 run_runtime
 
 echo "== 3. verify Deployment → ReplicaSet → Pods =="
-case "$(store_last /replicasets.apps/default/web)" in *replicas*2*) true ;; *) false ;; esac \
+case "$(store_last "/replicasets.apps/default/$RSN")" in *replicas*2*) true ;; *) false ;; esac \
   || fail "replicaset not created"
-case "$(store_last /pods/default/web-0)" in *nginx*) : ;; *) fail "pod web-0 not created";; esac
-case "$(store_last /pods/default/web-1)" in *nginx*) : ;; *) fail "pod web-1 not created";; esac
-echo "   created: replicaset web + pods web-0, web-1"
+case "$(store_last "/pods/default/$RSN-0")" in *nginx*) : ;; *) fail "pod $RSN-0 not created";; esac
+case "$(store_last "/pods/default/$RSN-1")" in *nginx*) : ;; *) fail "pod $RSN-1 not created";; esac
+echo "   created: replicaset $RSN + pods $RSN-0, $RSN-1"
 
 echo "== 4. delete the Deployment — the GC cascade collects the orphans =="
 store_delete "/deployments.apps/default/web"
 run_runtime
 
 echo "== 5. verify the whole tree is collected =="
-[ -z "$(store_last /replicasets.apps/default/web)" ] || fail "replicaset should be GC'd (owner Deployment gone)"
-[ -z "$(store_last /pods/default/web-0)" ] || fail "pod web-0 should be GC'd (owner ReplicaSet gone)"
-[ -z "$(store_last /pods/default/web-1)" ] || fail "pod web-1 should be GC'd (owner ReplicaSet gone)"
-echo "   collected: replicaset web + pods web-0, web-1"
+[ -z "$(store_last "/replicasets.apps/default/$RSN")" ] || fail "replicaset should be GC'd (owner Deployment gone)"
+[ -z "$(store_last "/pods/default/$RSN-0")" ] || fail "pod $RSN-0 should be GC'd (owner ReplicaSet gone)"
+[ -z "$(store_last "/pods/default/$RSN-1")" ] || fail "pod $RSN-1 should be GC'd (owner ReplicaSet gone)"
+echo "   collected: replicaset $RSN + pods $RSN-0, $RSN-1"
 
 echo "== E2E green: full workload lifecycle — create cascade + ownerRef GC cascade =="

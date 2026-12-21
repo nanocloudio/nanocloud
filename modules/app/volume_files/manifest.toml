@@ -42,6 +42,16 @@ hardware_targets = ["linux"]
 #               A ConfigMap or Secret that is missing and not `optional`
 #               (or an item's key missing) prepares nothing: the container
 #               waits, as upstream's does on a failed mount
+#   projected   `@p/<vol>/<ns>/<mode>/<fsGroup>/<item>|…`, each item
+#   (and        `<path>=<mode>=<source>`: `t~<text>` (a downward-API value),
+#   downward    `c~`/`s~<name>~<key>~<optional>` (a ConfigMap's or Secret's
+#   API `@w`)   key), `k~<id>` (a ServiceAccount token, the mint's answer at
+#               `/token-resp/<id>`, written again each time it is renewed) or
+#               `a~` (the cluster's authority, `/ca-cert`, as PEM) — the
+#               ServiceAccount volume every container is given is one:
+#               `token`, `ca.crt` and `namespace`. A token not there yet
+#               prepares nothing, and the container waits; a cluster with no
+#               authority of its own (`pins`) has an empty `ca.crt`
 #   a rendered  `@f/<vol>/<ns>/<mode>/<fsGroup>/<t>/<c|s>/<name>/<key>/<optional>/<file>`:
 #   file        one key of a ConfigMap (`c`) or Secret (`s`) as `<vol>/<file>`,
 #               mode `<mode>` — a container's `files.nanocloud.io/<container>`

@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Live E2E for the fluxor-native nanocloud CLI:
+# Live E2E for the fluxor-native nanocloud applet:
 # the `nanocloud` command is a cli-applet whose LOGIC is a PIC fmod
-# (modules/app/nanocloud_cli), dispatching subcommands (status, get, describe,
-# create, apply, delete, scale, help) over
-# the `cli` host surface (cli_in/cli_out). It reads argv, drives the
-# control-plane store via storage.namespace LIST, writes output to stdout,
-# latches an exit code, and returns Done so the run-to-completion CLI exits.
+# (modules/app/nanocloud_cli), dispatching verbs (status, get, describe,
+# create, apply, delete, scale, help, …) over the `cli` host surface
+# (cli_in/cli_out). It reads argv, writes output to stdout, latches an exit
+# code, and returns Done so the run-to-completion CLI exits.
 #
-# Proves the CLI is fluxor-native: nanocloud commands are a fmod graph, not
-# traditional clap handlers. Run as `fluxor exec nanocloud -- <cmd>` (busybox
-# symlink → `nanocloud <cmd>`).
+# Every verb here runs `--offline`: the applet is a stopped node's replica of
+# the store, in its state directory. The verbs that need the node's graph
+# running (`join`, `token`, `logs`, `exec`) are refused offline, and a verb
+# without `--offline` is refused until the applet can reach a node's API.
+# Run as `fluxor exec nanocloud -- <cmd>` (busybox symlink → `nanocloud <cmd>`).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -67,12 +68,16 @@ echo "== 2. build config + module table (cli stack expands cli_in/cli_out) =="
 nc_cli_graph "$D" "$D/cli.yaml" || fail "the CLI did not render"
 nc_build_workload "$ROOT" "$D/cli.yaml" "$D/node.img"
 
-run() { # run <expected-exit> <args...>
+raw() { # raw <expected-exit> <args...>: the applet's argv as given
   local want="$1"; shift
   local rc=0
   env -C "$D" "$FLUXOR_RUNTIME" --image "$D/node.img" \
-    -- "$@" >"$D/out.txt" 2>/dev/null || rc=$?
+    -- "$@" >"$D/out.txt" 2>/dev/null </dev/null || rc=$?
   [ "$rc" = "$want" ] || fail "nanocloud $* — exit $rc, want $want"
+}
+run() { # run <expected-exit> <verb> <args...>: the verb, run --offline
+  local want="$1" verb="$2"; shift 2
+  raw "$want" "$verb" --offline "$@"
 }
 
 echo "== 3. nanocloud status =="
@@ -142,57 +147,46 @@ grep -qE "^Namespace:[[:space:]]+default" "$D/out.txt" || fail "describe Namespa
 grep -q '"image":"nginx"'                 "$D/out.txt" || fail "describe should include the body"
 sed 's/^/   /' "$D/out.txt"
 
-echo "== 12. nanocloud logs <id> (sandbox stdout/stderr from the store) =="
-run 0 logs pod-uid-1
-grep -q "starting nginx" "$D/out.txt" || fail "logs missing captured stdout"
-grep -q "ready"          "$D/out.txt" || fail "logs missing second line"
-sed 's/^/   /' "$D/out.txt"
-run 0 logs no-such-pod
-grep -q "(no logs)" "$D/out.txt" || fail "logs of unknown id should say (no logs)"
+echo "== 12. the verbs that need the node's graph running are refused --offline =="
+for v in "logs pod-uid-1" "logs -f pod-uid-1" "exec pod-uid-1 -- /bin/echo hi" "exec -it pod-uid-1 -- /bin/sh" "token builder default" "join 6d1f0b9a83c24e57a0e9b3c1d47f2a68 3f9c2e71a8d04b65c1e9f7a23b8d5c04e6a1f92d7b3c8e05a4d6f1b29c7e3a80"; do
+  # shellcheck disable=SC2086
+  set -- $v
+  run 1 "$@"
+  grep -qx "error: $1 needs the node's graph running, and does not run --offline" "$D/out.txt" \
+    || fail "nanocloud $v --offline was not refused as the guide says"
+done
+[ -z "$(nc_replica_get "$D" /sandbox-exec/pod-uid-1/cli)" ] || fail "a refused exec still wrote its request"
+[ -z "$(nc_replica_get "$D" /tty/pod-uid-1/cli/ctl)" ] || fail "a refused exec -it still opened a terminal"
+[ -z "$(nc_replica_get "$D" /token-req/cli)" ] || fail "a refused token still asked for one"
+echo "   logs, logs -f, exec, exec -it, token and join refused offline, nothing written"
 
-echo "== 13. nanocloud logs -f <id> (follow; exits when the sandbox is terminal) =="
-run 0 logs -f pod-uid-1
-grep -q "starting nginx" "$D/out.txt" || fail "logs -f did not stream the captured output"
-grep -q "ready"          "$D/out.txt" || fail "logs -f missing second line"
-echo "   streamed to end; exited 0 on terminal status"
-
-echo "== 14. nanocloud exec <id> -- <cmd> (arms request + polls; times out sans runner) =="
-# No the sandbox runtime runs in this isolated CLI graph, so the exec request is
-# written to the store but never serviced → the CLI polls to its backstop and
-# reports a timeout (exit 1). The full exec round-trip (real command run inside a
-# sandbox, exit code + output captured) is proven in sandbox-runner-e2e.
-run 1 exec pod-uid-1 -- /bin/echo hi
-grep -q "timed out" "$D/out.txt" || fail "exec with no runner should report a timeout"
-echo "   exec armed + polled + timed out (exit 1); round-trip proven in sandbox-runner-e2e"
-
-echo "== 15. nanocloud exec -it <id> -- <cmd> (opens a pty session; live-runner feature) =="
-# No the sandbox runtime runs here, so -it opens the session (writes the interactive
-# ctl) then streams; we time-box it and assert the ctl was written. The full pty
-# round-trip (stdin<->pty<->stdout) is proven in sandbox-runner-e2e.
-timeout 4 env -C "$D" "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" \
-  -- exec -it pod-uid-1 -- /bin/sh </dev/null >/dev/null 2>&1 || true
-CTL="$(nc_replica_get "$D" /tty/pod-uid-1/cli/ctl)"
-case "$CTL" in
-  open*cmd=/bin/sh*) echo "   -it opened session ctl: '$CTL'" ;;
-  *) fail "exec -it did not write the interactive ctl key: got '$CTL'" ;;
-esac
+echo "== 13. a verb without --offline is refused, naming --offline =="
+raw 1 status
+grep -q "^error: status: .*--offline" "$D/out.txt" || fail "an online status was not refused: $(cat "$D/out.txt")"
+raw 1 get pods --node 127.0.0.1:7443 --kubeconfig /nonexistent
+grep -q "^error: get: .*--offline" "$D/out.txt" || fail "an online get was not refused: $(cat "$D/out.txt")"
+raw 1 join --node 127.0.0.1:7443 6d1f0b9a83c24e57a0e9b3c1d47f2a68 3f9c2e71a8d04b65c1e9f7a23b8d5c04e6a1f92d7b3c8e05a4d6f1b29c7e3a80
+grep -q "^error: join: .*--offline" "$D/out.txt" || fail "an online join was not refused: $(cat "$D/out.txt")"
+raw 1 status --offline --node
+grep -qx "error: --node needs <host>:<port>" "$D/out.txt" || fail "--node with no value: $(cat "$D/out.txt")"
+raw 1 status --offline --kubeconfig
+grep -qx "error: --kubeconfig needs a file" "$D/out.txt" || fail "--kubeconfig with no value: $(cat "$D/out.txt")"
+# The flags may stand anywhere after the verb, and take their values.
+raw 0 get --node 10.0.0.1:7443 pods --offline --kubeconfig=/nonexistent
+grep -qx "web-0" "$D/out.txt" || fail "get with its flags spread: $(cat "$D/out.txt")"
+echo "   online verbs refused; flags taken anywhere after the verb"
 
 echo "== 16. nanocloud ca (cluster CA certificate, published by the device chain) =="
 run 0 ca
 grep -q "3082deadbeefca" "$D/out.txt" || fail "ca did not print the CA cert: got '$(cat "$D/out.txt")'"
 echo "   ca: $(cat "$D/out.txt")"
 
-echo "== 17. nanocloud token <sa> (mint request + poll; times out with no mint running) =="
-# No mint runs here, so the request is written but never serviced → timeout.
-# The real ES256 JWT mint is proven in sa-token-e2e.sh.
-run 1 token builder default
-grep -q "timed out" "$D/out.txt" || fail "token with no runner should report a timeout"
-echo "   token armed + polled + timed out (exit 1); mint proven in sa-token-e2e"
-
 echo "== 18. store-native admin verbs: diagnostics / policy / volume / config / get devices =="
 run 0 diagnostics
 grep -q "control-plane store: reachable" "$D/out.txt" || fail "diagnostics missing health line"
+# A one-voter group: replica 0 votes, no learners, and leads.
+grep -qE "^  store members: +voters=0 learners=- leader=0$" "$D/out.txt" \
+  || fail "diagnostics store members row: $(cat "$D/out.txt")"
 grep -qE "pods +4" "$D/out.txt" || fail "diagnostics wrong pod count: $(cat "$D/out.txt")"
 run 0 policy
 grep -q "allow-web" "$D/out.txt" || fail "policy did not list networkpolicies"
@@ -200,7 +194,7 @@ grep -q "enforced=1;rules=3" "$D/out.txt" || fail "policy did not show the enfor
 run 0 volume
 grep -q "data" "$D/out.txt" || fail "volume did not list the PVC"
 run 0 config
-grep -q "in-cluster" "$D/out.txt" || fail "config output wrong"
+grep -q "offline" "$D/out.txt" || fail "config output wrong"
 run 0 get devices
 grep -qx "sensor1" "$D/out.txt" || fail "get devices did not list sensor1"
 run 0 get networkpolicies
@@ -217,24 +211,24 @@ echo "   exported $(wc -l < "$D/out.txt") objects"
 echo "== 20. nanocloud watch <resource> (stream a listing; kubectl get -w semantics) =="
 # watch runs until killed; time-box it and assert it emitted the initial snapshot.
 timeout 4 env -C "$D" "$FLUXOR_RUNTIME" \
-  --image "$D/node.img" -- watch pods </dev/null >"$D/watch.txt" 2>/dev/null || true
+  --image "$D/node.img" -- watch pods --offline </dev/null >"$D/watch.txt" 2>/dev/null || true
 grep -q "^---- pods ----" "$D/watch.txt" || fail "watch did not emit a snapshot header: $(cat "$D/watch.txt")"
 grep -qx "web-0" "$D/watch.txt" || fail "watch snapshot missing web-0"
 echo "   watch streamed the pods snapshot"
 
 echo "== 21. nanocloud bundle apply (round-trip: export | apply into a fresh store) =="
 env -C "$D" "$FLUXOR_RUNTIME" --image "$D/node.img" \
-  -- bundle export </dev/null >"$D/bundle.txt" 2>/dev/null || true
+  -- bundle export --offline </dev/null >"$D/bundle.txt" 2>/dev/null || true
 D2="$(mktemp -d /tmp/nc-cli-restore-XXXXXX)"; trap 'rm -rf "$D" "$D2"' EXIT
 # A fresh node: its own replica, its own store.
 nc_cli_graph "$D2" "$D2/cli.yaml" || fail "the second CLI did not render"
 nc_build_workload "$ROOT" "$D2/cli.yaml" "$D2/node.img"
 env -C "$D2" "$FLUXOR_RUNTIME" --image "$D2/node.img" \
-  -- bundle apply <"$D/bundle.txt" >"$D2/apply.txt" 2>/dev/null || true
+  -- bundle apply --offline <"$D/bundle.txt" >"$D2/apply.txt" 2>/dev/null || true
 grep -q "applied [1-9]" "$D2/apply.txt" || fail "bundle apply did not apply objects: $(cat "$D2/apply.txt")"
 # the restored store now serves the same pods.
 env -C "$D2" "$FLUXOR_RUNTIME" --image "$D2/node.img" \
-  -- get pods </dev/null >"$D2/pods.txt" 2>/dev/null || true
+  -- get pods --offline </dev/null >"$D2/pods.txt" 2>/dev/null || true
 grep -qx "web-0" "$D2/pods.txt" || fail "restored store missing web-0: $(cat "$D2/pods.txt")"
 echo "   $(cat "$D2/apply.txt" | tr -d '\n') → restored store serves web-0"
 
@@ -256,15 +250,81 @@ run 0 resume pod-uid-1
 [ "$(nc_replica_get "$D" /sandbox-pause/pod-uid-1)" = "resume" ] || fail "resume <sandbox id> did not ask the sandbox"
 echo "   pause/resume <ns/name> (the annotation, others kept), <sandbox id> (/sandbox-pause/)"
 
-echo "== 21c. nanocloud logs -f: the stream from its offset (a trimmed tail is not misread) =="
-run 0 logs -f pod-uid-2
-[ "$(cat "$D/out.txt")" = "cdef" ] || fail "logs -f pod-uid-2: '$(cat "$D/out.txt")'"
-echo "   logs -f pod-uid-2: the kept tail (bytes 2..6 of 6), then the end with its sandbox"
+echo "== 21c. large objects are read, written and bundled whole, never cut =="
+# A ConfigMap of ~6 KiB: past the 4 KiB a value buffer holds, the 2 KiB an
+# answer buffer holds and the 1 KiB argv once took.
+BIG="$(python3 -B -c 'print("{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\",\"metadata\":{\"name\":\"big\",\"namespace\":\"default\"},\"data\":{\"blob\":\"" + "x" * 6144 + "\"}}")')"
+run 0 apply configmaps default/big "$BIG"
+grep -q 'configmaps "default/big" created' "$D/out.txt" || fail "apply of a 6 KiB object: $(head -c 200 "$D/out.txt")"
+run 0 get configmaps default/big
+[ "$(cut -f2- "$D/out.txt")" = "$BIG" ] || fail "get did not print the 6 KiB object whole ($(wc -c <"$D/out.txt") bytes)"
+run 0 describe configmaps default/big
+tail -n 1 "$D/out.txt" | grep -qxF "$BIG" || fail "describe did not print the 6 KiB object whole"
+run 0 bundle export
+grep -qxF "/configmaps/default/big	$BIG" "$D/out.txt" || fail "bundle export cut or left out the 6 KiB object"
+# An argv past what cli_in carries is refused at launch, not cut.
+HUGE="$(python3 -B -c 'print("{" + "x" * 70000 + "}")')"
+rc=0
+# (The runtime says so and then does not exit: the timeout ends it.)
+timeout 30 env -C "$D" "$FLUXOR_RUNTIME" --image "$D/node.img" -- apply configmaps default/huge --offline "$HUGE" \
+  >"$D/out.txt" 2>"$D/err.txt" </dev/null || rc=$?
+[ "$rc" != 0 ] || fail "a 70 KB argv was taken"
+grep -q "more than the 65536 bytes" "$D/err.txt" || fail "a 70 KB argv was not refused by name: $(tail -3 "$D/err.txt")"
+echo "   6 KiB object applied, read, described and exported whole; a 70 KB argv refused at launch"
+
+echo "== 21d. bundle apply streams any length and refuses a line it cannot write =="
+D3="$(mktemp -d /tmp/nc-cli-bundle-XXXXXX)"; trap 'rm -rf "$D" "$D2" "$D3"' EXIT
+nc_cli_graph "$D3" "$D3/cli.yaml" || fail "the third CLI did not render"
+nc_build_workload "$ROOT" "$D3/cli.yaml" "$D3/node.img"
+apply3() { # apply3 <expected-exit> <bundle-file>
+  local rc=0
+  env -C "$D3" "$FLUXOR_RUNTIME" --image "$D3/node.img" -- bundle apply --offline \
+    <"$2" >"$D3/out.txt" 2>/dev/null || rc=$?
+  [ "$rc" = "$1" ] || fail "bundle apply <$2 — exit $rc, want $1: $(cat "$D3/out.txt")"
+}
+get3() { env -C "$D3" "$FLUXOR_RUNTIME" --image "$D3/node.img" -- get --offline "$@" </dev/null 2>/dev/null; }
+# 200 objects (past the 8 KiB the bundle once held whole), the big one
+# among them, the last line with no newline.
+python3 -B - "$D3/many.txt" "$BIG" <<'PY'
+import sys
+out, big = sys.argv[1], sys.argv[2]
+with open(out, "w") as f:
+    for i in range(200):
+        f.write(f'/configmaps/default/cm-{i:03d}\t{{"apiVersion":"v1","kind":"ConfigMap","metadata":{{"name":"cm-{i:03d}","namespace":"default"}}}}\n')
+    f.write(f"/configmaps/default/big\t{big}")
+PY
+apply3 0 "$D3/many.txt"
+grep -qx "applied 201 objects" "$D3/out.txt" || fail "bundle apply of 201 lines: $(cat "$D3/out.txt")"
+[ "$(get3 configmaps | grep -c '^cm-')" = 200 ] || fail "the 200 small objects were not all applied"
+[ "$(get3 configmaps default/big | cut -f2-)" = "$BIG" ] || fail "the big object was not applied whole"
+# A line that is not <key><TAB><json>: refused by its number, the lines
+# before it written.
+printf '/configmaps/default/ok-1\t{"kind":"ConfigMap"}\nno tab here\n/configmaps/default/ok-2\t{}\n' >"$D3/bad.txt"
+apply3 1 "$D3/bad.txt"
+grep -qx "error: line 2: not a bundle line (<key><TAB><json>); 1 objects applied before it" "$D3/out.txt" \
+  || fail "a malformed line: $(cat "$D3/out.txt")"
+get3 configmaps | grep -qx "ok-1" || fail "the line before the malformed one was not written"
+get3 configmaps | grep -qx "ok-2" && fail "the line after the malformed one was written"
+# A key longer than the store holds.
+python3 -B -c 'print("/configmaps/default/" + "k" * 300 + "\t{}")' >"$D3/longkey.txt"
+apply3 1 "$D3/longkey.txt"
+grep -q "^error: line 1: the key is longer than the store holds" "$D3/out.txt" || fail "a long key: $(cat "$D3/out.txt")"
+# An object past the store's largest (3 MiB), and a line past the longest
+# a key and such an object make.
+python3 -B -c 'import sys; sys.stdout.write("/configmaps/default/huge\t{" + "x" * (3 * 1024 * 1024 + 16) + "}\n")' >"$D3/longline.txt"
+apply3 1 "$D3/longline.txt"
+grep -q "^error: line 1: the object is larger than the store holds (3 MiB)" "$D3/out.txt" || fail "a 3 MiB object: $(cat "$D3/out.txt")"
+python3 -B -c 'import sys; sys.stdout.write("/configmaps/default/huge\t{" + "x" * (3 * 1024 * 1024 + 512) + "}\n")' >"$D3/longline.txt"
+apply3 1 "$D3/longline.txt"
+grep -q "^error: line 1: longer than the store's largest object (3 MiB)" "$D3/out.txt" || fail "a long line: $(cat "$D3/out.txt")"
+echo "   201 lines streamed (one of 6 KiB); malformed line, long key and 3 MiB line each refused by number"
 
 echo "== 22. errors: unknown command / resource exit non-zero; help exits 0 =="
-run 0 help
+raw 0 help
 grep -q "commands:" "$D/out.txt" || fail "help output"
-run 1 bogus
+raw 0
+grep -q "commands:" "$D/out.txt" || fail "no verb lists the verbs"
+raw 1 bogus
 grep -q "unknown command" "$D/out.txt" || fail "bogus should report unknown command"
 run 1 get widgets
 grep -q "unknown resource" "$D/out.txt" || fail "get widgets should report unknown resource"

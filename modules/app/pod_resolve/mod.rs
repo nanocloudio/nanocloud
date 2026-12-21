@@ -23,6 +23,11 @@ pub mod store {
 }
 pub use store::write;
 pub use store::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod json {
     include!("../_shared/json.rs");
 }
@@ -41,6 +46,11 @@ pub mod netdecl {
     include!("../_shared/netdecl.rs");
 }
 pub use netdecl::*;
+pub mod podvol {
+    use super::*;
+    include!("../_shared/podvol.rs");
+}
+pub use podvol::*;
 pub mod podres {
     use super::*;
     include!("../_shared/podres.rs");
@@ -139,6 +149,9 @@ struct State {
     leased: u32,
     last_hb_ms: u64,
     last_hb_sum: u32,
+    /// The answer `request_out` refused a record with for good (0: none):
+    /// the step fails with it.
+    write_refused: i32,
     nag: ReadNag,
 }
 
@@ -263,6 +276,7 @@ pub unsafe extern "C" fn module_new(
     s.cid = 0;
     s.finished = 0;
     s.leased = 0;
+    s.write_refused = 0;
     let _ = (params, params_len);
     0
 }
@@ -285,7 +299,11 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             s.last_retry_ms = now;
             retry_take(s);
         }
-        // A few Pods a step: each is a handful of reads.
+        let mut wake = Wake::new(now);
+        // A few Pods a step: each is a handful of reads. A Pod done leaves
+        // the next for another pass, since a record left unread does not
+        // step the module again; a Pod held on a read or a full channel is
+        // stepped by the store's answer or the channel's drain.
         for _ in 0..4 {
             if !flush(s, sys) {
                 break;
@@ -304,14 +322,42 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 }
             }
             if !resolve(s, sys) {
-                // A read not answered yet: this Pod again next step.
+                // A read not answered yet: this Pod again when the store
+                // answers.
                 s.waited = s.waited.wrapping_add(1);
                 break;
             }
+            wake.again();
+        }
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
         heartbeat(s, sys);
+        arm_wake(s, sys, &mut wake);
         StepReturn::Continue
     }
+}
+
+/// Arm the next step on the clock: the next look at the Pods waiting on a
+/// ConfigMap or Secret while any waits, and the heartbeat while telemetry
+/// is collected and something moved.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, wake: &mut Wake) {
+    if s.rec_len == 0 && s.retry_len.iter().any(|&l| l > 0) {
+        wake.at(s.last_retry_ms.saturating_add(RETRY_MS));
+    }
+    if dev_telemetry_enabled(sys) && hb_sum(s) != s.last_hb_sum {
+        wake.at(s.last_hb_ms.saturating_add(HB_MS));
+    }
+    wake.arm(sys);
+}
+
+/// What the heartbeat reports moving: every Pod resolved, waited on,
+/// refused or finished.
+fn hb_sum(s: &State) -> u32 {
+    s.resolved
+        .wrapping_add(s.waited)
+        .wrapping_add(s.refused)
+        .wrapping_add(s.finished)
 }
 
 /// Resolve the held Pod from its cursor on. True when the Pod is done (or
@@ -485,6 +531,28 @@ unsafe fn resolve(s: &mut State, sys: &SyscallTable) -> bool {
                 OP_CREATE,
                 ck.get(..ckl).unwrap_or(&[]),
                 Src::Claim(at, nl),
+            );
+            at += nl + 1;
+        }
+        // The ServiceAccount tokens its volumes name, asked of the mint
+        // (sa_token.plan) — put-if-changed: one asked already costs a read.
+        let mut at = 0usize;
+        while at < s.x.tokens_len {
+            let rest = s.x.tokens.get(at..s.x.tokens_len).unwrap_or(&[]);
+            let Some(nl) = rest.iter().position(|&c| c == b'\n') else {
+                break;
+            };
+            let line = rest.get(..nl).unwrap_or(&[]);
+            let Some(sp) = line.iter().position(|&c| c == b' ') else {
+                break;
+            };
+            let mut tk = [0u8; MAX_KEY];
+            let tkl = cat(&mut tk, &[b"token-req/", line.get(..sp).unwrap_or(&[])]);
+            queue(
+                s,
+                OP_PUT,
+                tk.get(..tkl).unwrap_or(&[]),
+                Src::Token(at + sp + 1, nl - sp - 1),
             );
             at += nl + 1;
         }
@@ -679,6 +747,8 @@ enum Src {
     Probes(usize),
     /// A claim's document: its offset and length in `x.claims`.
     Claim(usize, usize),
+    /// A token request: its offset and length in `x.tokens`.
+    Token(usize, usize),
 }
 
 /// A request onto the queue; false when it does not fit (refused whole).
@@ -688,6 +758,7 @@ fn queue(s: &mut State, op: i64, key: &[u8], src: Src) -> bool {
         Src::Spec(n) => s.spec.get(..n).unwrap_or(&[]),
         Src::Probes(n) => s.x.probes.get(..n).unwrap_or(&[]),
         Src::Claim(a, n) => s.x.claims.get(a..a + n).unwrap_or(&[]),
+        Src::Token(a, n) => s.x.tokens.get(a..a + n).unwrap_or(&[]),
     };
     let mut req = [0u8; REQ];
     let Some(rl) = put_request(&mut req, s.cid, op, key, value) else {
@@ -797,8 +868,15 @@ unsafe fn flush(s: &mut State, sys: &SyscallTable) -> bool {
             s.outq_at = 0;
             return true;
         };
-        if s.request_out >= 0 && (sys.channel_write)(s.request_out, rest.as_ptr(), fl) <= 0 {
-            return false;
+        if s.request_out >= 0 {
+            let w = (sys.channel_write)(s.request_out, rest.as_ptr(), fl);
+            if w < 0 && w != answer::RETRY {
+                s.write_refused = w;
+                return false;
+            }
+            if w <= 0 {
+                return false;
+            }
         }
         s.outq_at += fl;
     }
@@ -807,16 +885,15 @@ unsafe fn flush(s: &mut State, sys: &SyscallTable) -> bool {
     true
 }
 
+/// How often the heartbeat may be said.
+const HB_MS: u64 = 10_000;
+
 /// `[pod_resolve] hb resolved=… waited=… refused=…`, every 10 s while any
 /// moved, so a stalled resolver is visible.
 unsafe fn heartbeat(s: &mut State, sys: &SyscallTable) {
     let now = dev_millis(sys);
-    let sum = s
-        .resolved
-        .wrapping_add(s.waited)
-        .wrapping_add(s.refused)
-        .wrapping_add(s.finished);
-    if sum == s.last_hb_sum || now.wrapping_sub(s.last_hb_ms) < 10_000 {
+    let sum = hb_sum(s);
+    if sum == s.last_hb_sum || now.wrapping_sub(s.last_hb_ms) < HB_MS {
         return;
     }
     s.last_hb_ms = now;

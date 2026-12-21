@@ -33,6 +33,11 @@ pub mod wire;
 
 use admin_client as ac;
 
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod loam_ops {
     use super::*;
     include!("../_shared/loam_ops.rs");
@@ -120,6 +125,12 @@ struct State {
     /// The last failure was logged; a run of the same one is not.
     logged_why: u8,
     retry_at: u64,
+    /// Whether this step moved a record in or out: what is left goes in the
+    /// next pass, since bytes left unread do not step the module again.
+    moved: bool,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
 
     /// The pipeline op being answered.
     op: i64,
@@ -401,6 +412,8 @@ pub unsafe extern "C" fn module_new(
     s.link = LINK_DOWN;
     s.down_code = Code::Unavailable;
     s.logged_why = LOGGED_NOTHING;
+    s.moved = false;
+    s.write_refused = 0;
     params_def::set_defaults(s);
     params_def::parse_tlv(s, params, params_len);
     0
@@ -418,31 +431,91 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
-        if s.resolved == 0 {
-            s.admin_in = dev_channel_port(sys, PORT_INPUT, 1);
-            s.admin_out = dev_channel_port(sys, PORT_OUTPUT, 1);
-            s.resolved = 1;
+        s.moved = false;
+        let before = ac::progress(&s.client);
+        step_body(s, sys);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
-        if s.request_in < 0 || s.response_out < 0 || s.admin_out < 0 || s.admin_in < 0 {
-            return StepReturn::Continue;
+        if ac::progress(&s.client) != before {
+            s.moved = true;
         }
-        if s.configured == 0 {
-            configure(s, sys);
-        }
-        if s.configured == 1 {
-            drive_link(s, sys);
-        }
-        if s.reply_len != 0 {
-            flush_reply(s, sys);
-            return StepReturn::Continue;
-        }
-        if s.busy != 0 {
-            pump(s, sys);
-            return StepReturn::Continue;
-        }
-        admit(s, sys);
+        arm_wake(s, sys);
         StepReturn::Continue
     }
+}
+
+unsafe fn step_body(s: &mut State, sys: &SyscallTable) {
+    if s.resolved == 0 {
+        s.admin_in = dev_channel_port(sys, PORT_INPUT, 1);
+        s.admin_out = dev_channel_port(sys, PORT_OUTPUT, 1);
+        s.resolved = 1;
+    }
+    if s.request_in < 0 || s.response_out < 0 || s.admin_out < 0 || s.admin_in < 0 {
+        return;
+    }
+    if s.configured == 0 {
+        configure(s, sys);
+    }
+    if s.configured == 1 {
+        drive_link(s, sys);
+    }
+    if s.reply_len != 0 {
+        flush_reply(s, sys);
+        return;
+    }
+    if s.busy != 0 {
+        pump(s, sys);
+        return;
+    }
+    admit(s, sys);
+}
+
+/// Arm the next step: the next dial while the session is down, the client's
+/// own setup deadline while it comes up, the job's timeout, and the next
+/// pass when this one moved a record or the session. A request or a frame
+/// from `tls` arriving, a full output draining and the file system
+/// answering step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable) {
+    let mut wake = Wake::new(dev_millis(sys));
+    if s.configured == 1 {
+        if s.link == LINK_DOWN {
+            wake.at(s.retry_at);
+        } else if let Some(at) = ac::deadline_ms(&s.client) {
+            wake.at(at);
+        }
+    }
+    if s.busy != 0 {
+        // Given up once strictly past the timeout (`pump`).
+        wake.at(s
+            .started
+            .saturating_add(u64::from(s.timeout_ms))
+            .saturating_add(1));
+    }
+    if s.moved {
+        wake.again();
+    }
+    wake.arm(sys);
+}
+
+/// Write one record to `chan`: true when it went out. A record the channel
+/// can never carry is recorded in `write_refused`, which fails the step.
+unsafe fn put_record(
+    s: &mut State,
+    sys: &SyscallTable,
+    chan: i32,
+    rec: *const u8,
+    len: usize,
+) -> bool {
+    let rc = (sys.channel_write)(chan, rec, len);
+    if rc > 0 {
+        s.moved = true;
+        return true;
+    }
+    if rc < 0 && rc != abi::kernel_abi::answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    false
 }
 
 unsafe fn log(sys: &SyscallTable, level: u8, m: &[u8]) {
@@ -561,6 +634,7 @@ unsafe fn read_transport(s: &mut State, sys: &SyscallTable) {
         let reader = &mut *(&mut s.reader as *mut ac::NetReader);
         match ac::read_frame(reader, sys, s.admin_in) {
             ac::Frame::Whole(ty, payload) => {
+                s.moved = true;
                 if s.link == LINK_UP {
                     ac::feed(&mut s.client, sys, ty, payload);
                 }
@@ -649,6 +723,7 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
         return;
     };
     s.held_len = len as u16;
+    s.moved = true;
     let rec = core::slice::from_raw_parts(s.held.as_ptr(), len);
     s.op = frame_i64(rec, 2);
     if s.configured != 1 {
@@ -912,7 +987,7 @@ unsafe fn answer(s: &mut State, sys: &SyscallTable, code: Code) {
 /// Put the finished outcome on `response_out`, or keep it for the next step.
 unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) {
     let n = s.reply_len as usize;
-    if (sys.channel_write)(s.response_out, s.reply.as_ptr(), n) > 0 {
+    if put_record(s, sys, s.response_out, s.reply.as_ptr(), n) {
         s.reply_len = 0;
         s.answered = s.answered.wrapping_add(1);
     }

@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
-# A deadline is a store record, and a timer is an fd.
+# A deadline is a store record, and its alarm is the source's wake window.
 #
 # store_source with `due = deadline` stamps the monotonic clock on every record
-# (58) and arms a KERNEL timer fd for the earliest deadline ahead. The kernel
-# steps the source when it fires — the timer wakes its owner and bounds the
-# idle sleep (fluxor: fd::timer_pump) — the scan re-runs, the record whose time
-# has come arrives with now >= deadline, and a plain decision deletes it.
-# Nothing polls: between deadlines the graph is idle at its relaxed backstop.
-#
-# The domain is ADAPTIVE with a 50 ms backstop (the kernel's ceiling). The
-# sharper proof is fluxor's own timer_wake_contract; here the property is
-# end-to-end: a deadline in a record, met, with no polling in the graph.
+# (58) and arms its wake window (the kernel's WAKE_AT) for the earliest deadline
+# ahead. The kernel steps the source when the window comes due and bounds the
+# idle sleep by it, the scan re-runs, the record whose time has come arrives
+# with now >= deadline, and a plain decision deletes it. Nothing polls:
+# between deadlines the graph sleeps, and the window is the only thing that
+# wakes it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -82,9 +79,6 @@ scheduler:
 execution:
   domains:
     - name: main
-      adaptive_flags: 1
-      tick_min_us: 1000
-      tick_max_us: 50000
 modules:
   - name: leases
     type: store_source
@@ -134,8 +128,8 @@ sleep 1.5
 [ -n "$(store_last /leases/long)" ]   || fail "long (60 s) must still be live"
 echo "   medium reaped at its deadline, long live"
 
-echo "== 3. nothing in the graph polls: the source is on an idle adaptive domain =="
+echo "== 3. nothing in the graph polls: the source sleeps between deadlines =="
 kill "$RUNTIME_PID" 2>/dev/null || true; wait "$RUNTIME_PID" 2>/dev/null || true; RUNTIME_PID=""
-echo "   deadlines met on an idle adaptive domain — woken by the kernel timer the source armed"
+echo "   deadlines met on an idle domain — woken by the window the source armed"
 
-echo "== E2E green: a deadline is a store record; the kernel timer wakes the source when it comes due =="
+echo "== E2E green: a deadline is a store record; the source's wake window steps it when it comes due =="

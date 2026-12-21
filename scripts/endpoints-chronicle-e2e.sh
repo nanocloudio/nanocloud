@@ -513,7 +513,7 @@ run 6
 echo "   byhand: the user's Endpoints and EndpointSlices unchanged with their selectorless Service, and after it is deleted"
 
 echo "== 8. a graceful deletion: serving while ready, terminating when not, its drain moment kept =="
-store_put "/nodes/node-z" '{"metadata":{"name":"node-z","labels":{"topology.kubernetes.io/zone":"zone-a"}}}'
+store_put "/nodes/node-z" '{"metadata":{"name":"node-z","labels":{"nanocloud.io/volumes":"true","topology.kubernetes.io/zone":"zone-a"}}}'
 store_put "/services/default/drain" '{"metadata":{"name":"drain"},"spec":{"selector":{"app":"drain"}}}'
 store_put "/pods/default/d-1" '{"metadata":{"name":"d-1","uid":"ud1","labels":{"app":"drain"}},"spec":{"nodeName":"node-z","terminationGracePeriodSeconds":45},"status":{"podIP":"10.0.0.21","conditions":[{"type":"Ready","status":"True"}]}}'
 run 7

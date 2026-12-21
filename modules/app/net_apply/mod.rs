@@ -22,6 +22,11 @@ pub mod field {
     include!("../_shared/field.rs");
 }
 pub use field::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 use abi::contracts::net::policy as wire;
 
@@ -38,13 +43,13 @@ const MAX_VALUE: usize = 2048;
 /// host profile, so a table that fits here fits there.
 const TABLE: usize = 8192;
 const MAX_PARAM: usize = 96;
-/// Steps between re-applies while a failure stands (nft missing, a refused
-/// table): retried, not spun.
-const RETRY_STEPS: u32 = 1000;
-/// Steps between reads of an applied table's state while it is not yet in
-/// force (`enforced=pending`): an enforcer reports what it applied when it
-/// has, and nothing pushes that here.
-const POLL_STEPS: u32 = 100;
+/// Milliseconds between re-applies while a failure stands (nft missing, a
+/// refused table): retried, not spun.
+const RETRY_MS: u64 = 1000;
+/// Milliseconds between reads of an applied table's state while it is not
+/// yet in force (`enforced=pending`): an enforcer reports what it applied
+/// when it has, and nothing pushes that here.
+const POLL_MS: u64 = 100;
 /// The most prefixes `prefix` lists (`,`-separated): one subscription each.
 const MAX_PREFIXES: usize = 2;
 const MAX_NODE_NAME: usize = 64;
@@ -57,9 +62,10 @@ struct State {
     resolved: u32,
     subscribed: u32,
     /// An apply is owed: set by a ring (and at start), cleared only when
-    /// one runs; a failed one is owed again after `RETRY_STEPS`.
+    /// one runs; a failed one is owed again at `retry_at`.
     dirty: u32,
-    backoff: u32,
+    /// When a failed apply is run again (`dev_millis`; 0: none owed).
+    retry_at: u64,
 
     prefix: [u8; MAX_PARAM],
     prefix_len: u16,
@@ -88,9 +94,9 @@ struct State {
     last_rules: u32,
     last_gen: u64,
     last_notes: u8,
-    /// Steps to the next read of its state while it is not in force (0: in
-    /// force, or nothing applied).
-    poll: u32,
+    /// When its state is next read while it is not in force (`dev_millis`;
+    /// 0: in force, or nothing applied).
+    poll_at: u64,
     /// The provider's CAPS once it has answered ([`provider_caps`]).
     caps: u32,
     caps_known: u8,
@@ -637,11 +643,11 @@ unsafe fn ask_status(s: &mut State, sys: &SyscallTable) {
 enum Applied {
     /// The platform took the table (or it was unchanged).
     Taken,
-    /// Not this time: asked again after `RETRY_STEPS`.
+    /// Not this time: asked again after `RETRY_MS`.
     Retry,
     /// The store refused a read for good: asked again at once it answers
     /// the same, so the old table stands, the status says so, and it is
-    /// asked again after `RETRY_STEPS` — the change that rang is still owed
+    /// asked again after `RETRY_MS` — the change that rang is still owed
     /// an apply, and its ring is not repeated.
     Failed,
     /// The provider has not answered yet (`RETRY`), or still holds an
@@ -716,10 +722,10 @@ unsafe fn say_applied(s: &mut State, sys: &SyscallTable) {
         // enforces the table; read again.
         _ => b"enforced=0;rules=",
     };
-    s.poll = if matches!(flags, Some(f) if f & wire::state::ENFORCED != 0) {
+    s.poll_at = if matches!(flags, Some(f) if f & wire::state::ENFORCED != 0) {
         0
     } else {
-        POLL_STEPS
+        dev_millis(sys).saturating_add(POLL_MS)
     };
     let mut st = [0u8; 128];
     let q = append(&mut st, 0, word);
@@ -911,7 +917,7 @@ pub unsafe extern "C" fn module_new(
         s.resolved = 0;
         s.subscribed = 0;
         s.dirty = 1;
-        s.backoff = 0;
+        s.retry_at = 0;
         s.prefix_len = 0;
         s.table_len = 0;
         s.status_key_len = 0;
@@ -922,7 +928,7 @@ pub unsafe extern "C" fn module_new(
         s.last_rules = 0;
         s.last_gen = 0;
         s.last_notes = 0;
-        s.poll = 0;
+        s.poll_at = 0;
         s.caps = 0;
         s.caps_known = 0;
         s.applied = 0;
@@ -968,7 +974,8 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 if i >= s.subscribed {
                     let rc = store_subscribe(sys, one, 0);
                     if not_yet(rc) {
-                        // Not yet: no subscription was made; asked next step.
+                        // Not yet: no subscription was made; asked again when
+                        // the store can take it.
                         return StepReturn::Continue;
                     }
                     if let (Some(h), true) = (s.subs.get_mut(i as usize), rc >= 0) {
@@ -986,26 +993,43 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         if s.status_owed != 0 {
             ask_status(s, sys);
         }
-        if s.backoff > 0 {
-            s.backoff -= 1;
-            if s.backoff == 0 {
-                s.dirty = 1;
-            }
+        let now = dev_millis(sys);
+        if s.retry_at != 0 && now >= s.retry_at {
+            s.retry_at = 0;
+            s.dirty = 1;
         }
-        if s.dirty != 0 && s.backoff == 0 {
+        if s.dirty != 0 && s.retry_at == 0 {
             s.dirty = 0;
             match apply(s, sys) {
-                Applied::Retry | Applied::Failed => s.backoff = RETRY_STEPS,
+                Applied::Retry | Applied::Failed => s.retry_at = now.saturating_add(RETRY_MS),
                 Applied::Again => s.dirty = 1,
                 _ => {}
             }
-        } else if s.poll > 0 && s.status_owed == 0 {
+        } else if s.poll_at != 0 && s.status_owed == 0 && now >= s.poll_at {
             // Applied, not yet in force: its state read again until it is.
-            s.poll -= 1;
-            if s.poll == 0 {
-                say_applied(s, sys);
-            }
+            s.poll_at = 0;
+            say_applied(s, sys);
         }
+        arm_wake(s, sys, now);
         StepReturn::Continue
     }
+}
+
+/// Arm the next step on the clock: the re-apply of a failed table, and the
+/// next read of an applied table's state while it is not in force. A ring
+/// on a watched prefix, and a provider or store that answered "not yet",
+/// step the module by themselves.
+///
+/// # Safety
+///
+/// `sys` is the live syscall table.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, now: u64) {
+    let mut wake = Wake::new(now);
+    if s.retry_at != 0 {
+        wake.at(s.retry_at);
+    }
+    if s.poll_at != 0 && s.status_owed == 0 {
+        wake.at(s.poll_at);
+    }
+    wake.arm(sys);
 }

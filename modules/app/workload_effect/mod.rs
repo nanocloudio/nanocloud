@@ -51,6 +51,11 @@ pub mod netdecl {
     include!("../_shared/netdecl.rs");
 }
 pub use netdecl::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 const WL_CREATE: u32 = abi::registry::workload::CREATE;
 const WL_START: u32 = abi::registry::workload::START;
@@ -603,6 +608,16 @@ struct State {
     /// not answered yet ("not yet", not absence): taken again, before any new op, on a later step.
     held_op: [u8; REQ_BUF],
     held_op_len: u16,
+    /// Work this step left for the next pass: an op taken (another may wait
+    /// unread), a staged CREATE or a pack read that moved, session records
+    /// read off the lane.
+    again: u8,
+    /// The kernel had no randomness for the boot's nonce: asked again
+    /// `RANDOM_RETRY_MS` later.
+    rand_wait: u8,
+    /// The answer `event_out` refused an event with for good (0: none): the
+    /// step fails with it.
+    write_refused: i32,
     /// The spec of a graph or host workload's CREATE, held while staged.
     cbuf: [u8; WL_CREATE_HEADER + MAX_SRC + MAX_OPTS],
     /// A graph workload's environment, decoded for its env binds.
@@ -791,6 +806,9 @@ unsafe fn flush(s: &mut State) -> bool {
     let w = (sys.channel_write)(s.event_out, s.pend.as_ptr().add(at), len - at);
     if w > 0 {
         s.pend_at += w as u16;
+    } else if w < 0 && w != answer::RETRY {
+        s.write_refused = w;
+        return false;
     }
     if s.pend_at as usize >= len {
         s.pend_at = 0;
@@ -893,6 +911,9 @@ unsafe fn emit(
     }
     ev[0] = n;
     let w = (sys.channel_write)(s.event_out, s.ev.as_ptr(), p);
+    if w < 0 && w != answer::RETRY {
+        s.write_refused = w;
+    }
     let w = if w < 0 { 0 } else { w as usize };
     if w < p {
         s.pend[..p - w].copy_from_slice(&s.ev[w..p]);
@@ -4475,9 +4496,9 @@ unsafe fn sess_end(s: &mut State, k: usize, code: i32) {
 ///   record is read, so the events keep the lane's order;
 /// - the records it sends: `OPENED`, `REFUSED`, `OUTPUT`, `DROPPED`,
 ///   `EXITED`.
-unsafe fn pump(s: &mut State) {
+unsafe fn pump(s: &mut State) -> bool {
     if s.sess_out < 0 || s.sess_in < 0 {
-        return;
+        return false;
     }
     let sys = &*s.syscalls;
     // Owed down the lane.
@@ -4528,11 +4549,12 @@ unsafe fn pump(s: &mut State) {
             s.sessions[k].credit_owed = 0;
         }
     }
+    let mut moved = false;
     for _ in 0..SESS_READS {
         // Output owed to `event_out` first, a chunk an event.
         while s.owed.kind != 0 {
             if !s.can_emit() {
-                return;
+                return moved;
             }
             let (at, len) = (s.owed.at as usize, s.owed.len as usize);
             let n = (len - at).min(OUT_CHUNK);
@@ -4543,6 +4565,7 @@ unsafe fn pump(s: &mut State) {
             idb[..il].copy_from_slice(&s.owed.id[..il]);
             let (okind, osid) = (s.owed.kind, s.owed.sid);
             emit(s, 0, okind, &idb[..il], b"", 0, &chunk[..n], None);
+            moved = true;
             s.owed.at = (at + n) as u16;
             if at + n >= len {
                 // Emitted whole: the session may send as much again.
@@ -4551,12 +4574,13 @@ unsafe fn pump(s: &mut State) {
             }
         }
         if !s.can_emit() {
-            return;
+            return moved;
         }
         let (kind, n) = net_read_frame(sys, s.sess_in, s.srec.as_mut_ptr(), s.srec.len());
         if kind == 0 {
-            return;
+            return moved;
         }
+        moved = true;
         let Some(body) = s.srec.get(hs::FRAME_HDR..hs::FRAME_HDR + n) else {
             continue;
         };
@@ -4661,6 +4685,7 @@ unsafe fn pump(s: &mut State) {
             _ => {}
         }
     }
+    moved
 }
 
 /// Hold `bytes` of session `sid`'s output for `event_out` as events of
@@ -4793,6 +4818,9 @@ pub unsafe extern "C" fn module_new(
         s.exec_next = 0;
         s.pend_at = 0;
         s.pend_len = 0;
+        s.again = 0;
+        s.rand_wait = 0;
+        s.write_refused = 0;
         s.blobs_len = 0;
         s.blobs_over = 0;
         s.asm.active = false;
@@ -4849,130 +4877,218 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         if s.syscalls.is_null() || s.event_out < 0 {
             return StepReturn::Continue;
         }
-        let sys = &*s.syscalls;
-        if s.resolved == 0 {
-            for k in 1..INPUTS {
-                s.inputs[k] = dev_channel_port(sys, 0, k as u8);
-            }
-            s.addr_evt = dev_channel_port(sys, 0, INPUTS as u8);
-            s.fs_ctl = dev_channel_port(sys, 1, 1);
-            s.addr_ctl = dev_channel_port(sys, 1, 2);
-            // The workload provider's lane (a host node's `linux_workload`):
-            // sessions down, their records up.
-            s.sess_in = dev_channel_port(sys, 0, SESS_IN);
-            s.sess_out = dev_channel_port(sys, 1, SESS_OUT);
-            // The kernel's own backend's CAPS, then the workload provider's
-            // (`host_bind`; a node with none has none to wait for).
-            s.caps_ops = caps_word(sys, -1, WL_CAPS).unwrap_or(0);
-            if host_bind(s) == answer::RETRY {
-                return StepReturn::Continue;
-            }
-            // This process's boot: a random nonce drawn at start, which no
-            // restart repeats. Never the wall clock: a board reads 0 there
-            // until its time protocol has answered, so every boot before
-            // that was the same boot and a restart re-created nothing — the
-            // last boot's statuses read as this one's, `Running` included.
-            let mut nonce = [0u8; 8];
-            if (sys.provider_call)(
-                -1,
-                abi::kernel_abi::RANDOM_FILL,
-                core::ptr::null_mut(),
-                0,
-                nonce.as_mut_ptr(),
-                nonce.len(),
-            ) != 0
-            {
-                // No randomness yet: asked again next step; no boot is
-                // announced (and nothing is created) without an identity.
-                return StepReturn::Continue;
-            }
-            let hex = |n: u8| if n < 10 { b'0' + n } else { b'a' + (n - 10) };
-            let mut n = 0usize;
-            for (pair, b) in s.boot.chunks_exact_mut(2).zip(nonce.iter()) {
-                pair[0] = hex(*b >> 4);
-                pair[1] = hex(*b & 0x0f);
-                n += 2;
-            }
-            s.boot_len = n as u8;
-            s.resolved = 1;
+        s.again = 0;
+        s.rand_wait = 0;
+        step_body(s);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
-        if !flush(s) {
-            return StepReturn::Continue;
-        }
-        if s.booted == 0 {
-            emit(s, 0, EV_BOOT, b"", b"", 0, &[], None);
-            s.booted = 1;
-            return StepReturn::Continue;
-        }
-        // A DESTROY owed goes before any op: no other names its workload.
-        if s.doomed >= 0 {
-            let h = s.doomed;
-            destroy(s, h);
-            pump(s);
-            poll_sandboxes(s);
-            return StepReturn::Continue;
-        }
-        // A CREATE being staged is asked again; the rest wait their turn.
-        if s.creating.active {
-            if s.can_emit() {
-                if s.creating.net {
-                    net_step(s);
-                } else if s.creating.realising {
-                    realise_step(s);
-                } else {
-                    create_step(s);
-                }
-            }
-            pump(s);
-            poll_sandboxes(s);
-            return StepReturn::Continue;
-        }
-        // A pack being read takes the step's op: the rest wait their turn.
-        if s.asm.active {
-            if s.can_emit() {
-                asm_step(s);
-            }
-            pump(s);
-            poll_sandboxes(s);
-            return StepReturn::Continue;
-        }
-        // An op held on an answer that is not in yet goes before any new
-        // one, asked again a step later.
-        if s.held_op_len != 0 {
-            if s.can_emit() {
-                let n = s.held_op_len as usize;
-                s.held_op_len = 0;
-                let mut req = [0u8; REQ_BUF];
-                req[..n].copy_from_slice(&s.held_op[..n]);
-                op(s, &req[..n]);
-            }
-            pump(s);
-            poll_sandboxes(s);
-            return StepReturn::Continue;
-        }
-        // Ops, one per input per step, round-robin — then observation.
-        for _ in 0..INPUTS {
-            // One op pending (a CREATE, a pack being read, an op held, a
-            // DESTROY owed) is the only one: the next would overwrite what
-            // it stands on.
-            if !s.can_emit()
-                || s.creating.active
-                || s.asm.active
-                || s.held_op_len != 0
-                || s.doomed >= 0
-            {
-                break;
-            }
-            let k = s.next_input as usize % INPUTS;
-            s.next_input = s.next_input.wrapping_add(1);
-            if let Some(n) = take(s, k) {
-                let mut req = [0u8; REQ_BUF];
-                req[..n].copy_from_slice(&s.req[..n]);
-                op(s, &req[..n]);
-            }
-        }
-        pump(s);
-        poll_sandboxes(s);
+        arm_wake(s);
         StepReturn::Continue
     }
+}
+
+/// How long after the kernel had no randomness the boot's nonce is asked
+/// again.
+const RANDOM_RETRY_MS: u64 = 10;
+/// How often a workload provider realising a CREATE (its WAIT answering
+/// `STATE_CREATING`) is asked again: nothing steps this module when it is
+/// realised.
+const REALISE_POLL_MS: u64 = 20;
+/// How often a started workload's state is read (WAIT): its end steps
+/// nothing here, so it is looked for on the clock.
+const SANDBOX_POLL_MS: u64 = 100;
+
+/// What a staged CREATE's step moved: compared before and after it.
+fn creating_mark(s: &State) -> (bool, bool, bool, bool, u8, bool, i32) {
+    let c = &s.creating;
+    (
+        c.active,
+        c.net,
+        c.realising,
+        c.looking,
+        c.eexist,
+        c.key_ready,
+        c.handle,
+    )
+}
+
+/// Arm the next step: the next pass when work is left for it; else the
+/// earliest of the boot's nonce asked again, a CREATE's realisation and
+/// address deadline, and the next look at the started workloads. An op
+/// arriving, the address provider's answer, session records on the lane, a
+/// full output draining and a provider that answered "not yet" step the
+/// module by themselves.
+unsafe fn arm_wake(s: &State) {
+    let sys = &*s.syscalls;
+    let mut wake = Wake::new(dev_millis(sys));
+    if s.again != 0 {
+        wake.again();
+    }
+    if s.rand_wait != 0 {
+        wake.within(RANDOM_RETRY_MS);
+    }
+    if s.creating.active && s.can_emit() {
+        if s.creating.net {
+            wake.at(s.creating.deadline.saturating_add(1));
+        } else if s.creating.realising {
+            wake.within(REALISE_POLL_MS);
+        }
+    }
+    if s.sandboxes
+        .iter()
+        .any(|sb| sb.in_use && sb.started && !sb.exited)
+    {
+        wake.within(SANDBOX_POLL_MS);
+    }
+    wake.arm(sys);
+}
+
+/// One step's work.
+unsafe fn step_body(s: &mut State) {
+    let sys = &*s.syscalls;
+    if s.resolved == 0 {
+        for k in 1..INPUTS {
+            s.inputs[k] = dev_channel_port(sys, 0, k as u8);
+        }
+        s.addr_evt = dev_channel_port(sys, 0, INPUTS as u8);
+        s.fs_ctl = dev_channel_port(sys, 1, 1);
+        s.addr_ctl = dev_channel_port(sys, 1, 2);
+        // The workload provider's lane (a host node's `linux_workload`):
+        // sessions down, their records up.
+        s.sess_in = dev_channel_port(sys, 0, SESS_IN);
+        s.sess_out = dev_channel_port(sys, 1, SESS_OUT);
+        // The kernel's own backend's CAPS, then the workload provider's
+        // (`host_bind`; a node with none has none to wait for).
+        s.caps_ops = caps_word(sys, -1, WL_CAPS).unwrap_or(0);
+        if host_bind(s) == answer::RETRY {
+            return;
+        }
+        // This process's boot: a random nonce drawn at start, which no
+        // restart repeats. Never the wall clock: a board reads 0 there
+        // until its time protocol has answered, so every boot before
+        // that was the same boot and a restart re-created nothing — the
+        // last boot's statuses read as this one's, `Running` included.
+        let mut nonce = [0u8; 8];
+        if (sys.provider_call)(
+            -1,
+            abi::kernel_abi::RANDOM_FILL,
+            core::ptr::null_mut(),
+            0,
+            nonce.as_mut_ptr(),
+            nonce.len(),
+        ) != 0
+        {
+            // No randomness yet: asked again `RANDOM_RETRY_MS` later; no
+            // boot is announced (and nothing is created) without an
+            // identity.
+            s.rand_wait = 1;
+            return;
+        }
+        let hex = |n: u8| if n < 10 { b'0' + n } else { b'a' + (n - 10) };
+        let mut n = 0usize;
+        for (pair, b) in s.boot.chunks_exact_mut(2).zip(nonce.iter()) {
+            pair[0] = hex(*b >> 4);
+            pair[1] = hex(*b & 0x0f);
+            n += 2;
+        }
+        s.boot_len = n as u8;
+        s.resolved = 1;
+    }
+    if !flush(s) {
+        return;
+    }
+    if s.booted == 0 {
+        emit(s, 0, EV_BOOT, b"", b"", 0, &[], None);
+        s.booted = 1;
+        s.again = 1;
+        return;
+    }
+    // A DESTROY owed goes before any op: no other names its workload.
+    if s.doomed >= 0 {
+        let h = s.doomed;
+        destroy(s, h);
+        if s.doomed < 0 || pump(s) {
+            s.again = 1;
+        }
+        poll_sandboxes(s);
+        return;
+    }
+    // A CREATE being staged is asked again; the rest wait their turn.
+    if s.creating.active {
+        if s.can_emit() {
+            let before = creating_mark(s);
+            if s.creating.net {
+                net_step(s);
+            } else if s.creating.realising {
+                realise_step(s);
+            } else {
+                create_step(s);
+            }
+            if creating_mark(s) != before {
+                s.again = 1;
+            }
+        }
+        if pump(s) {
+            s.again = 1;
+        }
+        poll_sandboxes(s);
+        return;
+    }
+    // A pack being read takes the step's op: the rest wait their turn.
+    if s.asm.active {
+        if s.can_emit() {
+            let before = (s.asm.active, s.asm.cur, s.asm.got, s.asm.file);
+            asm_step(s);
+            if (s.asm.active, s.asm.cur, s.asm.got, s.asm.file) != before {
+                s.again = 1;
+            }
+        }
+        if pump(s) {
+            s.again = 1;
+        }
+        poll_sandboxes(s);
+        return;
+    }
+    // An op held on an answer that is not in yet goes before any new
+    // one, asked again a step later.
+    if s.held_op_len != 0 {
+        if s.can_emit() {
+            let n = s.held_op_len as usize;
+            s.held_op_len = 0;
+            let mut req = [0u8; REQ_BUF];
+            req[..n].copy_from_slice(&s.held_op[..n]);
+            op(s, &req[..n]);
+            if s.held_op_len == 0 {
+                s.again = 1;
+            }
+        }
+        if pump(s) {
+            s.again = 1;
+        }
+        poll_sandboxes(s);
+        return;
+    }
+    // Ops, one per input per step, round-robin — then observation.
+    for _ in 0..INPUTS {
+        // One op pending (a CREATE, a pack being read, an op held, a
+        // DESTROY owed) is the only one: the next would overwrite what
+        // it stands on.
+        if !s.can_emit() || s.creating.active || s.asm.active || s.held_op_len != 0 || s.doomed >= 0
+        {
+            break;
+        }
+        let k = s.next_input as usize % INPUTS;
+        s.next_input = s.next_input.wrapping_add(1);
+        if let Some(n) = take(s, k) {
+            s.again = 1;
+            let mut req = [0u8; REQ_BUF];
+            req[..n].copy_from_slice(&s.req[..n]);
+            op(s, &req[..n]);
+        }
+    }
+    if pump(s) {
+        s.again = 1;
+    }
+    poll_sandboxes(s);
 }

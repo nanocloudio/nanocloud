@@ -81,6 +81,10 @@ modules:
     # outgrows it is DROPPED, unanswered: at 2048 every POST past ~790
     # bytes of body hung (a ConfigMap, a Graph; 2026-10-10).
     body_inline_max: 512
+    # A connection that ends before its answer does (the client gone, a
+    # stall, the late 503) has its watch registration deleted, so a GET,
+    # LIST or WATCH it held frees its place in `ws_evt`'s table at once.
+    release_prefix: "/watch-reg/"
   - name: kube_decode
     type: pipeline
     params:
@@ -433,7 +437,7 @@ modules:
   - name: doc_json_dialect
     type: doc_json_dialect_big
     params:
-      schema: "codec=path;rv.if=replace,merge,keyed,apply;identity=metadata.name,metadata.namespace,kind;create=metadata.name:name,metadata.uid:uuid,metadata.creationTimestamp:now;generate=metadata.generateName;keep=metadata.uid,metadata.creationTimestamp;named=namespaces|metadata.labels[kubernetes.io/metadata.name]:name;guard=metadata.finalizers;deleting=metadata.deletionTimestamp:now,metadata.deletionGracePeriodSeconds:#0;view.scale=tpl:{\"kind\":\"Scale\",\"apiVersion\":\"autoscaling/v1\",\"metadata\":{\"name\":{{metadata.name}},\"namespace\":{{metadata.namespace}},\"uid\":{{metadata.uid}},\"creationTimestamp\":{{metadata.creationTimestamp}}},\"spec\":{\"replicas\":{{spec.replicas|1}}},\"status\":{\"replicas\":{{status.replicas|0}},\"selector\":\"{{pairs:spec.selector.matchLabels}}\"}};write.scale=spec.replicas;write.status=status;owners=metadata.managedFields;owners.keys=manager,operation,apiVersion,time,subresource,fieldsV1;owners.ops=Apply,Update;owners.api=apiVersion;owners.entry={\"manager\":\"{{manager}}\",\"operation\":\"{{op}}\"{{?api:,\"apiVersion\":\"$\"}},\"time\":\"{{time}}\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{{fields}}{{?sub:,\"subresource\":\"$\"}}};owners.marks=f:,k:,v:,.;unowned=apiVersion,kind,status,metadata.name,metadata.namespace,metadata.uid,metadata.resourceVersion,metadata.generation,metadata.creationTimestamp,metadata.managedFields,metadata.selfLink,metadata.deletionTimestamp,metadata.deletionGracePeriodSeconds;conflict={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Apply failed with {{count}} conflict{{?many:s}}: {{list}}\",\"reason\":\"Conflict\",\"details\":{\"causes\":[{{causes}}]},\"code\":409};conflict.item=conflict with \\\"{{manager}}\\\"{{?api: using $}}: {{field}};conflict.cause={\"type\":\"FieldManagerConflict\",\"message\":\"conflict with \\\"{{manager}}\\\"{{?api: using $}}\",\"field\":\"{{field}}\"};smp.patch=$patch;smp.retain=$retainKeys;smp.delete=$deleteFromPrimitiveList/;smp.prefix=$;rv=metadata.resourceVersion;missing={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"reason\":\"NotFound\",\"code\":404};view.log=text:/~node/|spec.nodeName|/sandbox-logs/|metadata.uid;event={\"type\":\"{{type}}\",\"object\":{{object}}};expired={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"too old resource version\",\"reason\":\"Expired\",\"code\":410};bookmark={\"kind\":\"{{kind}}\",\"apiVersion\":\"{{av}}\",\"metadata\":{\"resourceVersion\":\"{{rv}}\"}};list.tail=],\"metadata\":{\"resourceVersion\":\"{{rv}}\"{{?continue:,\"continue\":\"$\"}}}};table.head={\"kind\":\"Table\",\"apiVersion\":\"meta.k8s.io/v1\",\"columnDefinitions\":[{{cols}}],\"rows\":[;table.col={\"name\":\"{{name}}\",\"type\":\"string\",\"format\":\"{{format}}\",\"description\":\"\",\"priority\":0};table.row={\"cells\":[{{cells}}],\"object\":{\"kind\":\"PartialObjectMetadata\",\"apiVersion\":\"meta.k8s.io/v1\",\"metadata\":{{metadata}}}};table.end=]};event.types=ADDED,MODIFIED,DELETED,BOOKMARK"
+      schema: "codec=path;rv.if=replace,merge,keyed,apply;identity=metadata.name,metadata.namespace,kind;create=metadata.name:name,metadata.uid:uuid,metadata.creationTimestamp:now,metadata.generation:#1;generate=metadata.generateName;keep=metadata.uid,metadata.creationTimestamp,metadata.generation;named=namespaces|metadata.labels[kubernetes.io/metadata.name]:name,namespaces|status.phase:#\"Active\";guard=metadata.finalizers;deleting=metadata.deletionTimestamp:now,metadata.deletionGracePeriodSeconds:#0;view.scale=tpl:{\"kind\":\"Scale\",\"apiVersion\":\"autoscaling/v1\",\"metadata\":{\"name\":{{metadata.name}},\"namespace\":{{metadata.namespace}},\"uid\":{{metadata.uid}},\"creationTimestamp\":{{metadata.creationTimestamp}}},\"spec\":{\"replicas\":{{spec.replicas|1}}},\"status\":{\"replicas\":{{status.replicas|0}},\"selector\":\"{{pairs:spec.selector.matchLabels}}\"}};write.scale=spec.replicas;write.status=status;owners=metadata.managedFields;owners.keys=manager,operation,apiVersion,time,subresource,fieldsV1;owners.ops=Apply,Update;owners.api=apiVersion;owners.entry={\"manager\":\"{{manager}}\",\"operation\":\"{{op}}\"{{?api:,\"apiVersion\":\"$\"}},\"time\":\"{{time}}\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{{fields}}{{?sub:,\"subresource\":\"$\"}}};owners.marks=f:,k:,v:,.;unowned=apiVersion,kind,status,metadata.name,metadata.namespace,metadata.uid,metadata.resourceVersion,metadata.generation,metadata.creationTimestamp,metadata.managedFields,metadata.selfLink,metadata.deletionTimestamp,metadata.deletionGracePeriodSeconds;conflict={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Apply failed with {{count}} conflict{{?many:s}}: {{list}}\",\"reason\":\"Conflict\",\"details\":{\"causes\":[{{causes}}]},\"code\":409};conflict.item=conflict with \\\"{{manager}}\\\"{{?api: using $}}: {{field}};conflict.cause={\"type\":\"FieldManagerConflict\",\"message\":\"conflict with \\\"{{manager}}\\\"{{?api: using $}}\",\"field\":\"{{field}}\"};smp.patch=$patch;smp.retain=$retainKeys;smp.delete=$deleteFromPrimitiveList/;smp.prefix=$;rv=metadata.resourceVersion;missing={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"reason\":\"NotFound\",\"code\":404};view.log=text:/~node/|spec.nodeName|/sandbox-logs/|metadata.uid;event={\"type\":\"{{type}}\",\"object\":{{object}}};expired={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"too old resource version\",\"reason\":\"Expired\",\"code\":410};bookmark={\"kind\":\"{{kind}}\",\"apiVersion\":\"{{av}}\",\"metadata\":{\"resourceVersion\":\"{{rv}}\"}};list.tail=],\"metadata\":{\"resourceVersion\":\"{{rv}}\"{{?continue:,\"continue\":\"$\"}}}};table.head={\"kind\":\"Table\",\"apiVersion\":\"meta.k8s.io/v1\",\"columnDefinitions\":[{{cols}}],\"rows\":[;table.col={\"name\":\"{{name}}\",\"type\":\"string\",\"format\":\"{{format}}\",\"description\":\"\",\"priority\":0};table.row={\"cells\":[{{cells}}],\"object\":{\"kind\":\"PartialObjectMetadata\",\"apiVersion\":\"meta.k8s.io/v1\",\"metadata\":{{metadata}}}};table.end=]};event.types=ADDED,MODIFIED,DELETED,BOOKMARK"
       patch_keys: "containers=name,initContainers=name,ephemeralContainers=name,ports@containers=containerPort,ports@initContainers=containerPort,ports@ephemeralContainers=containerPort,ports=port,env=name,volumeMounts=mountPath,volumeDevices=devicePath,volumes=name,imagePullSecrets=name,hostAliases=ip,conditions=type,ownerReferences=uid,topologySpreadConstraints=topologyKey,resourceClaims=name,+finalizers"
       id_paths: "metadata.namespace,metadata.name;namespaces,nodes,persistentvolumes,clusterroles,clusterrolebindings,customresourcedefinitions,storageclasses,priorityclasses,ingressclasses,runtimeclasses,csidrivers,csinodes,volumeattachments,mutatingwebhookconfigurations,validatingwebhookconfigurations,apiservices,certificatesigningrequests,graphs.nanocloud.io,zonesummaries.nanocloud.io,managementbindings.nanocloud.io=metadata.name;?=metadata.namespace,metadata.name"
       # Every object answered carries its store revision as
@@ -542,11 +546,12 @@ modules:
     type: store_watch
     # The document schema (_shared/docschema.rs): the revision every answer
     # carries, what a GET of nothing answers, how a view reads — a Scale
-    # rendered from the object, a Pod's log as its sandbox's output tail —
+    # rendered from the object, a Pod's log as its sandbox's output tail
+    # (followed past its byte count until the sandbox's status says it ended) —
     # and the watch wire: an event's framing, the 410 a watch past its
     # history ends with, the 500 a watch, list or get the store refused ends
     # with, a bookmark's object, and a List's tail.
-    schema: "rv=metadata.resourceVersion;missing={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"reason\":\"NotFound\",\"code\":404};view.scale=tpl:{\"kind\":\"Scale\",\"apiVersion\":\"autoscaling/v1\",\"metadata\":{\"name\":{{metadata.name}},\"namespace\":{{metadata.namespace}},\"uid\":{{metadata.uid}},\"creationTimestamp\":{{metadata.creationTimestamp}}},\"spec\":{\"replicas\":{{spec.replicas|1}}},\"status\":{\"replicas\":{{status.replicas|0}},\"selector\":\"{{pairs:spec.selector.matchLabels}}\"}};view.log=text:/~node/|spec.nodeName|/sandbox-logs/|metadata.uid;event={\"type\":\"{{type}}\",\"object\":{{object}}};expired={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"too old resource version\",\"reason\":\"Expired\",\"code\":410};failed={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the store refused a read\",\"reason\":\"InternalError\",\"code\":500};bookmark={\"kind\":\"{{kind}}\",\"apiVersion\":\"{{av}}\",\"metadata\":{\"resourceVersion\":\"{{rv}}\"}};list.tail=],\"metadata\":{\"resourceVersion\":\"{{rv}}\"{{?continue:,\"continue\":\"$\"}}}};table.head={\"kind\":\"Table\",\"apiVersion\":\"meta.k8s.io/v1\",\"columnDefinitions\":[{{cols}}],\"rows\":[;table.col={\"name\":\"{{name}}\",\"type\":\"string\",\"format\":\"{{format}}\",\"description\":\"\",\"priority\":0};table.row={\"cells\":[{{cells}}],\"object\":{\"kind\":\"PartialObjectMetadata\",\"apiVersion\":\"meta.k8s.io/v1\",\"metadata\":{{metadata}}}};table.end=]}"
+    schema: "rv=metadata.resourceVersion;missing={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"reason\":\"NotFound\",\"code\":404};view.scale=tpl:{\"kind\":\"Scale\",\"apiVersion\":\"autoscaling/v1\",\"metadata\":{\"name\":{{metadata.name}},\"namespace\":{{metadata.namespace}},\"uid\":{{metadata.uid}},\"creationTimestamp\":{{metadata.creationTimestamp}}},\"spec\":{\"replicas\":{{spec.replicas|1}}},\"status\":{\"replicas\":{{status.replicas|0}},\"selector\":\"{{pairs:spec.selector.matchLabels}}\"}};view.log=text:/~node/|spec.nodeName|/sandbox-logs/|metadata.uid;follow.log=/~node/|spec.nodeName|/sandbox-log-n/|metadata.uid;ended.log=/~node/|spec.nodeName|/sandbox-status/|metadata.uid;ended=state=exited,state=failed,state=killed,state=destroyed;event={\"type\":\"{{type}}\",\"object\":{{object}}};expired={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"too old resource version\",\"reason\":\"Expired\",\"code\":410};failed={\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the store refused a read\",\"reason\":\"InternalError\",\"code\":500};bookmark={\"kind\":\"{{kind}}\",\"apiVersion\":\"{{av}}\",\"metadata\":{\"resourceVersion\":\"{{rv}}\"}};list.tail=],\"metadata\":{\"resourceVersion\":\"{{rv}}\"{{?continue:,\"continue\":\"$\"}}}};table.head={\"kind\":\"Table\",\"apiVersion\":\"meta.k8s.io/v1\",\"columnDefinitions\":[{{cols}}],\"rows\":[;table.col={\"name\":\"{{name}}\",\"type\":\"string\",\"format\":\"{{format}}\",\"description\":\"\",\"priority\":0};table.row={\"cells\":[{{cells}}],\"object\":{\"kind\":\"PartialObjectMetadata\",\"apiVersion\":\"meta.k8s.io/v1\",\"metadata\":{{metadata}}}};table.end=]}"
     prefix: "/watch-reg/"
     watch: "/"
     events: 1
@@ -626,6 +631,29 @@ modules:
       from: ../../modules/app/_chronicle/tomb.plan
       params: { pipeline: spec_p, param: plan }
     key_prefix: "/~node/"
+  # ...and its ServiceAccount tokens' requests and answers (tomb.plan tok).
+  - name: tomb_tokq
+    type: store_effect
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/tomb.plan
+      params: { pipeline: tok_p, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/tomb.plan
+      params: { pipeline: tok_p, param: plan }
+    key_prefix: "/token-req/"
+  - name: tomb_tokr
+    type: store_effect
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/tomb.plan
+      params: { pipeline: tok_p, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/tomb.plan
+      params: { pipeline: tok_p, param: plan }
+    key_prefix: "/token-resp/"
   - name: enc_http
     type: pipeline
     params:
@@ -634,8 +662,10 @@ modules:
       # one encoder serve both a complete response and the first slice of a
       # stream — a watch — without a second node the graph would have to
       # choose between, which a graph edge cannot do.
-      # The body is `value` then the parts 5..10 (apiplane_reply Reply), in a
-      # region whose length, less the content type's 16 bytes, is body_len.
+      # The content type is field 11 (`application/json`, or `text/plain` for
+      # /healthz and /metrics), its length the ct_len byte (`63` LEN). The
+      # body is `value` then the parts 5..10 (apiplane_reply Reply), body_len
+      # the sum of their lengths (`63` LEN, `50` ADD).
       ir:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_reply.plan
@@ -644,7 +674,7 @@ modules:
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/apiplane_reply.plan
         params: { pipeline: encode, param: plan }
-      encode: {hex: "010002010000006204010100020200000062020101000204000000620101600100106002000000646010006170706c69636174696f6e2f6a736f6e0100020300000061010002050000006101000206000000610100020700000061010002080000006101000209000000610100020a00000061650201f068"}
+      encode: {hex: "0100020100000062040101000202000000620201010002040000006201010100020b00000063620101600200000001000203000000630100020500000063500100020600000063500100020700000063500100020800000063500100020900000063500100020a00000063506202010100020b000000610100020300000061010002050000006101000206000000610100020700000061010002080000006101000209000000610100020a0000006168"}
   # TLS 1.3 termination. Bearer-token clients (kubectl with a service-account
   # token) and client certificates share this listener: nanocloud-compose.sh
   # composes `verify_peer: 2` (a certificate is asked for, not required) with a
@@ -1448,34 +1478,18 @@ __API_IDENTITY__
         build: "@plan_compiler"
         from: ../../modules/app/_chronicle/admission.plan
         params: { pipeline: ad_dec, param: plan }
+  # The Deployment controller (deployment.plan): one record per ReplicaSet
+  # a Deployment owns, plus the one its template has yet to have, each with
+  # the set's sums (store_scan `rollout`, _shared/rollout.rs) -> the
+  # ReplicaSet created, scaled by the strategy, or past revisionHistoryLimit
+  # deleted -> the ScalingReplicaSet Event.
   - name: dp_source
     type: store_scan
     prefix: "/deployments.apps/"
-    paths: "spec!hash,spec.replicas,metadata.uid"
-    hash: "spec.template"
-  - name: dp_current
-    type: store_stamped
-    decision:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: rd, stage: y }
-    plan:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: rd, param: plan }
-    key_prefix: "/replicasets.apps/"
-    paths: "metadata.labels.pod-template-hash,spec!hash"
-  - name: dp_history
-    type: store_big
-    decision:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: arch, stage: y }
-    plan:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: arch, param: plan }
-    key_prefix: "/controllerrevisions.apps/"
+    paths: "metadata.uid"
+    rollout: "/replicasets.apps/"
+    # A ReplicaSet's Pods coming and going is what moves a rollout on.
+    watch: "/replicasets.apps/"
   - name: dp_apply
     type: store_big
     # Objects this controller creates get their identity as the API's do:
@@ -1485,12 +1499,14 @@ __API_IDENTITY__
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: wr, stage: y }
+      params: { pipeline: st, stage: y }
     plan:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment.plan
-      params: { pipeline: wr, param: plan }
+      params: { pipeline: st, param: plan }
     key_prefix: "/replicasets.apps/"
+    # A ReplicaSet past revisionHistoryLimit leaves its tomb.
+    tomb: "/~tomb"
   - name: dp_events
     type: store_effect
     decision:
@@ -1588,17 +1604,19 @@ __API_IDENTITY__
   # ReplicaSet and Deployment STATUS are params too
   # (modules/app/_chronicle/replicaset_status.plan, deployment_status.plan):
   # their Pods counted with a predicate (store_effect COUNT + count_where) —
-  # owned, active, Ready, on the current template — and the counts PATCHed
+  # owned, active, Ready, available (Ready for minReadySeconds), on the
+  # current template — and the counts PATCHed
   # into status, put-if-changed. `kubectl rollout status` and READY columns
   # read these.
   - name: rss_src
     type: store_scan
     prefix: "/replicasets.apps/"
     paths: "metadata.uid"
-    ints: "metadata.generation"
+    ints: "metadata.generation,spec.minReadySeconds"
     watch: "/pods/"
   - name: rss_all
     type: store_stamped
+    wall: 1
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/replicaset_status.plan
@@ -1629,6 +1647,23 @@ __API_IDENTITY__
       params: { pipeline: rs_rdy_p, param: plan }
     key_prefix: "/pods/"
     paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
+  - name: rss_av
+    type: store_stamped
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_av_p }
+    count_where:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_avail_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_av_p, param: plan }
+    key_prefix: "/pods/"
+    paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
+    ints: "status.conditions[type=Ready].lastTransitionTime!unix"
   - name: rss_put
     type: store_stamped
     decision:
@@ -1640,52 +1675,136 @@ __API_IDENTITY__
       from: ../../modules/app/_chronicle/replicaset_status.plan
       params: { pipeline: rs_st_p, param: plan }
     key_prefix: "/replicasets.apps/"
+  # minReadySeconds running out is no store change: the ReplicaSets still
+  # waiting on it (readyReplicas and availableReplicas apart) are counted
+  # again every second, until they agree.
+  - name: rsm_src
+    type: store_scan
+    prefix: "/replicasets.apps/"
+    paths: "metadata.uid"
+    ints: "metadata.generation,spec.minReadySeconds"
+    differs: "status.readyReplicas,status.availableReplicas"
+    rescan: 1000
+  - name: rsm_all
+    type: store_stamped
+    wall: 1
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_p }
+    count_where:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_owned_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_p, param: plan }
+    key_prefix: "/pods/"
+    paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
+  - name: rsm_rdy
+    type: store_stamped
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_rdy_p }
+    count_where:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_ready_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_rdy_p, param: plan }
+    key_prefix: "/pods/"
+    paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
+  - name: rsm_av
+    type: store_stamped
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_av_p }
+    count_where:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_avail_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_av_p, param: plan }
+    key_prefix: "/pods/"
+    paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
+    ints: "status.conditions[type=Ready].lastTransitionTime!unix"
+  - name: rsm_put
+    type: store_stamped
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_st_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/replicaset_status.plan
+      params: { pipeline: rs_st_p, param: plan }
+    key_prefix: "/replicasets.apps/"
+  # Deployment status (deployment_status.plan): the Deployment's record
+  # from the same `rollout` source -> its progress record at
+  # /deploy-progress/ when the rollout moved -> status and revision,
+  # merge-patched. And the deadline: /deploy-progress/ on the kernel timer
+  # -> x=1 once progressDeadlineSeconds pass with no progress.
   - name: dps_src
     type: store_scan
     prefix: "/deployments.apps/"
-    ints: "spec.replicas,metadata.generation"
-    hash: "spec.template"
-    watch: "/replicasets.apps/,/pods/"
-  - name: dps_rs
-    type: store_stamped
+    rollout: "/replicasets.apps/"
+    ints: "metadata.generation"
+    related: "/deploy-progress/!flat:sig,x,done"
+    watch: "/replicasets.apps/,/deploy-progress/"
+  - name: dps_prog
+    type: store_effect
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment_status.plan
-      params: { pipeline: dp_p }
+      params: { pipeline: prog_p }
     plan:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment_status.plan
-      params: { pipeline: dp_p, param: plan }
-    key_prefix: "/replicasets.apps/"
-    paths: "metadata.uid"
-    ints: "status.replicas,status.readyReplicas,status.availableReplicas"
-  - name: dps_upd
-    type: store_stamped
-    decision:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment_status.plan
-      params: { pipeline: dp_cnt_p }
-    count_where:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment_status.plan
-      params: { pipeline: dp_upd_p }
-    plan:
-      build: "@plan_compiler"
-      from: ../../modules/app/_chronicle/deployment_status.plan
-      params: { pipeline: dp_cnt_p, param: plan }
-    key_prefix: "/pods/"
-    paths: "metadata.ownerReferences.0.uid,metadata.deletionTimestamp,status.phase,status.conditions[type=Ready].status,metadata.labels.pod-template-hash"
+      params: { pipeline: prog_p, param: plan }
+    key_prefix: "/deploy-progress/"
+    # The moment now (62), as the progress record keeps it.
+    wall: 2
   - name: dps_put
     type: store_stamped
     decision:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment_status.plan
-      params: { pipeline: dp_st_p }
+      params: { pipeline: st_p }
     plan:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/deployment_status.plan
-      params: { pipeline: dp_st_p, param: plan }
+      params: { pipeline: st_p, param: plan }
     key_prefix: "/deployments.apps/"
+  - name: dpg_src
+    type: store_scan
+    prefix: "/deploy-progress/"
+    flat: 1
+    paths: "done,x"
+    # The deadline: the moment progress was last made plus its length,
+    # read as this boot's monotonic ms and armed on the kernel timer.
+    ints: "at!due+dl"
+    due: "at!due+dl"
+    now: 1
+    related: "/deployments.apps/!json:metadata.uid"
+    watch: "/deployments.apps/"
+  - name: dpg_mark
+    type: store_effect
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment_status.plan
+      params: { pipeline: dl_p }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/deployment_status.plan
+      params: { pipeline: dl_p, param: plan }
+    key_prefix: "/deploy-progress/"
   # DaemonSet and StatefulSet status (set_status.plan), counted with the
   # ReplicaSet's predicates.
   - name: dss_src
@@ -1887,7 +2006,12 @@ __API_IDENTITY__
     prefix: "/daemonsets.apps/"
     paths: "metadata.uid"
     join: "/ready-nodes/"
-    watch: "/ready-nodes/,/pods/"
+    # Whether the template places a Pod on each ready node (field 59): its
+    # nodeSelector, required node affinity and runtime, and the node's
+    # taints tolerated, by the scheduler's rules (sched.rs). A node's labels
+    # or taints changing wake it.
+    join_place: "/nodes/:spec.template.spec"
+    watch: "/ready-nodes/,/pods/,/nodes/"
   - name: ds_exists
     type: store_effect
     decision:
@@ -1914,6 +2038,8 @@ __API_IDENTITY__
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: mk, param: plan }
     key_prefix: "/pods/"
+    # A Pod a node no longer takes is deleted as any is: its tomb left.
+    tomb: "/~tomb"
   - name: ds_pods
     type: store_scan
     prefix: "/pods/"
@@ -2921,7 +3047,7 @@ __API_IDENTITY__
   # modules/app/_chronicle/hpa.plan, the window its `stab_window`.
   - name: hp_source
     type: store_source
-    prefix: "/hpa/"
+    prefix: "/horizontalpodautoscalers/"
     paths: "spec.scaleTargetRef.name"
     ints: "spec.minReplicas,spec.maxReplicas,spec.targetCPUUtilizationPercentage"
     watch: "/hpa-metrics/"
@@ -3198,16 +3324,18 @@ __API_IDENTITY__
       from: ../../modules/app/_chronicle/management_sweep.plan
       params: { pipeline: mb_wd, param: plan }
     key_prefix: "/"
-  # The ownerRef cascade is PARAMS, not a module. These thirteen nodes are two
-  # sweeps — the SAME two decisions over different
-  # prefixes, nothing recompiled — and the Events count-cap, a fold over a set
-  # expressed as a per-record decision because store_source's `count` mode
-  # stamps every record with its position and the total.
+  # The ownerRef cascade is PARAMS, not a module: a sweep per owner kind —
+  # the SAME two decisions over different prefixes, nothing recompiled — and
+  # the Events count-cap, a fold over a set expressed as a per-record decision
+  # because store_source's `count` mode stamps every record with its position
+  # and the total.
   #
   #   pods        <- replicasets   gc_pod_*
   #   replicasets <- deployments   gc_rs_*
   #   pods        <- jobs          gc_job_*
   #   jobs        <- cronjobs      gc_cj_*
+  #   pods        <- statefulsets  gc_sts_*
+  #   pods        <- daemonsets    gc_ds_*
   #   /events/ capped at 200       gc_ev_*
   #
   # Each program is built from its plan when the graph is built; what ships
@@ -3341,6 +3469,68 @@ __API_IDENTITY__
       params: { pipeline: act, param: plan }
     key_prefix: "/jobs.batch/"
     tomb: "/~tomb"
+  # A StatefulSet's Pods, collected with their StatefulSet (the same two decisions).
+  - name: gc_sts_source
+    type: store_scan
+    prefix: "/pods/"
+    paths: "metadata.ownerReferences.0.name,metadata.ownerReferences.0.kind"
+    label: "StatefulSet"
+    watch: "/statefulsets.apps/"
+  - name: gc_sts_owner
+    type: store_effect
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: ask, param: plan }
+    key_prefix: "/statefulsets.apps/"
+  - name: gc_sts_collect
+    type: store_stamped
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, param: plan }
+    key_prefix: "/pods/"
+    # The node learns of the delete from the Pod's tomb.
+    tomb: "/~tomb"
+  # A DaemonSet's Pods, collected with their DaemonSet.
+  - name: gc_ds_source
+    type: store_scan
+    prefix: "/pods/"
+    paths: "metadata.ownerReferences.0.name,metadata.ownerReferences.0.kind"
+    label: "DaemonSet"
+    watch: "/daemonsets.apps/"
+  - name: gc_ds_owner
+    type: store_effect
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: ask, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: ask, param: plan }
+    key_prefix: "/daemonsets.apps/"
+  - name: gc_ds_collect
+    type: store_stamped
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/gc.plan
+      params: { pipeline: act, param: plan }
+    key_prefix: "/pods/"
+    # The node learns of the delete from the Pod's tomb.
+    tomb: "/~tomb"
   - name: gc_ev_source
     type: store_source
     prefix: "/events/"
@@ -3359,15 +3549,22 @@ __API_IDENTITY__
     # An Event capped away leaves its tomb, for a watch's DELETED.
     tomb: "/~tomb"
   # Namespace teardown is PARAMS: a JOIN scoped to the namespace across every
-  # namespaced tree — one record per object it contains — DELETEd while it is
-  # Terminating; then count_children over the same trees, and at zero the
-  # namespace record goes. Params from modules/app/_chronicle/namespace.plan.
+  # namespaced collection the API serves — the built-in ones listed, and each
+  # custom kind's, named by its CRD's scope row (`join_from`) — one record per
+  # object it contains, DELETEd while it is Terminating; then count_children
+  # over the same collections, and at zero the namespace record goes. Params
+  # from modules/app/_chronicle/namespace.plan.
   - name: ns_objects
     type: store_source
     prefix: "/namespaces/"
     paths: "status.phase"
-    join: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+    join: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/persistentvolumeclaims/,/events/,/resourcequotas/,/limitranges/,/leases/,/roles/,/rolebindings/,/networkpolicies/,/ingresses/,/poddisruptionbudgets/,/horizontalpodautoscalers/,/deployments.apps/,/replicasets.apps/,/statefulsets.apps/,/daemonsets.apps/,/controllerrevisions.apps/,/jobs.batch/,/cronjobs.batch/,/devices.nanocloud.io/"
+    join_from: "/crd-scope/"
     join_scoped: 1
+    # Only a Terminating namespace is swept, and swept again each second
+    # while it holds anything: an object made after a pass goes too.
+    where: "status.phase=Terminating"
+    rescan: 1000
   - name: ns_collect
     type: store_stamped
     decision:
@@ -3386,9 +3583,15 @@ __API_IDENTITY__
     type: store_source
     prefix: "/namespaces/"
     paths: "status.phase"
-    count_children: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+    count_children: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/persistentvolumeclaims/,/events/,/resourcequotas/,/limitranges/,/leases/,/roles/,/rolebindings/,/networkpolicies/,/ingresses/,/poddisruptionbudgets/,/horizontalpodautoscalers/,/deployments.apps/,/replicasets.apps/,/statefulsets.apps/,/daemonsets.apps/,/controllerrevisions.apps/,/jobs.batch/,/cronjobs.batch/,/devices.nanocloud.io/"
+    join_from: "/crd-scope/"
     child_sep: "/"
-    watch: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+    # Counted again each second while it is Terminating, and at once on a
+    # delete: a delete leaves its tomb BEFORE it lands, so the tomb alone
+    # can wake a count that still sees the object.
+    where: "status.phase=Terminating"
+    rescan: 1000
+    watch: "/~tomb/"
   - name: ns_remove
     type: store_effect
     decision:
@@ -4117,7 +4320,7 @@ __API_IDENTITY__
     type: store_source
     prefix: "/token-req/"
     flat: 1
-    paths: "ns,sa,aud,ttl"
+    paths: "ns,sa,aud,ttl,renew"
     unless: "/token-resp/"
   - name: tk_dec
     type: decision
@@ -4148,6 +4351,64 @@ __API_IDENTITY__
       from: ../../modules/app/_chronicle/sa_token.plan
       params: { pipeline: tk_store, param: plan }
     key_prefix: "/token-resp/"
+  # A renewable token (a Pod's: `renew=<ms>`) is marked with the moment it
+  # was minted, and minted again when 80% of its life has passed: the new one
+  # is written over the old at /token-resp/<id> (sa_token.plan mark, renew).
+  - name: tk_mark
+    type: store_effect
+    # The moment now (field 62), as a record keeps one.
+    wall: 2
+    # A request gone (its Pod's) is never written back by a mark.
+    merge_existing: 1
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: tk_mark, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: tk_mark, param: plan }
+    key_prefix: "/token-req/"
+  - name: tk_due
+    type: store_source
+    prefix: "/token-req/"
+    flat: 1
+    paths: "ns,sa,aud,ttl,renew,t"
+    ints: "t!due+renew"
+    due: "t!due+renew"
+    now: 1
+  - name: tk_renew
+    type: decision
+    params:
+      program:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sa_token.plan
+        params: { pipeline: tk_renew, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sa_token.plan
+        params: { pipeline: tk_renew, param: plan }
+  # Every namespace's `default` ServiceAccount (sa_token.plan sa): created
+  # with the namespace, and again if it is deleted.
+  - name: sa_ns
+    type: store_source
+    prefix: "/namespaces/"
+    paths: "status.phase"
+    watch: "/serviceaccounts/"
+  - name: sa_make
+    type: store_stamped
+    # Created as the API creates one: a uid and creationTimestamp stamped.
+    stamp: 1
+    schema: "create=metadata.uid:uuid,metadata.creationTimestamp:now;keep=metadata.uid,metadata.creationTimestamp"
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: sa_dflt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: sa_dflt, param: plan }
+    key_prefix: "/serviceaccounts/"
 __REPLICA_MODULES__
 __KUBELET_MODULES__
 __SERVICES_MODULES__
@@ -4160,10 +4421,6 @@ wiring:
   - from: tls.cipher_out
     to: linux_net.net_in
   - from: dp_source.record_out
-    to: dp_current.request_in
-  - from: dp_current.response_out
-    to: dp_history.request_in
-  - from: dp_history.response_out
     to: dp_apply.request_in
   - from: dp_apply.response_out
     to: dp_events.request_in
@@ -4357,6 +4614,14 @@ wiring:
     to: gc_cj_owner.request_in
   - from: gc_cj_owner.response_out
     to: gc_cj_collect.request_in
+  - from: gc_sts_source.record_out
+    to: gc_sts_owner.request_in
+  - from: gc_sts_owner.response_out
+    to: gc_sts_collect.request_in
+  - from: gc_ds_source.record_out
+    to: gc_ds_owner.request_in
+  - from: gc_ds_owner.response_out
+    to: gc_ds_collect.request_in
   - from: gc_ev_source.record_out
     to: gc_ev_collect.request_in
   - from: ns_objects.record_out
@@ -4404,13 +4669,23 @@ wiring:
   - from: rss_all.response_out
     to: rss_rdy.request_in
   - from: rss_rdy.response_out
+    to: rss_av.request_in
+  - from: rss_av.response_out
     to: rss_put.request_in
+  - from: rsm_src.record_out
+    to: rsm_all.request_in
+  - from: rsm_all.response_out
+    to: rsm_rdy.request_in
+  - from: rsm_rdy.response_out
+    to: rsm_av.request_in
+  - from: rsm_av.response_out
+    to: rsm_put.request_in
   - from: dps_src.record_out
-    to: dps_rs.request_in
-  - from: dps_rs.response_out
-    to: dps_upd.request_in
-  - from: dps_upd.response_out
+    to: dps_prog.request_in
+  - from: dps_prog.response_out
     to: dps_put.request_in
+  - from: dpg_src.record_out
+    to: dpg_mark.request_in
   - from: dss_src.record_out
     to: dss_want.request_in
   - from: dss_want.response_out
@@ -4500,6 +4775,15 @@ wiring:
     buffer_group: 10
   - from: tk_mint.response_out
     to: tk_resp.request_in
+  # The answers fan to the mark too; the renewals merge into the one issuer.
+  - from: tk_mint.response_out
+    to: tk_mark.request_in
+  - from: tk_due.record_out
+    to: tk_renew.record_in
+  - from: tk_renew.result_out
+    to: tk_mint.request_in
+  - from: sa_ns.record_out
+    to: sa_make.request_in
   - from: sn_source.record_out
     to: sn_contents.request_in
   - from: sn_contents.response_out
@@ -4658,6 +4942,10 @@ wiring:
     to: tomb_gc.request_in
   - from: tomb_gc.response_out
     to: tomb_specs.request_in
+  - from: tomb_specs.response_out
+    to: tomb_tokq.request_in
+  - from: tomb_tokq.response_out
+    to: tomb_tokr.request_in
   - from: ws_emit.response_out
     to: reply.record_in
   - from: reply.result_out

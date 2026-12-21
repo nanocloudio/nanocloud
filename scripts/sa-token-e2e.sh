@@ -10,7 +10,8 @@
 # (checked with a real ECDSA verifier, not by shape), carrying the subject, the
 # audience and the Kubernetes `kubernetes.io` claim. And that the key is a
 # vault key: a restart announces the SAME key, and an answered request is not
-# minted again.
+# minted again — unless it asks to be renewed (`renew=<ms>`, a Pod's token):
+# then it is minted again that long after it was minted.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -161,4 +162,17 @@ run 4
 [ "$(count_puts /token-resp/req1)" = 1 ] || fail "req1 was minted again: $(count_puts /token-resp/req1) puts"
 echo "   same key; req1 answered once"
 
-echo "== E2E green: ServiceAccount tokens as params — minted by kagi under a vault key, verifiable =="
+echo "== 7. a renewable token (a Pod's: renew=<ms>) is minted again when its time comes =="
+# renew 3 s of a 600 s life: the mark records when it was minted, the
+# renewal source's timer fires at t + renew, and the new token is written
+# over the old one; a token that asks no renewal is never minted again.
+store_put "/token-req/pod-1" "ns=default;sa=web;aud=https://vault.example.com;ttl=600;renew=3000"
+run 11
+case "$(store_last /token-req/pod-1)" in *";t="*) ;; *) fail "the renewable request was not marked: '$(store_last /token-req/pod-1)'";; esac
+N="$(count_puts /token-resp/pod-1)"
+[ "$N" -ge 2 ] || fail "pod-1 was minted $N time(s) in 11 s with renew=3000 ms"
+check pod-1 "system:serviceaccount:default:web" "https://vault.example.com" default web 600
+[ "$(count_puts /token-resp/req1)" = 1 ] || fail "req1 (no renew) was minted again: $(count_puts /token-resp/req1) puts"
+echo "   pod-1 minted $N times (renewed), marked t=; req1 still once"
+
+echo "== E2E green: ServiceAccount tokens as params — minted by kagi under a vault key, verifiable, renewed =="

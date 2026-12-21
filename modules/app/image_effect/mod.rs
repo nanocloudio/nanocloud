@@ -12,6 +12,11 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
@@ -53,6 +58,12 @@ struct State {
     /// may take.
     since: u64,
     wait_ms: u32,
+    /// Whether this step moved a record in or out: what is left goes in the
+    /// next pass, since bytes left unread do not step the module again.
+    moved: bool,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
 
     held: [u8; REC],
     held_len: u16,
@@ -243,7 +254,7 @@ unsafe fn flush_reply(s: &mut State) {
         s.reply_len = 0;
         return;
     }
-    if n > 0 && (sys.channel_write)(out, s.reply.as_ptr(), n) > 0 {
+    if n > 0 && put_record(s, sys, out, s.reply.as_ptr(), n) {
         s.reply_len = 0;
     }
 }
@@ -266,6 +277,7 @@ unsafe fn send(s: &mut State) {
     let rc = msg_write(sys, s.unpack_out, s.req_type, s.req.as_ptr(), s.req_len);
     if rc == 0 {
         s.sent = 1;
+        s.moved = true;
         s.since = dev_millis(sys);
     } else if rc != answer::RETRY {
         // A request the channel will never take (past its buffer).
@@ -282,6 +294,7 @@ unsafe fn take_verdicts(s: &mut State) {
         if ty == 0 && len == 0 {
             break;
         }
+        s.moved = true;
         if ty != iu::RESP_VERDICT || len as usize != iu::verdict::LEN {
             continue;
         }
@@ -350,6 +363,7 @@ unsafe fn admit(s: &mut State) {
     if n <= 0 {
         return;
     }
+    s.moved = true;
     s.held_len = n as u16;
     let held = core::slice::from_raw_parts(s.held.as_ptr(), s.held_len as usize);
     let op = frame_i64(held, 2);
@@ -436,6 +450,8 @@ pub unsafe extern "C" fn module_new(
     s.sent = 0;
     s.held_len = 0;
     s.reply_len = 0;
+    s.moved = false;
+    s.write_refused = 0;
     // The module's ids start where a restart of this connector cannot meet
     // a verdict for an earlier life's request by chance.
     s.next_cid = dev_millis(&*s.syscalls) as u32;
@@ -454,27 +470,76 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         if s.syscalls.is_null() || s.request_in < 0 || s.response_out < 0 {
             return StepReturn::Continue;
         }
-        if s.resolved == 0 {
-            let sys = &*s.syscalls;
-            s.verdict_in = dev_channel_port(sys, PORT_INPUT, 1);
-            s.unpack_out = dev_channel_port(sys, PORT_OUTPUT, 1);
-            s.request_in_2 = dev_channel_port(sys, PORT_INPUT, 2);
-            s.response_out_2 = dev_channel_port(sys, PORT_OUTPUT, 2);
-            s.resolved = 1;
+        let sys = &*s.syscalls;
+        s.moved = false;
+        step_body(s);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
-        if s.reply_len != 0 {
-            flush_reply(s);
-            return StepReturn::Continue;
-        }
-        if s.waiting != 0 && s.sent == 0 {
-            send(s);
-        }
-        if s.verdict_in >= 0 {
-            take_verdicts(s);
-        }
-        if s.waiting == 0 && s.reply_len == 0 {
-            admit(s);
-        }
+        arm_wake(s, sys);
         StepReturn::Continue
     }
+}
+
+unsafe fn step_body(s: &mut State) {
+    if s.resolved == 0 {
+        let sys = &*s.syscalls;
+        s.verdict_in = dev_channel_port(sys, PORT_INPUT, 1);
+        s.unpack_out = dev_channel_port(sys, PORT_OUTPUT, 1);
+        s.request_in_2 = dev_channel_port(sys, PORT_INPUT, 2);
+        s.response_out_2 = dev_channel_port(sys, PORT_OUTPUT, 2);
+        s.resolved = 1;
+    }
+    if s.reply_len != 0 {
+        flush_reply(s);
+        return;
+    }
+    if s.waiting != 0 && s.sent == 0 {
+        send(s);
+    }
+    if s.verdict_in >= 0 {
+        take_verdicts(s);
+    }
+    if s.waiting == 0 && s.reply_len == 0 {
+        admit(s);
+    }
+}
+
+/// Arm the next step: the deadline of the verdict awaited, and the next pass
+/// when this one moved a record. A request or a verdict arriving and a full
+/// output draining step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable) {
+    let now = dev_millis(sys);
+    let mut wake = Wake::new(now);
+    if s.waiting != 0 && s.sent != 0 {
+        // Given up once strictly past the window (`take_verdicts`).
+        wake.at(s
+            .since
+            .saturating_add(u64::from(s.wait_ms))
+            .saturating_add(1));
+    }
+    if s.moved {
+        wake.again();
+    }
+    wake.arm(sys);
+}
+
+/// Write one record to `chan`: true when it went out. A record the channel
+/// can never carry is recorded in `write_refused`, which fails the step.
+unsafe fn put_record(
+    s: &mut State,
+    sys: &SyscallTable,
+    chan: i32,
+    rec: *const u8,
+    len: usize,
+) -> bool {
+    let rc = (sys.channel_write)(chan, rec, len);
+    if rc > 0 {
+        s.moved = true;
+        return true;
+    }
+    if rc < 0 && rc != abi::kernel_abi::answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    false
 }

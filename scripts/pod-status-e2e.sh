@@ -95,7 +95,7 @@ rbac_crb "$STORE/store.log" admins admin ServiceAccount admin default
 put_text "/namespaces/default" '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"default"}}'
 # The node advertises its address, as its lease writes it (node_lease.plan):
 # the hostIP of the Pods it runs.
-put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"addresses":[{"type":"InternalIP","address":"10.0.0.9"},{"type":"Hostname","address":"node-1"}],"conditions":[{"type":"Ready","status":"True"}]}}'
+put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true,"addresses":[{"type":"InternalIP","address":"10.0.0.9"},{"type":"Hostname","address":"node-1"}],"conditions":[{"type":"Ready","status":"True"}]}}'
 
 echo "== 2. render the SHIPPED control plane for this node, build it =="
 nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"
@@ -177,27 +177,30 @@ for k in daemonsets.apps/default/agent statefulsets.apps/default/db; do
 done
 echo "   both stored with spec.updateStrategy.type RollingUpdate (defaulted)"
 
-echo "== 5. the controllers act: a ReplicaSet, then Pods =="
+echo "== 5. the controllers act: the template's ReplicaSet, then Pods =="
+# The ReplicaSet is `web-<pod-template-hash>`, its Pods `web-<hash>-<i>`.
+RSN="web-$(python3 -B "$ROOT/scripts/support/tplhash.py" "$STORED")"
+W0="$RSN-0"; W1="$RSN-1"
 for _ in $(seq 60); do
-  case "$(nc_store_get "$STORE" /replicasets.apps/default/web)" in *'"replicas":2'*) break ;; esac
+  case "$(nc_store_get "$STORE" "/replicasets.apps/default/$RSN")" in *'"replicas":2'*) break ;; esac
   sleep 0.5
 done
-RS="$(nc_store_get "$STORE" /replicasets.apps/default/web)"
+RS="$(nc_store_get "$STORE" "/replicasets.apps/default/$RSN")"
 case "$RS" in *'"replicas":2'*'"image":"nginx"'*) echo "   replicaset: ${RS:0:110}..." ;; *) fail "no ReplicaSet for web: '$RS'" ;; esac
 # The ReplicaSet is one a client can decode and select: kind, and the
 # template's labels beside the hash (kubectl get rs -l app=web).
 case "$RS" in *'"kind":"ReplicaSet"'*) ;; *) fail "ReplicaSet lacks its kind: ${RS:0:200}" ;; esac
 case "$RS" in *'"app":"web"'*) echo "   kind ReplicaSet, label app=web" ;; *) fail "ReplicaSet lacks the template's labels: ${RS:0:200}" ;; esac
 for _ in $(seq 60); do
-  case "$(nc_store_get "$STORE" /pods/default/web-1)" in *'"nodeName"'*) break ;; esac
+  case "$(nc_store_get "$STORE" /pods/default/$W1)" in *'"nodeName"'*) break ;; esac
   sleep 0.5
 done
 for i in 0 1; do
-  POD="$(nc_store_get "$STORE" /pods/default/web-$i)"
-  case "$POD" in *'"nodeName":"node-1"'*) echo "   pod web-$i: scheduled" ;; *) fail "pod web-$i not scheduled" ;; esac
-  case "$POD" in *'"kind":"Pod"'*) ;; *) fail "pod web-$i lacks its kind: ${POD:0:200}" ;; esac
-  case "$POD" in *'"app":"web"'*) ;; *) fail "pod web-$i lacks the template's labels: ${POD:0:200}" ;; esac
-  case "$POD" in *'"pod-template-hash"'*) ;; *) fail "pod web-$i lacks pod-template-hash: ${POD:0:200}" ;; esac
+  POD="$(nc_store_get "$STORE" "/pods/default/$RSN-$i")"
+  case "$POD" in *'"nodeName":"node-1"'*) echo "   pod $RSN-$i: scheduled" ;; *) fail "pod $RSN-$i not scheduled" ;; esac
+  case "$POD" in *'"kind":"Pod"'*) ;; *) fail "pod $RSN-$i lacks its kind: ${POD:0:200}" ;; esac
+  case "$POD" in *'"app":"web"'*) ;; *) fail "pod $RSN-$i lacks the template's labels: ${POD:0:200}" ;; esac
+  case "$POD" in *'"pod-template-hash"'*) ;; *) fail "pod $RSN-$i lacks pod-template-hash: ${POD:0:200}" ;; esac
 done
 
 # The DaemonSet's Pods — one per ready Node, named <ds>-<node> — and the
@@ -219,9 +222,9 @@ done
 case "$(nc_store_get "$STORE" /pods/default/db-0)" in *nodeName*) ;; *) fail "the StatefulSet made no db-0: $(nc_store_get "$STORE" /pods/default/db-0 | head -c 600)" ;; esac
 echo "   daemonset agent: $AGENTS; statefulset db: db-0 (db-1 waits for it to be Ready)"
 
-echo "== 6. the node reports web-0 Running and Ready, web-1 in its restart backoff; a restart replays both onto the Pods =="
+echo "== 6. the node reports $W0 Running and Ready, $W1 in its restart backoff; a restart replays both onto the Pods =="
 uid_of() { nc_store_get "$STORE" "/pods/default/$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["uid"])'; }
-UID0="$(uid_of web-0)"; UID1="$(uid_of web-1)"
+UID0="$(uid_of $W0)"; UID1="$(uid_of $W1)"
 [ -n "$UID0" ] && [ -n "$UID1" ] || fail "the Pods carry no uid"
 boot2() { # restart the runtime over the same store
   kill "$RUNTIME_PID" 2>/dev/null || true; wait "$RUNTIME_PID" 2>/dev/null || true; RUNTIME_PID=""
@@ -234,7 +237,7 @@ boot2() { # restart the runtime over the same store
   # verification key") in the first seconds is that import, not a verdict.
   local r=""
   for _ in $(seq 90); do
-    r="$(api GET /api/v1/namespaces/default/pods/web-0 2>/dev/null || true)"
+    r="$(api GET /api/v1/namespaces/default/pods/$W0 2>/dev/null || true)"
     case "$r" in 200\|*) return 0 ;; esac
     sleep 1
   done
@@ -253,18 +256,18 @@ DB0="$(uid_of db-0)"
 boot2 eval '
   for au in $DSU; do running "${au#*=}" "${au%%=*}" 0; done
   running "$DB0" db-0 0
-  running "$UID0" web-0 1
-  put_text "/podstatus/$UID1" "phase=Running;pod=default/web-1;rst=4;ready=false;started=false;cr=False;crr=ContainersNotReady;st=waiting;why=CrashLoopBackOff;msg=back-off restarting failed container;code=;tr=;tf=;lcode=3;lwhy=Error;ltr=$LTR;ltf=$LTF;t0=$T0;trdy=$T0;digest=$DIG"
+  running "$UID0" $W0 1
+  put_text "/podstatus/$UID1" "phase=Running;pod=default/$W1;rst=4;ready=false;started=false;cr=False;crr=ContainersNotReady;st=waiting;why=CrashLoopBackOff;msg=back-off restarting failed container;code=;tr=;tf=;lcode=3;lwhy=Error;ltr=$LTR;ltf=$LTF;t0=$T0;trdy=$T0;digest=$DIG"
   # What an EARLIER incarnation of each name left behind: a Pod deleted and
-  # made again keeps its name, not its uid. These name web-0 and web-1 but
+  # made again keeps its name, not its uid. These name $W0 and $W1 but
   # are not theirs, and must patch neither — the source replays every record
   # on any change, so a stale one would win on its turn.
-  put_text "/podstatus/00000000-0000-0000-0000-00000000dead" "phase=Failed;pod=default/web-0;rst=0;ready=false;started=false;cr=False;crr=PodCompleted;st=terminated;why=Error;msg=;code=1;tr=$T0;tf=$T0;lcode=;lwhy=;ltr=;ltf=;t0=$T0;trdy=$T0;digest=$DIG"
-  put_text "/podstatus/00000000-0000-0000-0000-00000000beef" "phase=Failed;pod=default/web-1;rst=0;ready=false;started=false;cr=False;crr=PodCompleted;st=terminated;why=Error;msg=;code=1;tr=$T0;tf=$T0;lcode=;lwhy=;ltr=;ltf=;t0=$T0;trdy=$T0;digest=$DIG"
+  put_text "/podstatus/00000000-0000-0000-0000-00000000dead" "phase=Failed;pod=default/$W0;rst=0;ready=false;started=false;cr=False;crr=PodCompleted;st=terminated;why=Error;msg=;code=1;tr=$T0;tf=$T0;lcode=;lwhy=;ltr=;ltf=;t0=$T0;trdy=$T0;digest=$DIG"
+  put_text "/podstatus/00000000-0000-0000-0000-00000000beef" "phase=Failed;pod=default/$W1;rst=0;ready=false;started=false;cr=False;crr=PodCompleted;st=terminated;why=Error;msg=;code=1;tr=$T0;tf=$T0;lcode=;lwhy=;ltr=;ltf=;t0=$T0;trdy=$T0;digest=$DIG"
 '
 pod_json() { api GET "/api/v1/namespaces/default/pods/$1" 2>/dev/null | sed 's/^[^|]*|//'; }
 for _ in $(seq 90); do
-  case "$(pod_json web-0)" in *'"containerStatuses"'*'"restartCount":1'*) case "$(pod_json web-1)" in *CrashLoopBackOff*) break ;; esac ;; esac
+  case "$(pod_json $W0)" in *'"containerStatuses"'*'"restartCount":1'*) case "$(pod_json $W1)" in *CrashLoopBackOff*) break ;; esac ;; esac
   sleep 1
 done
 check() { # check <pod> <python assertions over p (the Pod)>
@@ -276,7 +279,7 @@ cs = (st.get("containerStatuses") or [{}])[0]
 exec(sys.argv[1])
 ' "$2" || fail "$1: $(pod_json "$1" | head -c 1500)"
 }
-check web-0 "
+check $W0 "
 assert st['phase'] == 'Running', st
 assert st['startTime'] == '$(ts $T0)', st.get('startTime')
 assert st['hostIP'] == '10.0.0.9' and st['hostIPs'] == [{'ip': '10.0.0.9'}], st
@@ -290,16 +293,16 @@ assert cs['ready'] is True and cs['started'] is True and cs['restartCount'] == 1
 assert cs['state'] == {'running': {'startedAt': '$(ts $TR)'}}, cs['state']
 assert cs['lastState'] == {'terminated': {'exitCode': 3, 'reason': 'Error', 'startedAt': '$(ts $LTR)', 'finishedAt': '$(ts $LTF)'}}, cs['lastState']
 "
-echo "   web-0: Running; Ready/ContainersReady True since $(ts $TRDY); hostIP=podIP 10.0.0.9 (the node's: it shares its network); startTime $(ts $T0)"
-echo "   web-0: containerStatuses[0] ready, started, restartCount 1, running since $(ts $TR), lastState terminated exit 3 (Error), imageID sha256:${DIG:0:12}…"
-check web-1 "
+echo "   $W0: Running; Ready/ContainersReady True since $(ts $TRDY); hostIP=podIP 10.0.0.9 (the node's: it shares its network); startTime $(ts $T0)"
+echo "   $W0: containerStatuses[0] ready, started, restartCount 1, running since $(ts $TR), lastState terminated exit 3 (Error), imageID sha256:${DIG:0:12}…"
+check $W1 "
 assert st['phase'] == 'Running', st
 assert cond['Ready']['status'] == 'False' and cond['Ready']['reason'] == 'ContainersNotReady', cond['Ready']
 assert cs['ready'] is False and cs['restartCount'] == 4, cs
 assert cs['state'] == {'waiting': {'reason': 'CrashLoopBackOff', 'message': 'back-off restarting failed container'}}, cs['state']
 assert cs['lastState']['terminated']['exitCode'] == 3, cs
 "
-echo "   web-1: waiting CrashLoopBackOff, not Ready (ContainersNotReady), restartCount 4"
+echo "   $W1: waiting CrashLoopBackOff, not Ready (ContainersNotReady), restartCount 4"
 
 echo "== 7. kubectl: READY, STATUS and RESTARTS; the ReplicaSet and the Deployment count Ready Pods =="
 cat >"$D/kubeconfig" <<KC
@@ -321,24 +324,24 @@ current-context: node
 KC
 k() { kubectl --kubeconfig "$D/kubeconfig" --request-timeout=20s "$@"; }
 row() { k get pods --no-headers 2>&1 | awk -v n="$1" '$1 == n { print $2, $3, $4 }'; }
-r0="$(row web-0)"; r1="$(row web-1)"
-[ "$r0" = "1/1 Running 1" ] || { k get pods 2>&1 | sed 's/^/   /'; fail "kubectl get pods web-0: '$r0', want '1/1 Running 1'"; }
-[ "$r1" = "0/1 CrashLoopBackOff 4" ] || { k get pods 2>&1 | sed 's/^/   /'; fail "kubectl get pods web-1: '$r1', want '0/1 CrashLoopBackOff 4'"; }
+r0="$(row $W0)"; r1="$(row $W1)"
+[ "$r0" = "1/1 Running 1" ] || { k get pods 2>&1 | sed 's/^/   /'; fail "kubectl get pods $W0: '$r0', want '1/1 Running 1'"; }
+[ "$r1" = "0/1 CrashLoopBackOff 4" ] || { k get pods 2>&1 | sed 's/^/   /'; fail "kubectl get pods $W1: '$r1', want '0/1 CrashLoopBackOff 4'"; }
 k get pods 2>&1 | sed 's/^/   /'
 for _ in $(seq 60); do
-  rs="$(k get rs web -o jsonpath='{.status.replicas}/{.status.readyReplicas}/{.status.availableReplicas}' 2>/dev/null || true)"
+  rs="$(k get rs "$RSN" -o jsonpath='{.status.replicas}/{.status.readyReplicas}/{.status.availableReplicas}' 2>/dev/null || true)"
   dp="$(k get deploy web -o jsonpath='{.status.replicas}/{.status.updatedReplicas}/{.status.readyReplicas}/{.status.availableReplicas}' 2>/dev/null || true)"
   [ "$rs" = "2/1/1" ] && [ "$dp" = "2/2/1/1" ] && break
   sleep 1
 done
-[ "$rs" = "2/1/1" ] || fail "ReplicaSet status replicas/ready/available '$rs', want 2/1/1: $(nc_store_get "$STORE" /replicasets.apps/default/web | head -c 600)"
+[ "$rs" = "2/1/1" ] || fail "ReplicaSet status replicas/ready/available '$rs', want 2/1/1: $(nc_store_get "$STORE" "/replicasets.apps/default/$RSN" | head -c 600)"
 [ "$dp" = "2/2/1/1" ] || fail "Deployment status replicas/updated/ready/available '$dp', want 2/2/1/1: $(nc_store_get "$STORE" /deployments.apps/default/web | head -c 800)"
 avail="$(k get deploy web -o jsonpath='{.status.conditions[?(@.type=="Available")].status}')"
 [ "$avail" = "False" ] || fail "Deployment Available is '$avail' with 1 of 2 available (maxUnavailable 25% of 2 is 0)"
-echo "   rs/web 2 replicas, 1 ready, 1 available; deploy/web 2 updated, 1 ready, Available False"
+echo "   rs/$RSN 2 replicas, 1 ready, 1 available; deploy/web 2 updated, 1 ready, Available False"
 k get deploy web 2>&1 | sed 's/^/   /'
 if timeout 8 kubectl --kubeconfig "$D/kubeconfig" rollout status deployment/web --timeout=5s >"$D/rollout.out" 2>&1; then
-  fail "rollout status reports done with web-1 in CrashLoopBackOff: $(cat "$D/rollout.out")"
+  fail "rollout status reports done with $W1 in CrashLoopBackOff: $(cat "$D/rollout.out")"
 fi
 echo "   kubectl rollout status deployment/web: still waiting ($(tail -1 "$D/rollout.out"))"
 
@@ -362,24 +365,24 @@ echo "   sts/db: db-0 Ready made db-1; replicas/ready $sts; kubectl rollout stat
 
 echo "== 8. an earlier incarnation's record patches no Pod of its name; a settled status writes nothing =="
 rv() { pod_json "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["resourceVersion"])'; }
-RV0="$(rv web-0)"; RV1="$(rv web-1)"
+RV0="$(rv $W0)"; RV1="$(rv $W1)"
 # Give the stale records every chance: the source replays every record on
 # any change under the prefix, so a settle covers many of their turns.
 for _ in $(seq 8); do
   sleep 1
-  r0="$(pod_json web-0)"; r1="$(pod_json web-1)"
-  case "$r0" in *'"phase":"Failed"'*) fail "web-0 took an earlier incarnation's Failed: ${r0:0:300}" ;; esac
-  case "$r1" in *'"phase":"Failed"'*) fail "web-1 took an earlier incarnation's Failed: ${r1:0:300}" ;; esac
+  r0="$(pod_json $W0)"; r1="$(pod_json $W1)"
+  case "$r0" in *'"phase":"Failed"'*) fail "$W0 took an earlier incarnation's Failed: ${r0:0:300}" ;; esac
+  case "$r1" in *'"phase":"Failed"'*) fail "$W1 took an earlier incarnation's Failed: ${r1:0:300}" ;; esac
 done
-[ "$(rv web-0)" = "$RV0" ] && [ "$(rv web-1)" = "$RV1" ] \
-  || fail "a settled status was written again: web-0 rv $RV0 -> $(rv web-0), web-1 rv $RV1 -> $(rv web-1)"
+[ "$(rv $W0)" = "$RV0" ] && [ "$(rv $W1)" = "$RV1" ] \
+  || fail "a settled status was written again: $W0 rv $RV0 -> $(rv $W0), $W1 rv $RV1 -> $(rv $W1)"
 echo "   neither Pod took a record not its own; their resourceVersions stayed $RV0/$RV1 across the replays"
 
-echo "== 9. web-1 runs and is Ready: kubectl wait and rollout status complete =="
+echo "== 9. $W1 runs and is Ready: kubectl wait and rollout status complete =="
 DB1="$(uid_of db-1)"
-boot2 eval 'running "$UID1" web-1 4; running "$DB1" db-1 0'
-if ! k wait --for=condition=Ready pod/web-1 --timeout=60s >"$D/wait.out" 2>&1; then
-  fail "kubectl wait --for=condition=Ready pod/web-1: $(cat "$D/wait.out") — $(pod_json web-1 | head -c 600)"
+boot2 eval 'running "$UID1" $W1 4; running "$DB1" db-1 0'
+if ! k wait --for=condition=Ready pod/$W1 --timeout=60s >"$D/wait.out" 2>&1; then
+  fail "kubectl wait --for=condition=Ready pod/$W1: $(cat "$D/wait.out") — $(pod_json $W1 | head -c 600)"
 fi
 echo "   $(cat "$D/wait.out")"
 if ! k rollout status deployment/web --timeout=60s >"$D/rollout.out" 2>&1; then
@@ -387,7 +390,7 @@ if ! k rollout status deployment/web --timeout=60s >"$D/rollout.out" 2>&1; then
 fi
 echo "   $(tail -1 "$D/rollout.out")"
 k wait --for=condition=Available deployment/web --timeout=30s >/dev/null 2>&1 || fail "the Deployment never became Available"
-[ "$(row web-1)" = "1/1 Running 4" ] || fail "kubectl get pods web-1: '$(row web-1)', want '1/1 Running 4'"
+[ "$(row $W1)" = "1/1 Running 4" ] || fail "kubectl get pods $W1: '$(row $W1)', want '1/1 Running 4'"
 if ! k rollout status statefulset/db --timeout=60s >"$D/sts.out" 2>&1; then
   fail "kubectl rollout status statefulset/db: $(cat "$D/sts.out") — $(nc_store_get "$STORE" /statefulsets.apps/default/db | head -c 800)"
 fi

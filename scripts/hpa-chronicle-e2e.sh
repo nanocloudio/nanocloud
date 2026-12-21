@@ -8,7 +8,8 @@
 # graph: a sample every 200 ms, 90% CPU until SW ms, 20% after. One run,
 # polled live. Proven: the scale-up reaches the ceiling at once; the scale-down
 # is HELD for the window (without stabilisation it would follow the first low
-# sample); then it walks to the floor. A target with no metric is never scaled.
+# sample); then it walks to the floor. A target with no metric is never scaled;
+# an autoscaler with no target utilisation uses upstream's 80%.
 # The window is shortened for the test (3000 ms, step 500 ms; the shipped graph
 # uses 300000/60000).
 set -euo pipefail
@@ -91,7 +92,7 @@ scheduler:
 modules:
   - name: hpas
     type: store_source
-    prefix: "/hpa/"
+    prefix: "/horizontalpodautoscalers/"
     paths: "spec.scaleTargetRef.name"
     ints: "spec.minReplicas,spec.maxReplicas,spec.targetCPUUtilizationPercentage"
     watch: "/hpa-metrics/"
@@ -202,12 +203,18 @@ YAML
 
 replicas() { store_last /deployments.apps/default/web | sed -n 's/.*"replicas":\([0-9]*\).*/\1/p'; }
 
-echo "== 1. seed: web at 2 replicas, HPA 50% CPU in [1,10], a synthetic metric (90% until ${SW} ms, then 20%); api with no metric =="
+echo "== 1. seed: web at 2 replicas, HPA 50% CPU in [1,10], a synthetic metric (90% until ${SW} ms, then 20%); api with no metric; dflt with no target =="
 store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
-store_put "/hpa/default/web" '{"metadata":{"name":"web"},"spec":{"scaleTargetRef":{"name":"web"},"minReplicas":1,"maxReplicas":10,"targetCPUUtilizationPercentage":50}}'
+store_put "/horizontalpodautoscalers/default/web" '{"metadata":{"name":"web"},"spec":{"scaleTargetRef":{"name":"web"},"minReplicas":1,"maxReplicas":10,"targetCPUUtilizationPercentage":50}}'
 store_put "/synth/default/web" '{"next":0,"hi":90,"lo":20,"sw":'"$SW"',"period":200}'
 store_put "/deployments.apps/default/api" '{"metadata":{"name":"api"},"spec":{"replicas":3,"template":{"spec":{}}}}'
-store_put "/hpa/default/api" '{"metadata":{"name":"api"},"spec":{"scaleTargetRef":{"name":"api"},"minReplicas":1,"maxReplicas":10,"targetCPUUtilizationPercentage":50}}'
+store_put "/horizontalpodautoscalers/default/api" '{"metadata":{"name":"api"},"spec":{"scaleTargetRef":{"name":"api"},"minReplicas":1,"maxReplicas":10,"targetCPUUtilizationPercentage":50}}'
+# dflt names no targetCPUUtilizationPercentage: upstream's 80 applies. At 40%
+# of 4 replicas that is ceil(4*40/80) = 2 (minReplicas 2 the floor); a target
+# of 50 would hold 4, and so would an unset target read as "hold".
+store_put "/deployments.apps/default/dflt" '{"metadata":{"name":"dflt"},"spec":{"replicas":4,"template":{"spec":{}}}}'
+store_put "/horizontalpodautoscalers/default/dflt" '{"metadata":{"name":"dflt"},"spec":{"scaleTargetRef":{"name":"dflt"},"minReplicas":2,"maxReplicas":10}}'
+store_put "/hpa-metrics/default/dflt" "cpu=40;ts=0"
 
 echo "== 2. one live run, polled =="
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img" "$D" >/dev/null
@@ -244,6 +251,8 @@ print(f"   up to 10 at {up} ms; held until {down} ms (switch {sw}, window {win})
 PY
 case "$(store_last /deployments.apps/default/api)" in *'"replicas":3'*) : ;; *) fail "api was scaled without a metric";; esac
 echo "   api (no metric): held at 3"
+case "$(store_last /deployments.apps/default/dflt)" in *'"replicas":2'*) : ;; *) fail "dflt (no target, 40% of 4) was not scaled to 2 by the default 80%: '$(store_last /deployments.apps/default/dflt)'";; esac
+echo "   dflt (no target, 40% of 4): scaled to 2 by the default 80%"
 case "$(store_last /deployments.apps/default/web)" in *'"image":"nginx"'*) : ;; *) fail "the patch lost the rest of the Deployment";; esac
 
 echo "== E2E green: HPA as params — per-sample recommendations, a stabilisation window on the aggregation engine, a PATCH =="

@@ -2,7 +2,8 @@
 // arithmetic decision, a sliding window STABILISES it, and the write is a
 // PATCH of spec.replicas on the target Deployment.
 //
-//   /hpa/<ns>/<name>            target name, min, max, targetCPU (ints)
+//   /horizontalpodautoscalers/<ns>/<name>
+//                               target name, min, max, targetCPU (ints)
 //   /deployments.apps/<ns>/<t>  current replicas (int projection)
 //   /hpa-metrics/<ns>/<t>       cpu=<pct>;ts=<sample time>, flat — a metric
 //                               SAMPLE: every scrape is a change, so every
@@ -38,7 +39,7 @@ plan nanocloud.hpa {
     ns: string = 28;
     mn: int = 50;         // spec.minReplicas (0 = unset -> 1)
     mx: int = 51;         // spec.maxReplicas (0 = unset -> no ceiling)
-    tgt: int = 52;        // spec.targetCPUUtilizationPercentage (0 -> hold)
+    tgt: int = 52;        // spec.targetCPUUtilizationPercentage (0 = unset -> 80)
     now: int = 58;        // the source's clock (`now: 1`)
   }
   // Read 1: the Deployment. Key parts: ns + "/" + target.
@@ -87,12 +88,15 @@ plan nanocloud.hpa {
   enum NOOP = 0;
   enum GET = 1;
   enum PATCH = 5;
+  enum DEFAULT_CPU = 80;  // upstream's targetCPUUtilizationPercentage when unset
 
+  // The target utilisation travels in the context already defaulted: an
+  // unset targetCPUUtilizationPercentage is upstream's 80.
   decision dep(h: hp.Hpa) -> hp.DepQ {
-    when h.target == "" || h.tgt == 0 ->
-      hp.DepQ { cid: h.seq, op: NOOP, key: "", sep: "", name: "", ctx: Ctx { ns: h.ns, target: h.target, mn: h.mn, mx: h.mx, tgt: h.tgt, t: h.now } };
+    when h.target == "" ->
+      hp.DepQ { cid: h.seq, op: NOOP, key: "", sep: "", name: "", ctx: Ctx { ns: h.ns, target: h.target, mn: h.mn, mx: h.mx, tgt: h.tgt + DEFAULT_CPU * (1 - math.least(1, h.tgt)), t: h.now } };
     default ->
-      hp.DepQ { cid: h.seq, op: GET, key: h.ns, sep: "/", name: h.target, ctx: Ctx { ns: h.ns, target: h.target, mn: h.mn, mx: h.mx, tgt: h.tgt, t: h.now } };
+      hp.DepQ { cid: h.seq, op: GET, key: h.ns, sep: "/", name: h.target, ctx: Ctx { ns: h.ns, target: h.target, mn: h.mn, mx: h.mx, tgt: h.tgt + DEFAULT_CPU * (1 - math.least(1, h.tgt)), t: h.now } };
   }
   decision met(a: hp.DepA) -> hp.MetQ {
     when a.status == 200 && a.cur > 0 ->

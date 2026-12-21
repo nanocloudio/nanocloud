@@ -74,21 +74,25 @@ echo "== 1. build the config + module table from the 2-module workload graph =="
 nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D"
 
 echo "== 2. create ONE Deployment (replicas=2) — the only external write =="
-store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
+DEP='{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
+store_put "/deployments.apps/default/web" "$DEP"
+# The Deployment's ReplicaSet is `web-<pod-template-hash>`, its Pods
+# `web-<hash>-<i>`.
+RSN="web-$(python3 -B "$ROOT/scripts/support/tplhash.py" "$DEP")"
 
 echo "== 3. run the workload chain; the cascade settles over the store =="
 FLUXOR_LOG=warn timeout 3 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify the cascade: Deployment → ReplicaSet → Pods =="
-RS="$(store_last /replicasets.apps/default/web)"
+RS="$(store_last "/replicasets.apps/default/$RSN")"
 case "$RS" in *replicas*2*) true ;; *) false ;; esac \
   || fail "replicaset wrong: got '$RS'"
 echo "   replicaset: $RS"
 for i in 0 1; do
-  v="$(store_last /pods/default/web-$i)"
-  case "$v" in *nginx*) : ;; *) fail "pod web-$i wrong: got '$v'";; esac
-  echo "   pod web-$i: $v"
+  v="$(store_last "/pods/default/$RSN-$i")"
+  case "$v" in *nginx*) : ;; *) fail "pod $RSN-$i wrong: got '$v'";; esac
+  echo "   pod $RSN-$i: $v"
 done
 
 echo "== E2E green: one Deployment cascades to Pods through cooperating modules =="

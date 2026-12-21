@@ -1,16 +1,18 @@
-# Adaptive-tick node/liveness decision plane — pod_lifecycle +
-# the probe chain on ONE relaxable domain.
+# Adaptive-cadence node/liveness decision plane: pod_lifecycle and the probe
+# chain on one domain with adaptive cadence.
 #
-# Both modules read the monotonic wall clock (`dev_millis`, TIMER::MILLIS) and
-# measure true elapsed rather than counting scheduler ticks, so they are
-# timer_class = "wall_clock" — correct under any cadence. That makes the
-# kubelet-side liveness plane adaptive-admissible: an idle node relaxes toward
-# the 50ms ceiling instead of waking the core every millisecond, and a
-# seconds-scale grace/probe deadline is still honoured within ~one relaxed tick.
+# Both modules read the monotonic clock (`dev_millis`) and measure elapsed
+# time rather than counting steps, so they are timer_class = "wall_clock",
+# correct under any cadence, and admissible on an adaptive-cadence domain. A
+# seconds-scale grace or probe deadline is honoured by a wake window armed for
+# it, whatever the tick.
 #
-#   adaptive_flags = 3 = IDLE (bit 0) | CADENCE (bit 1)
-#   tick_min_us = 1000    hard floor
-#   tick_max_us = 50000   idle backstop
+#   adaptive_flags = 1 = ADAPTIVE_CADENCE (the busy tick moves between floor
+#                        and ceiling)
+#   tick_min_us = 1000    floor
+#   tick_max_us = 50000   ceiling
+#
+# Idle is no flag: an idle node sleeps until a store change or a window is due.
 target: linux
 tick_us: 1000
 
@@ -20,7 +22,7 @@ scheduler:
 execution:
   domains:
     - name: main
-      adaptive_flags: 3
+      adaptive_flags: 1
       tick_min_us: 1000
       tick_max_us: 50000
 

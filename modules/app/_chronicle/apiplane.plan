@@ -444,12 +444,13 @@ plan nanocloud.apiplane {
                   c_verdict: 403, c_name: a.c_name, c_reason: "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"reason\":\"Forbidden\",\"code\":403,\"message\":\"forbidden\"}",
                   c_verb: a.c_verb };
     // A granted `/metrics` is answered here: a static document, served only
-    // to a caller RBAC's nonResourceURLs allows.
+    // to a caller RBAC's nonResourceURLs allows. `@prom:` marks it Prometheus
+    // text, which the reply stage answers as `text/plain; version=0.0.4`.
     when a.ctx.nonres == "/metrics" ->
       AdmitCall { verb: "", resource: "", namespace: "", object: "",
                   c_cid: a.c_cid, c_method: a.c_method, c_key: a.c_key,
                   c_verdict: 200, c_name: a.c_name,
-                  c_reason: "# HELP nanocloud_apiserver_up API server is serving.\n# TYPE nanocloud_apiserver_up gauge\nnanocloud_apiserver_up 1\n",
+                  c_reason: "@prom:# HELP nanocloud_apiserver_up API server is serving.\n# TYPE nanocloud_apiserver_up gauge\nnanocloud_apiserver_up 1\n",
                   c_verb: a.c_verb };
     when a.c_verb == "create" ->
       AdmitCall { verb: "create", resource: a.c_resource, namespace: a.c_namespace,

@@ -21,6 +21,11 @@ pub mod store {
 }
 pub use store::write;
 pub use store::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod exchange_call {
     use super::*;
     include!("../_shared/exchange_call.rs");
@@ -131,6 +136,12 @@ struct State {
     /// its key before announcing one.
     retry_at: u64,
     tries: u8,
+    /// Whether this step moved a record in or out: what is left goes in the
+    /// next pass, since bytes left unread do not step the module again.
+    moved: bool,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
 
     sent: u32,
     ok: u32,
@@ -563,6 +574,8 @@ pub unsafe extern "C" fn module_new(
         s.announced = 0;
         s.retry_at = 0;
         s.tries = 0;
+        s.moved = false;
+        s.write_refused = 0;
         params_def::set_defaults(s);
         params_def::parse_tlv(s, params, params_len);
         // No label, no key: a mint that would answer NO_KEY forever is a
@@ -590,38 +603,83 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
-        if s.resolved == 0 {
-            s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
-            s.announce_in = dev_channel_port(sys, PORT_INPUT, 2);
-            s.key_out = dev_channel_port(sys, PORT_OUTPUT, 1);
-            s.response_out = dev_channel_port(sys, PORT_OUTPUT, 2);
-            s.resolved = 1;
+        let now = dev_millis(sys);
+        s.moved = false;
+        step_body(s, sys, now);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
-        if s.key_sent == 0 {
-            send_key(s, sys);
-        }
-        store_announcement(s, sys);
-        if s.request_in < 0 || s.response_out < 0 || s.request_out < 0 || s.response_in < 0 {
-            return StepReturn::Continue;
-        }
-        // A reply the chain has not taken goes first.
-        if s.reply_len != 0 && !flush_reply(s, sys) {
-            return StepReturn::Continue;
-        }
-        flush_call(s, sys);
-        drain_answers(s, sys);
-        if s.reply_len == 0 && s.call.idle() {
-            if s.retry_at != 0 {
-                if dev_millis(sys) >= s.retry_at {
-                    s.retry_at = 0;
-                    issue(s, sys);
-                }
-            } else {
-                admit(s, sys);
-            }
-        }
+        arm_wake(s, sys, now);
         StepReturn::Continue
     }
+}
+
+unsafe fn step_body(s: &mut State, sys: &SyscallTable, now: u64) {
+    if s.resolved == 0 {
+        s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
+        s.announce_in = dev_channel_port(sys, PORT_INPUT, 2);
+        s.key_out = dev_channel_port(sys, PORT_OUTPUT, 1);
+        s.response_out = dev_channel_port(sys, PORT_OUTPUT, 2);
+        s.resolved = 1;
+    }
+    if s.key_sent == 0 {
+        send_key(s, sys);
+    }
+    store_announcement(s, sys);
+    if s.request_in < 0 || s.response_out < 0 || s.request_out < 0 || s.response_in < 0 {
+        return;
+    }
+    // A reply the chain has not taken goes first.
+    if s.reply_len != 0 && !flush_reply(s, sys) {
+        return;
+    }
+    flush_call(s, sys);
+    drain_answers(s, sys);
+    if s.reply_len == 0 && s.call.idle() {
+        if s.retry_at != 0 {
+            if now >= s.retry_at {
+                s.retry_at = 0;
+                issue(s, sys);
+            }
+        } else {
+            admit(s, sys);
+        }
+    }
+}
+
+/// Arm the next step: the held request's retry on the clock, and the next
+/// pass when this one moved a record. A request, an answer or an
+/// announcement arriving, a full output draining and the store deciding a
+/// write step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, now: u64) {
+    let mut wake = Wake::new(now);
+    if s.retry_at != 0 {
+        wake.at(s.retry_at);
+    }
+    if s.moved {
+        wake.again();
+    }
+    wake.arm(sys);
+}
+
+/// Write one record to `chan`: true when it went out. A record the channel
+/// can never carry is recorded in `write_refused`, which fails the step.
+unsafe fn put_record(
+    s: &mut State,
+    sys: &SyscallTable,
+    chan: i32,
+    rec: *const u8,
+    len: usize,
+) -> bool {
+    let rc = (sys.channel_write)(chan, rec, len);
+    if rc > 0 {
+        s.moved = true;
+        return true;
+    }
+    if rc < 0 && rc != abi::kernel_abi::answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    false
 }
 
 /// Name the signing key to the mint: a SIGN record whose reference is the
@@ -649,7 +707,7 @@ unsafe fn send_key(s: &mut State, sys: &SyscallTable) {
         s.key_sent = 1; // not retried: it will never encode
         return;
     };
-    if (sys.channel_write)(s.key_out, out.as_ptr(), n) > 0 {
+    if put_record(s, sys, s.key_out, out.as_ptr(), n) {
         s.key_sent = 1;
     }
 }
@@ -673,6 +731,7 @@ unsafe fn store_announcement(s: &mut State, sys: &SyscallTable) {
     if n <= 0 {
         return;
     }
+    s.moved = true;
     s.ann_len = n as u16;
     s.ann_owed = 1;
     ask_announcement(s, sys);
@@ -708,10 +767,12 @@ unsafe fn ask_announcement(s: &mut State, sys: &SyscallTable) {
 unsafe fn flush_call(s: &mut State, sys: &SyscallTable) {
     let mut abort = [0u8; 32];
     if let Some(n) = s.call.abort_record(&mut abort) {
-        (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+        if put_record(s, sys, s.request_out, abort.as_ptr(), n) {
+            s.call.abort_placed();
+        }
     }
     if let Some(req) = s.call.outgoing() {
-        if (sys.channel_write)(s.request_out, req.as_ptr(), req.len()) > 0 {
+        if put_record(s, sys, s.request_out, req.as_ptr(), req.len()) {
             s.call.sent();
         }
     }
@@ -720,7 +781,7 @@ unsafe fn flush_call(s: &mut State, sys: &SyscallTable) {
 /// Place the held reply record. True when nothing is left owed.
 unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) -> bool {
     let n = s.reply_len as usize;
-    if (sys.channel_write)(s.response_out, s.out_buf.as_ptr(), n) > 0 {
+    if put_record(s, sys, s.response_out, s.out_buf.as_ptr(), n) {
         s.reply_len = 0;
         return true;
     }
@@ -741,6 +802,7 @@ unsafe fn drain_answers(s: &mut State, sys: &SyscallTable) {
         if n <= 0 {
             return;
         }
+        s.moved = true;
         let rec = core::slice::from_raw_parts(s.in_buf.as_ptr(), n as usize);
         match s.call.take(rec) {
             CallEvent::Answered => answered(s, sys),
@@ -832,6 +894,7 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
         return;
     };
     s.held_len = len as u16;
+    s.moved = true;
     issue(s, sys);
 }
 

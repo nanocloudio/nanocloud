@@ -58,6 +58,12 @@ regex = "\\[kvw\\] store hb calls=[0-9]{4,}"
 source = "telemetry.monitor_udp"
 regex = "\\[fluxor\\] PANIC|fault_code|\\[kvw\\] store provider=0|REFUSING GRAPH|\\[seed\\] rc=-|SUBSCRIBE refused"
 
+# A module the kernel faulted (a stranded one among them: waiting with
+# nothing armed to wake it) fails the run.
+[[fail]]
+source = "telemetry.monitor_udp"
+regex = "MON_FAULT|stranded"
+
 # This board's values: the metal role's image is every board's, and what
 # makes this one itself is its provisioning record, written by
 # scripts/rig-render-controlplane.sh (one file per key, the default where

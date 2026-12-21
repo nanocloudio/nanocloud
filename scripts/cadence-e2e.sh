@@ -1,27 +1,32 @@
 #!/usr/bin/env bash
-# Cadence E2E — proves fluxor's upward-only adaptive-tick
-# relaxation on the nanocloud control plane, nanocloud-side, no fluxor changes.
+# Cadence E2E — an idle nanocloud control plane does not wake the core, on a
+# fixed-cadence domain and on an adaptive-cadence one alike.
 #
 # It boots the SAME scheduler fmod twice, differing only in the domain config:
-#   fixed    = packaging/debian/fluxor-scheduler.yaml  (tick_us=1000, no adaptive)
-#   adaptive = packaging/debian/fluxor-cadence.yaml    (adaptive_flags=3,
+#   fixed    = packaging/debian/fluxor-scheduler.yaml  (tick_us=1000)
+#   adaptive = packaging/debian/fluxor-cadence.yaml    (adaptive_flags=1,
 #                                                        floor 1ms / ceiling 50ms)
 #
-# With an EMPTY store the scheduler cold-starts, finds nothing to bind, and goes
-# idle. We then count the runtime's VOLUNTARY CONTEXT SWITCHES over a fixed
-# wall-clock idle window: the linux loop parks (futex/nanosleep) once per tick
-# deadline, and each park→wake is exactly one voluntary switch — so the count is
-# the effective tick rate. The fixed graph parks ~1000x/s; the adaptive graph
-# relaxes its idle deadline toward the 50ms ceiling and parks far less often.
+# A module is stepped only when something it waits on changes (a store
+# change, an input, a window it armed), and a domain with nothing due sleeps
+# until the next wake, whatever its cadence flags: idle is no flag. With an
+# EMPTY store the scheduler cold-starts, finds nothing to bind, and waits on
+# its store subscriptions. We count the runtime loop's VOLUNTARY CONTEXT
+# SWITCHES over a fixed wall-clock idle window: each park→wake of the loop is
+# one voluntary switch, so the count is its wake rate.
 #
-# Assertion: the adaptive graph parks at least 4x less than the fixed graph
-# (expected ~50x at the ceiling; 4x is a wide flake margin). That is the proof
-# that mechanism-(b) cadence engages, is bounded by the floor, and that an idle
-# control plane genuinely stops waking the core every millisecond.
+# Assertions:
+#   1. the adaptive graph builds: every module on its adaptive-cadence domain
+#      attests a cadence-safe timer_class (the build's gate);
+#   2. both graphs idle at no more than MAX_IDLE_PER_S wakes a second. Both
+#      measured 0 over 4 s and 8 s windows on a Pi 5 (the 1 ms tick this
+#      replaced woke ~1000/s); 5/s leaves room for a stray wake without
+#      admitting a domain that ticks;
+#   3. each runtime is still up after its window: a quiet loop, not a dead one.
 #
-# The counter (/proc/<pid>/status voluntary_ctxt_switches) is an exact integer
-# and needs no special kernel config — a more robust signal than CPU-time
-# sampling at the 10ms /proc/stat granularity.
+# The counter (/proc/<pid>/status voluntary_ctxt_switches, the runtime's main
+# thread, which runs the graph's domain loop) is an exact integer and needs no
+# special kernel config.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,6 +46,7 @@ done
 
 WARMUP="${NC_CADENCE_WARMUP:-2}"   # seconds: let cold-start settle into idle
 WINDOW="${NC_CADENCE_WINDOW:-4}"   # seconds: idle measurement window
+MAX_IDLE_PER_S=5
 
 vctx() { awk '/^voluntary_ctxt_switches:/{print $2}' "/proc/$1/status" 2>/dev/null; }
 
@@ -64,8 +70,14 @@ measure_idle() {
   v0="$(vctx "$pid")"
   sleep "$WINDOW"
   v1="$(vctx "$pid")"
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "FAIL: runtime exited during the idle window for $graph" >&2; tail -10 "$D/run.log" >&2; rm -rf "$D"; return 1
+  fi
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
+  if grep -qE "MON_FAULT|stranded" "$D/run.log"; then
+    echo "FAIL: a module faulted on $graph:" >&2; grep -E "MON_FAULT|stranded" "$D/run.log" | head -5 >&2; rm -rf "$D"; return 1
+  fi
   rm -rf "$D"
   if [ -z "${v0:-}" ] || [ -z "${v1:-}" ]; then
     echo "FAIL: could not read voluntary_ctxt_switches for $graph" >&2; return 1
@@ -73,24 +85,21 @@ measure_idle() {
   echo "$(( v1 - v0 ))"
 }
 
-echo "== 1. fixed-cadence baseline (fluxor-scheduler.yaml, 1ms tick) =="
+MAX_IDLE=$(( WINDOW * MAX_IDLE_PER_S ))
+
+echo "== 1. fixed cadence (fluxor-scheduler.yaml, 1ms tick) =="
 FIXED="$(measure_idle "$FIXED_GRAPH")" || exit 1
 echo "   fixed idle wakeups over ${WINDOW}s: $FIXED"
 
-echo "== 2. adaptive cadence (fluxor-cadence.yaml, floor 1ms / ceiling 50ms) =="
+echo "== 2. adaptive cadence (fluxor-cadence.yaml, floor 1ms / ceiling 50ms): admitted and idle =="
 ADAPT="$(measure_idle "$ADAPTIVE_GRAPH")" || exit 1
 echo "   adaptive idle wakeups over ${WINDOW}s: $ADAPT"
 
-echo "== 3. assert relaxation =="
-# Sanity: the fixed 1ms tick must actually wake ~1000/s. Require >= 250/s
-# (a generous lower bound absorbing scheduling slack) or the baseline is wrong.
-MIN_FIXED=$(( WINDOW * 250 ))
-if [ "$FIXED" -lt "$MIN_FIXED" ]; then
-  echo "FAIL: fixed baseline only $FIXED wakeups (< $MIN_FIXED over ${WINDOW}s) — not ticking at the 1ms floor?"; exit 1
+echo "== 3. assert both idle =="
+if [ "$FIXED" -gt "$MAX_IDLE" ]; then
+  echo "FAIL: fixed graph woke $FIXED times (> $MAX_IDLE over ${WINDOW}s) while idle — something is polling"; exit 1
 fi
-# The proof: adaptive parks at least 4x less often than fixed.
-if [ $(( ADAPT * 4 )) -ge "$FIXED" ]; then
-  echo "FAIL: adaptive ($ADAPT) not materially below fixed ($FIXED) — idle relaxation did not engage"; exit 1
+if [ "$ADAPT" -gt "$MAX_IDLE" ]; then
+  echo "FAIL: adaptive graph woke $ADAPT times (> $MAX_IDLE over ${WINDOW}s) while idle — something is polling"; exit 1
 fi
-RATIO=$(( FIXED / (ADAPT + 1) ))
-echo "== E2E green: idle cadence relaxed ~${RATIO}x under adaptive tick (${ADAPT} vs ${FIXED} wakeups/${WINDOW}s) =="
+echo "== E2E green: an idle control plane sleeps on both cadences (${FIXED} fixed, ${ADAPT} adaptive wakeups/${WINDOW}s, bound ${MAX_IDLE}) =="

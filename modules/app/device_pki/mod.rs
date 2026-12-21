@@ -29,6 +29,11 @@ pub mod exchange_call {
     include!("../_shared/exchange_call.rs");
 }
 pub use exchange_call::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 include!("../_shared/pkcs10.rs");
 
 #[path = "../../../target/fluxor/kagi-common/b64.rs"]
@@ -220,6 +225,13 @@ struct State {
     mint_uid: [u8; NAME_MAX],
     mint_uid_len: u8,
     sweep_at: u64,
+    /// The sweep stopped on a store answer not given yet: the store steps
+    /// the module when it gives it.
+    sweep_waiting: u8,
+    /// The answer a write was refused with that no drain can change (a
+    /// record larger than the ring); 0 while none was. The step fails with
+    /// it.
+    write_refused: i32,
 
     /// The write the store has taken and not yet decided (`IN_PROGRESS`):
     /// asked again from these same buffers, byte for byte, until it is, and
@@ -817,6 +829,8 @@ pub unsafe extern "C" fn module_new(
         s.mint_key_len = 0;
         s.owed = 0;
         s.sweep_at = 0;
+        s.sweep_waiting = 0;
+        s.write_refused = 0;
         s.minted = 0;
         s.redeemed = 0;
         s.refused = 0;
@@ -854,11 +868,79 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             s.claim_out = dev_channel_port(sys, PORT_OUTPUT, 2);
             s.resolved = 1;
         }
+        let before = progress(s);
+        step(s, sys);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
+        }
+        arm_wake(s, sys, progress(s) != before);
+        StepReturn::Continue
+    }
+}
+
+/// What a step moving shows as: the phase and the finishing write it is
+/// on, the records held and owed, the write the store owes an answer, the
+/// CA asked. A finishing write the store decided moves `fin` to the next,
+/// which nothing but the next step writes.
+fn progress(s: &State) -> (u8, u8, u8, u16, u16, u16, u16, u8, u16) {
+    (
+        s.phase,
+        s.fin,
+        s.owed,
+        s.out_len,
+        s.cout_len,
+        s.held_len,
+        s.cheld_len,
+        s.ca_asking,
+        s.enroll_ca_len,
+    )
+}
+
+/// Arm the next step: the next pass when this one moved (a record read or
+/// placed, a phase changed: more may be waiting, and bytes left unread wake
+/// nothing); else, while idle, the CA's re-ask and the next sweep, unless
+/// the store owes the sweep an answer. Records arriving, a full channel
+/// draining, the authority's answer and the store's step the module by
+/// themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, moved: bool) {
+    let mut wake = Wake::new(dev_millis(sys));
+    if moved {
+        wake.again();
+    }
+    if s.phase == P_IDLE && s.out_len == 0 {
+        if s.enroll_ca_len == 0
+            && s.ca_asking == 0
+            && s.request_out >= 0
+            && s.claim_in >= 0
+            && s.call.idle()
+        {
+            wake.at(s.ca_retry_at);
+        }
+        if s.sweep_waiting == 0 {
+            wake.at(s.sweep_at);
+        }
+    }
+    wake.arm(sys);
+}
+
+/// Whether a write's answer placed the record; a refusal no drain can change
+/// is latched in `write_refused`.
+fn placed(s: &mut State, rc: i32) -> bool {
+    if rc < 0 && rc != answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    rc > 0
+}
+
+/// One step's work.
+unsafe fn step(s: &mut State, sys: &SyscallTable) {
+    {
         // The claim seam first, and on its own buffers: a record there
         // never waits on the redemption seam's downstream.
         if s.cout_len != 0 {
             let n = s.cout_len as usize;
-            if (sys.channel_write)(s.claim_out, s.cout.as_ptr(), n) > 0 {
+            let rc = (sys.channel_write)(s.claim_out, s.cout.as_ptr(), n);
+            if placed(s, rc) {
                 s.cout_len = 0;
             }
         }
@@ -867,8 +949,9 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         }
         if s.out_len != 0 {
             let n = s.out_len as usize;
-            if (sys.channel_write)(s.result_out, s.out.as_ptr(), n) <= 0 {
-                return StepReturn::Continue;
+            let rc = (sys.channel_write)(s.result_out, s.out.as_ptr(), n);
+            if !placed(s, rc) {
+                return;
             }
             s.out_len = 0;
         }
@@ -888,7 +971,6 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             ask_ca(s, sys);
             sweep(s, sys);
         }
-        StepReturn::Continue
     }
 }
 
@@ -1509,10 +1591,14 @@ unsafe fn reenroll(s: &mut State, sys: &SyscallTable) {
 unsafe fn flush_call(s: &mut State, sys: &SyscallTable) {
     let mut abort = [0u8; 32];
     if let Some(n) = s.call.abort_record(&mut abort) {
-        (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+        let rc = (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+        if placed(s, rc) {
+            s.call.abort_placed();
+        }
     }
     if let Some(req) = s.call.outgoing() {
-        if (sys.channel_write)(s.request_out, req.as_ptr(), req.len()) > 0 {
+        let rc = (sys.channel_write)(s.request_out, req.as_ptr(), req.len());
+        if placed(s, rc) {
             s.call.sent();
         }
     }
@@ -1814,8 +1900,43 @@ unsafe fn finish(s: &mut State, sys: &SyscallTable) {
     }
 }
 
-/// The Device's status once enrolled, from its claim.
-fn enrolled_status(claim: &[u8], broker: &[u8], out: &mut [u8]) -> Option<usize> {
+/// The condition an expired certificate leaves, as the status spells it.
+const CERT_INVALID: &[u8] = b"{\"type\":\"CertificateValid\",\"status\":\"False\"";
+
+/// Whether `doc` holds `pat` anywhere.
+fn has_bytes(doc: &[u8], pat: &[u8]) -> bool {
+    if pat.is_empty() || doc.len() < pat.len() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i + pat.len() <= doc.len() {
+        if doc.get(i..i + pat.len()) == Some(pat) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a certificate whose `notAfter` is `not_after` (RFC 3339) has
+/// expired on the trusted wall clock. With no trusted clock, or no time to
+/// judge, it has not.
+unsafe fn cert_expired(sys: &SyscallTable, not_after: &[u8]) -> bool {
+    let tt = dev_trusted_unix(sys);
+    let now = tt
+        .get(0..8)
+        .and_then(|b| <[u8; 8]>::try_from(b).ok())
+        .map(u64::from_le_bytes)
+        .unwrap_or(0);
+    match rfc3339_unix(not_after) {
+        Some(na) => now != 0 && now >= na,
+        None => false,
+    }
+}
+
+/// The Device's status once enrolled, from its claim; CertificateValid False
+/// when its certificate has `expired`.
+fn enrolled_status(claim: &[u8], broker: &[u8], expired: bool, out: &mut [u8]) -> Option<usize> {
     let mut life = [0u8; 24];
     let ln = fmt_duration(parse_u64(js1(claim, b"lifetime")).unwrap_or(0), &mut life);
     let mut w = W::new(out);
@@ -1824,13 +1945,24 @@ fn enrolled_status(claim: &[u8], broker: &[u8], out: &mut [u8]) -> Option<usize>
     if !seen.is_empty() {
         w.s(b"\"lastSeen\":\"").s(seen).s(b"\",");
     }
-    w.s(b"\"identity\":{\"spiffeId\":\"").s(js1(claim, b"spiffe"))
-        .s(b"\",\"keyFingerprint\":\"sha256:").s(js1(claim, b"fp"))
-        .s(b"\",\"certificateNotAfter\":\"").s(js1(claim, b"notAfter"))
-        .s(b"\",\"certificateLifetime\":\"").s(&life[..ln])
-        .s(b"\"},\"mqtt\":{\"broker\":\"").s(broker)
-        .s(b"\",\"topicPrefix\":\"").s(js1(claim, b"prefix"))
-        .s(b"\"},\"conditions\":[{\"type\":\"Claimed\",\"status\":\"True\"},{\"type\":\"CertificateValid\",\"status\":\"True\"}]}");
+    w.s(b"\"identity\":{\"spiffeId\":\"")
+        .s(js1(claim, b"spiffe"))
+        .s(b"\",\"keyFingerprint\":\"sha256:")
+        .s(js1(claim, b"fp"))
+        .s(b"\",\"certificateNotAfter\":\"")
+        .s(js1(claim, b"notAfter"))
+        .s(b"\",\"certificateLifetime\":\"")
+        .s(&life[..ln])
+        .s(b"\"},\"mqtt\":{\"broker\":\"")
+        .s(broker)
+        .s(b"\",\"topicPrefix\":\"")
+        .s(js1(claim, b"prefix"))
+        .s(b"\"},\"conditions\":[{\"type\":\"Claimed\",\"status\":\"True\"},");
+    if expired {
+        w.s(CERT_INVALID).s(b",\"reason\":\"Expired\"}]}");
+    } else {
+        w.s(b"{\"type\":\"CertificateValid\",\"status\":\"True\"}]}");
+    }
     w.end()
 }
 
@@ -2310,6 +2442,7 @@ unsafe fn sweep(s: &mut State, sys: &SyscallTable) {
     if now < s.sweep_at {
         return;
     }
+    s.sweep_waiting = 0;
     s.sweep_at = now + SWEEP_MS;
     let st = Store::plain(sys, &s.nag);
     let mut walk = ListWalk::new(DEVICES);
@@ -2331,8 +2464,9 @@ unsafe fn sweep(s: &mut State, sys: &SyscallTable) {
                     // The listing was not answered yet. A fresh walk a whole
                     // sweep later starts at the beginning and is answered
                     // "not yet" again, so no Device is ever tended: ask again
-                    // on the next step instead.
+                    // when the store answers instead.
                     s.sweep_at = now;
+                    s.sweep_waiting = 1;
                 }
                 return;
             }
@@ -2344,6 +2478,7 @@ unsafe fn sweep(s: &mut State, sys: &SyscallTable) {
         if st.waiting() {
             // A read of this Device is outstanding: the same prompt re-ask.
             s.sweep_at = now;
+            s.sweep_waiting = 1;
             return;
         }
         if kl == 0 {
@@ -2445,16 +2580,20 @@ unsafe fn tend(s: &mut State, sys: &SyscallTable, st: &Store, key: &[u8]) -> boo
     let br = &brb[..brl];
     if !js1(claim, b"fp").is_empty() {
         // Redeemed: the Device reads Enrolled, from the claim's facts, as of
-        // its latest certificate and the enrollment that brought it.
+        // its latest certificate and the enrollment that brought it, and
+        // CertificateValid False once that certificate has expired on the
+        // trusted wall clock (an untrusted clock judges no expiry).
+        let expired = cert_expired(sys, js1(claim, b"notAfter"));
         if js2(dev, b"status", b"phase") == b"Enrolled"
             && js3(dev, b"status", b"identity", b"certificateNotAfter") == js1(claim, b"notAfter")
             && js2(dev, b"status", b"lastSeen") == js1(claim, b"seen")
             && js3(dev, b"status", b"mqtt", b"broker") == br
+            && has_bytes(dev, CERT_INVALID) == expired
         {
             return true;
         }
         let mut status = [0u8; 768];
-        let Some(sl) = enrolled_status(claim, br, &mut status) else {
+        let Some(sl) = enrolled_status(claim, br, expired, &mut status) else {
             return true;
         };
         let nl = j_set_top(dev, b"status", &status[..sl], &mut s.doc2);

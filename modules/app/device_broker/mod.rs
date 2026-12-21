@@ -30,6 +30,11 @@ pub mod exchange_call {
     include!("../_shared/exchange_call.rs");
 }
 pub use exchange_call::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 include!("../_shared/pkcs10.rs");
 
 #[path = "../../../target/fluxor/kagi-common/b64.rs"]
@@ -122,6 +127,13 @@ struct State {
 
     sweep_at: u64,
     full_said_at: u64,
+    /// The sweep stopped on a store read or write not answered yet: the
+    /// store steps the module when it answers.
+    waiting: u8,
+    /// The answer a write was refused with that no drain can change (a
+    /// record larger than the ring); 0 while none was. The step fails with
+    /// it.
+    refused: i32,
     unset_said: u8,
     /// The last namespace a pass that stopped short brought whole: the next
     /// pass goes on after it.
@@ -465,6 +477,8 @@ pub unsafe extern "C" fn module_new(
         s.call.reset();
         s.sweep_at = 0;
         s.full_said_at = 0;
+        s.waiting = 0;
+        s.refused = 0;
         s.unset_said = 0;
         s.resume_len = 0;
         s.sign = S_IDLE;
@@ -526,19 +540,47 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             drain_answers(s, sys);
         }
         sweep(s, sys);
+        if s.refused != 0 {
+            return StepReturn::error(s.refused);
+        }
+        arm_wake(s, sys);
         StepReturn::Continue
     }
 }
 
+/// Arm the next step: the next sweep, unless the store owes this module an
+/// answer (it steps the module when it gives one). The authority's answer
+/// and a full channel draining step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable) {
+    let mut wake = Wake::new(dev_millis(sys));
+    if s.owed == 0 && s.waiting == 0 {
+        wake.at(s.sweep_at);
+    }
+    wake.arm(sys);
+}
+
 // ── the authority ──────────────────────────────────────────────────────────
+
+/// Whether a write's answer placed the record; a refusal no drain can change
+/// is latched in `refused`.
+fn placed(s: &mut State, rc: i32) -> bool {
+    if rc < 0 && rc != answer::RETRY && s.refused == 0 {
+        s.refused = rc;
+    }
+    rc > 0
+}
 
 unsafe fn flush_call(s: &mut State, sys: &SyscallTable) {
     let mut abort = [0u8; 32];
     if let Some(n) = s.call.abort_record(&mut abort) {
-        (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+        let rc = (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+        if placed(s, rc) {
+            s.call.abort_placed();
+        }
     }
     if let Some(req) = s.call.outgoing() {
-        if (sys.channel_write)(s.request_out, req.as_ptr(), req.len()) > 0 {
+        let rc = (sys.channel_write)(s.request_out, req.as_ptr(), req.len());
+        if placed(s, rc) {
             s.call.sent();
         }
     }
@@ -724,6 +766,7 @@ unsafe fn sweep(s: &mut State, sys: &SyscallTable) {
     if now < s.sweep_at {
         return;
     }
+    s.waiting = 0;
     s.sweep_at = now + SWEEP_MS;
     if s.port_lo == 0 || s.broker_host_len == 0 || s.broker_image_len == 0 {
         if s.unset_said == 0 {
@@ -756,6 +799,7 @@ unsafe fn sweep(s: &mut State, sys: &SyscallTable) {
             None => {
                 if walk.pending {
                     s.sweep_at = now;
+                    s.waiting = 1;
                 } else if !walk.failed {
                     // The whole listing was walked: the next pass starts
                     // at the beginning.
@@ -769,6 +813,7 @@ unsafe fn sweep(s: &mut State, sys: &SyscallTable) {
         }
         if st.waiting() {
             s.sweep_at = now;
+            s.waiting = 1;
             return;
         }
         let rest = &key[DEVICES.len().min(kl)..kl];
@@ -796,6 +841,7 @@ unsafe fn sweep(s: &mut State, sys: &SyscallTable) {
             }
             Tend::Skip => {}
             Tend::Busy => {
+                s.waiting = u8::from(st.waiting());
                 s.sweep_at = if st.waiting() { now } else { now + 50 };
                 return;
             }

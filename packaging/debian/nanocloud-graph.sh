@@ -321,6 +321,17 @@ case "$SOURCE" in
         ;;
 esac
 
+# Whether it makes a Pod's volumes, from the graph it runs: a graph that
+# composes the volume chain (a volume_files module and the writer of
+# /volume-binds/, the binds a sandbox waits for) says so in its labels,
+# `nanocloud.io/volumes: "true"` — what the scheduler places a Pod that needs
+# volumes by and pod_resolve refuses one by (_shared/podvol.rs). A graph
+# without it says nothing, and is given no Pod that needs one.
+if grep -q '^    type: volume_files$' "$GRAPH" \
+    && grep -q '^    key_prefix: "/volume-binds/"$' "$GRAPH"; then
+    NODE_FACTS="$NODE_FACTS,\"nanocloud.io/volumes\":\"true\""
+fi
+
 # Where a customer's Devices reach this cluster: the API's endpoint in their
 # claim, and the node their namespaces' brokers run on and its address.
 DEVICE_ADDRESS="${NANOCLOUD_DEVICE_ADDRESS-$NODE_ADDRESS}"

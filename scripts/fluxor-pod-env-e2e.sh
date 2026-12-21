@@ -97,7 +97,7 @@ echo "   config blob (workload-image.config.v1+json): the same four, required"
 wn_registry "$REG_PORT"
 
 echo "== 2. seed: the operator, a ready node, the Pod's Secrets, a hostPath volume and its claim =="
-wn_seed_identity
+WN_KEEP="vb_" wn_seed_identity
 put_text "/secrets/default/tok" '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"tok","namespace":"default"},"data":{"token":"'"$(printf 'tok-123' | base64)"'"}}'
 put_text "/secrets/default/enrol" '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"enrol","namespace":"default"},"data":{"key":"'"$(printf 'enrol-key-1\n' | base64)"'"}}'
 put_text "/persistentvolumes/store-pv" '{"apiVersion":"v1","kind":"PersistentVolume","metadata":{"name":"store-pv"},"spec":{"capacity":{"storage":"1Gi"},"accessModes":["ReadWriteOnce"],"hostPath":{"path":"'"$D/pv"'"},"claimRef":{"namespace":"default","name":"store"}}}'

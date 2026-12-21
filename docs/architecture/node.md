@@ -56,11 +56,23 @@ the platform. From them, and the version it serves, it states:
 
 | Field | Value |
 |---|---|
-| `metadata.labels` | `kubernetes.io/arch`, `kubernetes.io/os` (`linux`, or `fluxor` on a bare-metal node), `kubernetes.io/hostname`, and `nanocloud.io/fluxor-abi`: what a Pod's `nodeSelector` and affinity are matched against |
+| `metadata.labels` | `kubernetes.io/arch`, `kubernetes.io/os` (`linux`, or `fluxor` on a bare-metal node), `kubernetes.io/hostname`, `nanocloud.io/fluxor-abi`, and `nanocloud.io/volumes: "true"` when the node's graph composes the volume chain: what a Pod's `nodeSelector` and affinity are matched against |
 | `status.addresses` | `InternalIP` (the node's address) and `Hostname` (its name) |
 | `status.capacity` | `cpu`, `memory`, and `pods` (110, upstream's default) |
 | `status.allocatable` | the same values as capacity: nothing is reserved for the node itself |
 | `status.nodeInfo.kubeletVersion` | `v1.29.0-nanocloud`, the version the API serves as `/version`, which `kubectl get nodes` shows as VERSION |
+
+`nanocloud.io/volumes` is read from the graph the node runs, not from its
+host: `nanocloud-graph.sh` states it when the graph has a `volume_files`
+module and the writer of `/volume-binds/`, the binds a sandbox waits for. A
+node without it makes no volumes. The scheduler places no Pod that needs one
+there, and `pod_resolve` refuses such a Pod bound there by name, with
+`node "<node>" makes no volumes` (CreateContainerConfigError). A Pod needs
+volumes when it mounts one, runs a container of an image (its
+`resolv.conf` is a bind), renders files (`files.nanocloud.io/<container>`)
+or sets `automountServiceAccountToken: true`. The ServiceAccount token a
+Pod is given without asking is made only where the node makes volumes
+(`_shared/podvol.rs`).
 
 The `InternalIP` is the `hostIP` of every Pod the node runs, and the address
 a Service's endpoints reach a Pod by when the Pod shares the node's network.

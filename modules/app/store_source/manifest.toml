@@ -66,6 +66,17 @@ hardware_targets = ["bcm2712", "linux"]
 # `count_children = <prefix>` puts the number of children `<prefix><tail>-*` at
 # 22 (and as digits at 21) on a plain record; `desired = <path>` puts that
 # path, as an integer, at 20 — a per-object fold and its target, comparable.
+# `join_from = <prefix>`: each entry `<prefix><name>` names one more
+# collection, `/<name>/`, which `join` and `count_children` walk after their
+# own list — a CustomResourceDefinition's scope row (`/crd-scope/`) names its
+# custom kind's, so a namespace's teardown reaches every kind the API serves.
+# `join` and `count_children` take up to 768 bytes; a longer list, or a
+# `join_from` past 96, is refused at the first step.
+#
+# `rescan = <ms>`: while a scan finds any object that qualifies (`where`,
+# `unless`), the source scans again that long after — a set a chain works
+# down (a Terminating namespace) is judged again until none qualifies,
+# whatever was or was not written in between.
 #
 # `<prefix>!flat` reads that related record as `k=v;k=v` instead of JSON — both
 # shapes live in the control plane (a Route is JSON, its `/route-status/` is
@@ -111,7 +122,8 @@ hardware_targets = ["bcm2712", "linux"]
 # the graph is to its decisions, which cannot hold a per-deployment literal — a
 # node graph's own name, so it can register and renew itself. `facts = <text>`
 # stamps it at 49 the same way: what the render knows of the node and no record
-# says (its labels, as JSON members — arch, os, the fluxor ABI).
+# says (its labels, as JSON members — arch, os, the fluxor ABI, whether it
+# makes volumes), at most 192 bytes.
 # `address = <ip>` stamps it at 47: the node's own address as its render knows
 # it — what its Node advertises as InternalIP, the hostIP of its Pods.
 #
@@ -123,11 +135,21 @@ hardware_targets = ["bcm2712", "linux"]
 # and takes no counted position (field 20): an unschedulable Pod is not
 # "the first unbound Pod" holding every Pod behind it.
 #
+# `join_place = "<nodes prefix>:<spec path>"` reads every joined entry as a
+# node by name and puts at 59 whether the object's Pod spec at <spec path>
+# (a DaemonSet's `spec.template.spec`) places a Pod on `<nodes prefix><name>`
+# as upstream's DaemonSet controller decides (`_shared/sched.rs`
+# `sk_daemon_fits`): the scheduler's nodeSelector, required node affinity and
+# runtime rules, and every NoSchedule and NoExecute taint tolerated, by the
+# spec's tolerations or a DaemonSet's own. "1" places a Pod; "2" places none
+# but keeps the one there (only a NoSchedule taint is not tolerated); "0" has
+# none there (a node that cannot be read has none).
+#
 # `now = 1` stamps the monotonic ms clock at 58 on every record of a scan.
 # `due = <path,…>` names fields holding deadlines in that clock: the earliest
-# one ahead arms a kernel timer, the kernel steps the source when it fires,
-# and the record is emitted with `now` past its deadline. Deadlines live in
-# the store; the timer is the alarm clock; nothing polls. An entry
+# one ahead arms the source's wake window, the kernel steps the source when
+# it comes due, and the record is emitted with `now` past its deadline.
+# Deadlines live in the store; the window is the alarm clock; nothing polls. An entry
 # `<path>+<ms>` is the deadline that long after the time the path holds: a
 # decision that waits `at + 5000` before acting again names `at+5000`, or
 # nothing would wake it when the pause ends. A zero or absent field is no
@@ -151,6 +173,23 @@ hardware_targets = ["bcm2712", "linux"]
 # monotonic ms (a start plus a deadline's length) — re-based to that length
 # when the moment is another boot's.
 # `capacity = <text>` stamps 46 (a node's capacity, JSON members).
+# `rollout = "<replicasets prefix>"` (_shared/rollout.rs): every object is a
+# Deployment, and its records are one per ReplicaSet it owns (listed under
+# `<prefix><ns>/<name>-`, its first owner reference this Deployment, read
+# whole: a store_scan's), plus one for the ReplicaSet its template has yet
+# to create — the join trailer naming each (21 the name's suffix, 24
+# `<ns>/<replicaset>`, 26 the ReplicaSet's name). Each carries, as i64, 170
+# runs the current template, 171 exists, 172..175 its replicas, available,
+# Pods and revision, 176..181 the Deployment's replicas, maxSurge and
+# maxUnavailable as counts, Recreate, paused and revisionHistoryLimit,
+# 182..186 the new ReplicaSet's replicas and available and the old ones'
+# replicas, available and Pods, 187 the replicas of the old ones older than
+# this one, 188 the highest revision, 189 this one's rank among the old ones
+# scaled to zero with no Pods (newest 0; -1 for any other), 190 the new
+# one's Pods, 191 every ReplicaSet's ready Pods, 192
+# progressDeadlineSeconds, 193 how many hold replicas, 194 the Deployment's
+# minReadySeconds, 195 this one's; and as bytes 196 a digest of the
+# rollout's progress and 197 the template's hash.
 # `sched = "<nodes>:<pods>[:<pdbs>]"` with a `join` over the ready nodes and
 # `count = 1` is the scheduler's pick (_shared/sched.rs): 21 the node, 66 why
 # nothing fits, position 0 the first placeable Pod of the highest priority
@@ -160,7 +199,7 @@ hardware_targets = ["bcm2712", "linux"]
 # `cron = "<schedule path>|<zone path>"` (_shared/cron.rs): 160 the latest
 # scheduled minute at or before now, 161 the next, 162 now (Unix ms), 163 the
 # first as RFC 3339 — against the TRUSTED clock only (all 0 until it is); the
-# next minute arms the timer.
+# next minute arms the wake window.
 timer_class = "wall_clock"
 
 # A change under the prefix (or an extra `watch`) rings one of the source's
@@ -216,12 +255,6 @@ access = "read"
 [[resources]]
 requires_contract = "storage.object"
 access = "read"
-
-# `due` arms a kernel timer fd for the earliest deadline in the records; the
-# kernel steps this module when it fires. A timer is an fd.
-[[resources]]
-requires_contract = "timer"
-access = "write"
 
 
 [observability]

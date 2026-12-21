@@ -45,13 +45,20 @@ hardware_targets = ["bcm2712", "linux"]
 # has not yet taken is held, up to 4 MiB per exchange, past which the exchange
 # is aborted as too slow rather than holding every other exchange behind it.
 # A server ABORT (the client gone, its deadline passed) frees the exchange,
-# and the chain's later envelopes for it answer no one.
+# and the chain's later envelopes for it answer no one. An exchange the chain
+# took that ends before its last envelope (aborted by the server or here, or
+# answered 503 late) has `<release_prefix><cid>` deleted from the store: what
+# the chain registered for the connection (the API plane's watch registration)
+# goes with it, rather than at its own deadline.
 #
 # Params:
 #   max_body_kib     the largest request body (default 64); at most the arena
 #   body_inline_max  bodies past this many bytes are staged (0: none are)
 #   body_ref_prefix  where staged bodies go (at most 48 bytes; required with
 #                    body_inline_max)
+#   release_prefix   the key, less the cid in decimal, deleted when an
+#                    exchange ends before the chain's last envelope (at most
+#                    48 bytes; empty: nothing is released)
 timer_class = "agnostic"
 
 [[ports]]

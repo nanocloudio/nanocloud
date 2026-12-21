@@ -15,6 +15,11 @@ use fluxor_rt::*;
 use fluxor_sdk::crypto::sha256::*;
 
 use abi::contracts::storage::fs;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod store {
     use super::*;
     include!("../_shared/store.rs");
@@ -98,10 +103,18 @@ const J_DONE: u8 = 7;
 const J_DECLARE: u8 = 8;
 /// The secret is spent (its record taken): nothing more to say.
 const J_SPENT: u8 = 9;
+/// The authority's certificate published at [`CA_KEY`], before the first
+/// credential is minted.
+const J_CA: u8 = 10;
+/// Where the cluster's authority is published (base64url DER): what a Pod's
+/// mounted `ca.crt` is (volume_files), and `nanocloud ca` reads.
+const CA_KEY: &[u8] = b"/ca-cert";
 /// Between repeats of an unspent join's announcement. Its only reader may
 /// be a lossy log (a board's telemetry drops and truncates lines), so the
 /// line is said again until the secret buys its credential.
 const ANNOUNCE_EVERY_MS: u64 = 20_000;
+/// How often a join still under way says where it stands.
+const JOIN_HB_MS: u64 = 5000;
 
 /// Further local identities one instance certifies (`id2_*`, `id3_*`): a
 /// plane's peer link ends beside its API, on port pairs 2 and 3 — one
@@ -222,6 +235,15 @@ struct State {
     decl_i: u8,
     /// When the join last said where it stands (`[node_pki] join hb`).
     hb_at: u64,
+    /// The join's last pass stopped on a store read or write not answered
+    /// yet: the store steps the module when it answers.
+    j_wait: bool,
+    /// Whether this step moved a record in or out: what is left goes in the
+    /// next pass, since bytes left unread do not step the module again.
+    moved: bool,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
     node_tokens: [[u8; TOKEN_MAX]; MAX_SLOTS],
     node_token_len: [u16; MAX_SLOTS],
     pub_buf: [u8; PUB_MAX],
@@ -490,6 +512,9 @@ pub unsafe extern "C" fn module_new(
     s.bearer_said = 0;
     s.r_phase = R_IDLE;
     s.r_next_at = 0;
+    s.j_wait = false;
+    s.moved = false;
+    s.write_refused = 0;
     params_def::set_defaults(s);
     params_def::parse_tlv(s, params, params_len);
     let sys = &*s.syscalls;
@@ -547,48 +572,145 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
-        if s.resolved == 0 {
-            s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
-            s.request_out = dev_channel_port(sys, PORT_OUTPUT, 1);
-            for (i, e) in s.extra.iter_mut().enumerate() {
-                if e.subject_len != 0 && s.remote_len == 0 {
-                    e.req_in = dev_channel_port(sys, PORT_INPUT, 2 + i as u8);
-                    e.cert_out = dev_channel_port(sys, PORT_OUTPUT, 2 + i as u8);
-                }
-            }
-            s.resolved = 1;
+        s.moved = false;
+        let before = Mark::of(s);
+        step_body(s, sys);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
-        if s.id_req_in < 0 || s.id_cert_out < 0 || s.response_in < 0 || s.request_out < 0 {
-            return StepReturn::Continue;
+        if Mark::of(s) != before {
+            s.moved = true;
         }
-        flush_chain(s, sys);
-        take_requests(s, sys);
-        for k in 0..EXTRA_IDS {
-            extra_io(s, sys, k);
-        }
-        flush_call(s, sys);
-        // Always drained: the authority's answers are fanned to every
-        // requester, and one that reads only while it waits holds the
-        // authority for all of them.
-        drain_answers(s, sys);
-        if s.remote_len != 0 {
-            remote_step(s, sys);
-        } else if s.call.idle() && s.point_owed != 0 && s.chain_len == 0 {
-            ask_certificate(s, sys);
-        } else if s.call.idle() {
-            for k in 0..EXTRA_IDS {
-                let e = &s.extra[k];
-                if e.cert_out >= 0 && e.point_owed != 0 && e.chain_len == 0 {
-                    ask_extra(s, sys, k);
-                    break;
-                }
-            }
-        }
-        if s.join != 0 {
-            join_step(s, sys);
-        }
+        arm_wake(s, sys);
         StepReturn::Continue
     }
+}
+
+unsafe fn step_body(s: &mut State, sys: &SyscallTable) {
+    if s.resolved == 0 {
+        s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
+        s.request_out = dev_channel_port(sys, PORT_OUTPUT, 1);
+        for (i, e) in s.extra.iter_mut().enumerate() {
+            if e.subject_len != 0 && s.remote_len == 0 {
+                e.req_in = dev_channel_port(sys, PORT_INPUT, 2 + i as u8);
+                e.cert_out = dev_channel_port(sys, PORT_OUTPUT, 2 + i as u8);
+            }
+        }
+        s.resolved = 1;
+    }
+    if s.id_req_in < 0 || s.id_cert_out < 0 || s.response_in < 0 || s.request_out < 0 {
+        return;
+    }
+    flush_chain(s, sys);
+    take_requests(s, sys);
+    for k in 0..EXTRA_IDS {
+        extra_io(s, sys, k);
+    }
+    flush_call(s, sys);
+    // Always drained: the authority's answers are fanned to every
+    // requester, and one that reads only while it waits holds the
+    // authority for all of them.
+    drain_answers(s, sys);
+    if s.remote_len != 0 {
+        remote_step(s, sys);
+    } else if s.call.idle() && s.point_owed != 0 && s.chain_len == 0 {
+        ask_certificate(s, sys);
+    } else if s.call.idle() {
+        for k in 0..EXTRA_IDS {
+            let e = &s.extra[k];
+            if e.cert_out >= 0 && e.point_owed != 0 && e.chain_len == 0 {
+                ask_extra(s, sys, k);
+                break;
+            }
+        }
+    }
+    if s.join != 0 {
+        join_step(s, sys);
+    }
+}
+
+/// What a step that moved the work on changes: the asks owed, the chains
+/// held, the remote ask's and the join's phases, the credential file's
+/// reading. A step that changed none of it waits on an input, a drain, the
+/// store or the clock.
+#[derive(PartialEq, Eq)]
+struct Mark {
+    point_owed: u8,
+    chain_len: u16,
+    r_phase: u8,
+    bearer: (i32, u16, u8),
+    join: (u8, u8, u8, u64),
+}
+
+impl Mark {
+    fn of(s: &State) -> Mark {
+        Mark {
+            point_owed: s.point_owed,
+            chain_len: s.chain_len,
+            r_phase: s.r_phase,
+            bearer: (s.bearer_fd, s.bearer_len, s.bearer_read),
+            join: (s.phase, s.decl_i, s.tok_n, s.next_at),
+        }
+    }
+}
+
+/// Arm the next step on the clock: the credential file read again, the
+/// remote ask's next call, the join's next phase, its re-asked write and
+/// its heartbeat while telemetry is collected; and the next pass when this
+/// one moved the work on. tls's requests, the authority's answers, a full
+/// output draining and the store answering step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable) {
+    let now = dev_millis(sys);
+    let mut wake = Wake::new(now);
+    if s.remote_len != 0 {
+        if s.bearer_path_len != 0 && s.bearer_read != 1 {
+            if s.bearer_fd < 0 {
+                wake.at(s.bearer_next_at);
+            }
+        } else if s.call.idle() && (s.r_phase != R_IDLE || (s.point_owed != 0 && s.chain_len == 0))
+        {
+            wake.at(s.r_next_at);
+        }
+    }
+    if s.join != 0 && s.phase != J_OFF && s.phase != J_SPENT {
+        if s.phase != J_DONE && dev_telemetry_enabled(sys) {
+            wake.at(s.hb_at.saturating_add(JOIN_HB_MS));
+        }
+        if now < s.next_at {
+            wake.at(s.next_at);
+        } else if !s.j_wait {
+            if s.wrote_at == now {
+                // A write just asked for: read back in the next pass.
+                wake.again();
+            } else if s.wrote_at != 0 {
+                wake.at(s.wrote_at.saturating_add(REASK_MS));
+            }
+        }
+    }
+    if s.moved {
+        wake.again();
+    }
+    wake.arm(sys);
+}
+
+/// Write one record to `chan`: true when it went out. A record the channel
+/// can never carry is recorded in `write_refused`, which fails the step.
+unsafe fn put_record(
+    s: &mut State,
+    sys: &SyscallTable,
+    chan: i32,
+    rec: *const u8,
+    len: usize,
+) -> bool {
+    let rc = (sys.channel_write)(chan, rec, len);
+    if rc > 0 {
+        s.moved = true;
+        return true;
+    }
+    if rc < 0 && rc != abi::kernel_abi::answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    false
 }
 
 // ---- the credential's file ----
@@ -720,6 +842,7 @@ unsafe fn take_requests(s: &mut State, sys: &SyscallTable) {
         if (sys.channel_read)(s.id_req_in, hdr.as_mut_ptr(), 3) != 3 {
             return;
         }
+        s.moved = true;
         let len = u16::from_le_bytes([hdr[1], hdr[2]]) as usize;
         let mut body = [0u8; 256];
         let take = len.min(body.len());
@@ -843,26 +966,29 @@ fn cert_body(
 /// Extra identity `k`'s side of the step: its chain handed to its tls,
 /// and its tls's latest request taken.
 unsafe fn extra_io(s: &mut State, sys: &SyscallTable, k: usize) {
-    let e = &mut s.extra[k];
-    if e.req_in < 0 || e.cert_out < 0 {
+    let (req_in, cert_out) = (s.extra[k].req_in, s.extra[k].cert_out);
+    if req_in < 0 || cert_out < 0 {
         return;
     }
-    let n = e.chain_len as usize;
-    if n > 0 && (sys.channel_write)(e.cert_out, e.chain.as_ptr(), n) == n as i32 {
-        e.chain_len = 0;
+    let n = s.extra[k].chain_len as usize;
+    let chain = s.extra[k].chain.as_ptr();
+    if n > 0 && put_record(s, sys, cert_out, chain, n) {
+        s.extra[k].chain_len = 0;
         let m = b"[node_pki] certificate issued to the API's identity";
         dev_log(sys, 2, m.as_ptr(), m.len());
     }
     loop {
-        let poll = (sys.channel_poll)(e.req_in, POLL_IN);
+        let poll = (sys.channel_poll)(req_in, POLL_IN);
         if poll <= 0 || (poll as u32 & POLL_IN) == 0 {
             return;
         }
         let mut frame = [0u8; 3 + POINT];
-        let n = (sys.channel_read)(e.req_in, frame.as_mut_ptr(), frame.len());
+        let n = (sys.channel_read)(req_in, frame.as_mut_ptr(), frame.len());
         if n <= 0 {
             return;
         }
+        s.moved = true;
+        let e = &mut s.extra[k];
         if n as usize == frame.len()
             && frame[0] == ID_MSG_REQ
             && u16::from_le_bytes([frame[1], frame[2]]) as usize == POINT
@@ -877,10 +1003,13 @@ unsafe fn extra_io(s: &mut State, sys: &SyscallTable, k: usize) {
 unsafe fn flush_call(s: &mut State, sys: &SyscallTable) {
     let mut abort = [0u8; 32];
     if let Some(n) = s.call.abort_record(&mut abort) {
-        (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+        if put_record(s, sys, s.request_out, abort.as_ptr(), n) {
+            s.call.abort_placed();
+        }
     }
     if let Some(req) = s.call.outgoing() {
-        if (sys.channel_write)(s.request_out, req.as_ptr(), req.len()) > 0 {
+        let (p, n) = (req.as_ptr(), req.len());
+        if put_record(s, sys, s.request_out, p, n) {
             s.call.sent();
         }
     }
@@ -896,6 +1025,7 @@ unsafe fn drain_answers(s: &mut State, sys: &SyscallTable) {
         if n <= 0 {
             return;
         }
+        s.moved = true;
         let rec = core::slice::from_raw_parts(s.in_buf.as_ptr(), n as usize);
         match s.call.take(rec) {
             CallEvent::Answered => {
@@ -1131,7 +1261,7 @@ unsafe fn flush_chain(s: &mut State, sys: &SyscallTable) {
     if n == 0 {
         return;
     }
-    if (sys.channel_write)(s.id_cert_out, s.chain.as_ptr(), n) == n as i32 {
+    if put_record(s, sys, s.id_cert_out, s.chain.as_ptr(), n) {
         s.chain_len = 0;
         let m = b"[node_pki] certificate issued to the API's identity";
         dev_log(sys, 2, m.as_ptr(), m.len());
@@ -1142,10 +1272,11 @@ unsafe fn flush_chain(s: &mut State, sys: &SyscallTable) {
 
 unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
     let now = dev_millis(sys);
-    // Until the join is published, where it stands, every 5 s: a join
+    s.j_wait = false;
+    // Until the join is published, where it stands, every JOIN_HB_MS: a join
     // that never announces is otherwise silent (on a board, its only
     // account is this line).
-    if s.phase != J_DONE && s.phase != J_SPENT && now.saturating_sub(s.hb_at) >= 5000 {
+    if s.phase != J_DONE && s.phase != J_SPENT && now.saturating_sub(s.hb_at) >= JOIN_HB_MS {
         s.hb_at = now;
         let mut m = [0u8; 64];
         let mut w = put(&mut m, 0, b"[node_pki] join hb ph=").unwrap_or(0);
@@ -1199,6 +1330,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
                 return;
             }
             if st.waiting() {
+                s.j_wait = true;
                 // A page or a probe was not answered yet: asked next step.
                 return;
             }
@@ -1220,7 +1352,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
             let mut key = [0u8; MAX_KEY];
             let mut val = [0u8; DECL_MAX];
             let Some((kl, vl)) = declared(s, s.decl_i, &mut key, &mut val) else {
-                s.phase = J_ASK;
+                s.phase = J_CA;
                 s.wrote_at = 0;
                 return;
             };
@@ -1232,6 +1364,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
                 return;
             }
             if st.waiting() {
+                s.j_wait = true;
                 return; // not answered yet (`RETRY`): asked next step
             }
             if present {
@@ -1240,6 +1373,33 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
             } else if s.wrote_at == 0 || now - s.wrote_at >= REASK_MS {
                 s.wrote_at = now;
                 let _ = put_value(&st, &key[..kl], &val[..vl]);
+            }
+        }
+        J_CA => {
+            // The authority as this boot holds it, written until it reads
+            // back as that (an earlier boot's may differ), asked at most
+            // every REASK_MS.
+            let mut enc = [0u8; CERT_MAX * 2];
+            let Some(el) = b64::encode(&s.ca[..s.ca_len as usize], &mut enc) else {
+                s.phase = J_ASK;
+                return;
+            };
+            let mut cur = [0u8; CERT_MAX * 2];
+            let got = get_value(&st, CA_KEY, &mut cur);
+            if st.refusal().is_some() {
+                s.next_at = now + RETRY_MS;
+                return;
+            }
+            if st.waiting() {
+                s.j_wait = true;
+                return;
+            }
+            if got.and_then(|n| cur.get(..n)) == enc.get(..el) {
+                s.phase = J_ASK;
+                s.wrote_at = 0;
+            } else if s.wrote_at == 0 || now - s.wrote_at >= REASK_MS {
+                s.wrote_at = now;
+                let _ = put_value(&st, CA_KEY, enc.get(..el).unwrap_or(&[]));
             }
         }
         J_ASK => {
@@ -1274,6 +1434,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
                 return;
             }
             if st.waiting() {
+                s.j_wait = true;
                 return; // not answered yet (`RETRY`), not absent
             }
             match got {
@@ -1320,6 +1481,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
                 return;
             }
             if st.waiting() {
+                s.j_wait = true;
                 return;
             }
             if !present {
@@ -1340,6 +1502,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
                 return;
             }
             if st.waiting() {
+                s.j_wait = true;
                 return;
             }
             if !present {
@@ -1373,6 +1536,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
                 return;
             }
             if st.waiting() {
+                s.j_wait = true;
                 return;
             }
             let answer = if present {
@@ -1422,6 +1586,7 @@ unsafe fn join_step(s: &mut State, sys: &SyscallTable) {
                 return;
             }
             if st.waiting() {
+                s.j_wait = true;
                 // Not answered yet: the secret is not spent on a read that
                 // has not come back.
                 return;

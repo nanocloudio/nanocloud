@@ -30,7 +30,7 @@ modules:
     type: store_source
     prefix: "/token-req/"
     flat: 1
-    paths: "ns,sa,aud,ttl"
+    paths: "ns,sa,aud,ttl,renew"
     unless: "/token-resp/"
   - name: tk_dec
     type: decision
@@ -61,6 +61,64 @@ modules:
       from: ../../modules/app/_chronicle/sa_token.plan
       params: { pipeline: tk_store, param: plan }
     key_prefix: "/token-resp/"
+  # A renewable token (a Pod's: `renew=<ms>`) is marked with the moment it
+  # was minted, and minted again when 80% of its life has passed: the new one
+  # is written over the old at /token-resp/<id> (sa_token.plan mark, renew).
+  - name: tk_mark
+    type: store_effect
+    # The moment now (field 62), as a record keeps one.
+    wall: 2
+    # A request gone (its Pod's) is never written back by a mark.
+    merge_existing: 1
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: tk_mark, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: tk_mark, param: plan }
+    key_prefix: "/token-req/"
+  - name: tk_due
+    type: store_source
+    prefix: "/token-req/"
+    flat: 1
+    paths: "ns,sa,aud,ttl,renew,t"
+    ints: "t!due+renew"
+    due: "t!due+renew"
+    now: 1
+  - name: tk_renew
+    type: decision
+    params:
+      program:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sa_token.plan
+        params: { pipeline: tk_renew, stage: y }
+      plan:
+        build: "@plan_compiler"
+        from: ../../modules/app/_chronicle/sa_token.plan
+        params: { pipeline: tk_renew, param: plan }
+  # Every namespace's `default` ServiceAccount (sa_token.plan sa): created
+  # with the namespace, and again if it is deleted.
+  - name: sa_ns
+    type: store_source
+    prefix: "/namespaces/"
+    paths: "status.phase"
+    watch: "/serviceaccounts/"
+  - name: sa_make
+    type: store_stamped
+    # Created as the API creates one: a uid and creationTimestamp stamped.
+    stamp: 1
+    schema: "create=metadata.uid:uuid,metadata.creationTimestamp:now;keep=metadata.uid,metadata.creationTimestamp"
+    decision:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: sa_dflt, stage: y }
+    plan:
+      build: "@plan_compiler"
+      from: ../../modules/app/_chronicle/sa_token.plan
+      params: { pipeline: sa_dflt, param: plan }
+    key_prefix: "/serviceaccounts/"
 
 wiring:
   - from: vault_disk.blocks
@@ -83,3 +141,12 @@ wiring:
     buffer_group: 2
   - from: tk_mint.response_out
     to: tk_resp.request_in
+  # The answers fan to the mark too; the renewals merge into the one issuer.
+  - from: tk_mint.response_out
+    to: tk_mark.request_in
+  - from: tk_due.record_out
+    to: tk_renew.record_in
+  - from: tk_renew.result_out
+    to: tk_mint.request_in
+  - from: sa_ns.record_out
+    to: sa_make.request_in

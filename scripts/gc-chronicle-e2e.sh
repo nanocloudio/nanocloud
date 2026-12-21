@@ -276,4 +276,40 @@ RUNTIME_PID=""
 [ -z "$(store_last /pods/default/api-1-0)" ]           || fail "api-1-0 should be collected once its ReplicaSet is gone"
 echo "   Deployment gone -> api-1 collected -> api-1-0 collected: two tiers, two chains, no module"
 
+echo "== 8. StatefulSet and DaemonSet: their Pods go with them (the control plane's gc_sts_, gc_ds_ sweeps) =="
+# Extracted from the shipped control plane, so these are production's nodes.
+python3 "$ROOT/scripts/extract-fixture.py" --from="$NC_GRAPHS/debian/fluxor-controlplane.yaml" "$D/sets.yaml" - gc_sts_ gc_ds_ >/dev/null
+grep -q "name: gc_sts_source" "$D/sets.yaml" && grep -q "name: gc_ds_source" "$D/sets.yaml" \
+  || fail "the control plane has no StatefulSet or DaemonSet sweep"
+store_put "/statefulsets.apps/default/db" '{"metadata":{"name":"db","namespace":"default"},"spec":{"replicas":1}}'
+store_put "/pods/default/db-0" '{"metadata":{"name":"db-0","namespace":"default","ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":"db"}]},"spec":{}}'
+store_put "/pods/default/st-gone-0" '{"metadata":{"name":"st-gone-0","namespace":"default","ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":"st-gone"}]},"spec":{}}'
+store_put "/daemonsets.apps/default/log" '{"metadata":{"name":"log","namespace":"default"},"spec":{}}'
+store_put "/pods/default/log-node-1" '{"metadata":{"name":"log-node-1","namespace":"default","ownerReferences":[{"apiVersion":"apps/v1","kind":"DaemonSet","name":"log"}]},"spec":{}}'
+store_put "/pods/default/ds-gone-node-1" '{"metadata":{"name":"ds-gone-node-1","namespace":"default","ownerReferences":[{"apiVersion":"apps/v1","kind":"DaemonSet","name":"ds-gone"}]},"spec":{}}'
+# A ReplicaSet's Pod whose owner is gone is not these sweeps' to judge.
+store_put "/pods/default/rs-gone-0" '{"metadata":{"name":"rs-gone-0","namespace":"default","ownerReferences":[{"apiVersion":"apps/v1","kind":"ReplicaSet","name":"rs-gone"}]},"spec":{}}'
+nc_build_workload "$ROOT" "$D/sets.yaml" "$D/sets.img" "$D" >/dev/null
+setrun() {
+  FLUXOR_LOG=warn "$FLUXOR_RUNTIME" --image "$D/sets.img" >>"$D/run.log" 2>&1 &
+  RUNTIME_PID=$!
+  sleep 5
+  kill "$RUNTIME_PID" 2>/dev/null || true
+  wait "$RUNTIME_PID" 2>/dev/null || true
+  RUNTIME_PID=""
+}
+setrun
+[ -n "$(store_last /pods/default/db-0)" ]           || fail "db-0 collected but its StatefulSet lives"
+[ -z "$(store_last /pods/default/st-gone-0)" ]      || fail "st-gone-0 should be collected (StatefulSet 'st-gone' is gone)"
+[ -n "$(store_last /pods/default/log-node-1)" ]     || fail "log-node-1 collected but its DaemonSet lives"
+[ -z "$(store_last /pods/default/ds-gone-node-1)" ] || fail "ds-gone-node-1 should be collected (DaemonSet 'ds-gone' is gone)"
+[ -n "$(store_last /pods/default/rs-gone-0)" ]      || fail "a ReplicaSet's Pod was judged by a StatefulSet or DaemonSet sweep"
+echo "   db-0, log-node-1 kept; st-gone-0, ds-gone-node-1 COLLECTED; a ReplicaSet's orphan left to its own sweep"
+store_del "/statefulsets.apps/default/db"
+store_del "/daemonsets.apps/default/log"
+setrun
+[ -z "$(store_last /pods/default/db-0)" ]       || fail "db-0 should be collected once its StatefulSet is deleted"
+[ -z "$(store_last /pods/default/log-node-1)" ] || fail "log-node-1 should be collected once its DaemonSet is deleted"
+echo "   StatefulSet db deleted -> db-0 collected; DaemonSet log deleted -> log-node-1 collected"
+
 echo "== E2E green: the ownerRef cascade as a compiled decision — both sweeps and the Events cap, same verdicts as garbage_collector, no ownerRef knowledge in any .fmod =="

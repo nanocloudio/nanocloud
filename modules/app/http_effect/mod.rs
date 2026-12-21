@@ -22,6 +22,11 @@ pub mod exchange_call {
     include!("../_shared/exchange_call.rs");
 }
 pub use exchange_call::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 /// Chronicle record-frame value types (`pipeline_core.rs`).
 const TY_BYTES: u8 = 0;
@@ -78,6 +83,10 @@ struct State {
     sent: u32,
     answered: u32,
     dropped: u32,
+    /// The answer a write was refused with that no drain can change (a
+    /// record larger than the ring); 0 while none was. The step fails with
+    /// it.
+    refused: i32,
 
     in_buf: [u8; BUF],
     out_buf: [u8; BUF],
@@ -292,6 +301,7 @@ pub unsafe extern "C" fn module_new(
         s.sent = 0;
         s.answered = 0;
         s.dropped = 0;
+        s.refused = 0;
         params_def::set_defaults(s);
         params_def::parse_tlv(s, params, params_len);
         0
@@ -316,47 +326,91 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             s.resolved = 1;
         }
         if s.request_in < 0 || s.request_out < 0 || s.response_in < 0 || s.response_out < 0 {
-            return StepReturn::Continue;
+            // Without both sides of the exchange nothing can be asked.
+            return StepReturn::Done;
         }
-        // A reply the chain has not taken goes first.
-        if s.reply_len != 0 && !flush_reply(s, sys) {
-            return StepReturn::Continue;
+        let worked = step(s, sys);
+        if s.refused != 0 {
+            return StepReturn::error(s.refused);
         }
-        flush_call(s, sys);
-        drain_answers(s, sys);
-        if s.reply_len == 0 && s.call.idle() {
-            if s.retry_at != 0 {
-                if dev_millis(sys) >= s.retry_at {
-                    s.retry_at = 0;
-                    issue(s, sys);
-                }
-            } else {
-                admit(s, sys);
-            }
-        }
+        arm_wake(s, sys, worked);
         StepReturn::Continue
     }
 }
 
-/// Place what the call owes the HTTP module: its request (first sent, or
-/// asked again after a `LINK UP`), or the ABORT for an answer it refused.
-unsafe fn flush_call(s: &mut State, sys: &SyscallTable) {
-    let mut abort = [0u8; 32];
-    if let Some(n) = s.call.abort_record(&mut abort) {
-        (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+/// One step's work; true when it moved a record (read or placed one).
+unsafe fn step(s: &mut State, sys: &SyscallTable) -> bool {
+    // A reply the chain has not taken goes first.
+    if s.reply_len != 0 && !flush_reply(s, sys) {
+        return false;
     }
-    if let Some(req) = s.call.outgoing() {
-        if (sys.channel_write)(s.request_out, req.as_ptr(), req.len()) > 0 {
-            s.call.sent();
-            s.sent = s.sent.wrapping_add(1);
+    let mut worked = flush_call(s, sys);
+    worked |= drain_answers(s, sys);
+    if s.reply_len == 0 && s.call.idle() {
+        if s.retry_at != 0 {
+            if dev_millis(sys) >= s.retry_at {
+                s.retry_at = 0;
+                issue(s, sys);
+                worked = true;
+            }
+        } else {
+            worked |= admit(s, sys);
         }
     }
+    worked
+}
+
+/// Arm the next step: the next pass when this one moved a record (the next
+/// request or answer may already be waiting, and bytes left unread wake
+/// nothing), else the held request's retry. An answer arriving, a request
+/// arriving and a full channel draining step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, worked: bool) {
+    let mut wake = Wake::new(dev_millis(sys));
+    if worked {
+        wake.again();
+    }
+    if s.retry_at != 0 && s.reply_len == 0 && s.call.idle() {
+        wake.at(s.retry_at);
+    }
+    wake.arm(sys);
+}
+
+/// Whether a write's answer placed the record; a refusal no drain can change
+/// is latched in `refused`.
+fn placed(s: &mut State, rc: i32) -> bool {
+    if rc < 0 && rc != answer::RETRY && s.refused == 0 {
+        s.refused = rc;
+    }
+    rc > 0
+}
+
+/// Place what the call owes the HTTP module: its request (first sent, or
+/// asked again after a `LINK UP`), or the ABORT for an answer it refused.
+/// True when it placed the request.
+unsafe fn flush_call(s: &mut State, sys: &SyscallTable) -> bool {
+    let mut abort = [0u8; 32];
+    if let Some(n) = s.call.abort_record(&mut abort) {
+        let rc = (sys.channel_write)(s.request_out, abort.as_ptr(), n);
+        if placed(s, rc) {
+            s.call.abort_placed();
+        }
+    }
+    if let Some(req) = s.call.outgoing() {
+        let rc = (sys.channel_write)(s.request_out, req.as_ptr(), req.len());
+        if placed(s, rc) {
+            s.call.sent();
+            s.sent = s.sent.wrapping_add(1);
+            return true;
+        }
+    }
+    false
 }
 
 /// Place the held reply record. True when nothing is left owed.
 unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) -> bool {
     let n = s.reply_len as usize;
-    if (sys.channel_write)(s.response_out, s.out_buf.as_ptr(), n) > 0 {
+    let rc = (sys.channel_write)(s.response_out, s.out_buf.as_ptr(), n);
+    if placed(s, rc) {
         s.reply_len = 0;
         s.answered = s.answered.wrapping_add(1);
         return true;
@@ -366,20 +420,22 @@ unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) -> bool {
 
 /// Read the module's records; a call that ends becomes one reply record:
 /// the answer's status and body, or the status the exchange ended with and
-/// no body.
-unsafe fn drain_answers(s: &mut State, sys: &SyscallTable) {
+/// no body. True when it read a record.
+unsafe fn drain_answers(s: &mut State, sys: &SyscallTable) -> bool {
+    let mut read = false;
     loop {
         if s.reply_len != 0 {
-            return;
+            return read;
         }
         let poll = (sys.channel_poll)(s.response_in, POLL_IN);
         if poll <= 0 || ((poll as u32) & POLL_IN) == 0 {
-            return;
+            return read;
         }
         let n = (sys.channel_read)(s.response_in, s.in_buf.as_mut_ptr(), BUF);
         if n <= 0 {
-            return;
+            return read;
         }
+        read = true;
         let rec = core::slice::from_raw_parts(s.in_buf.as_ptr(), n as usize);
         match s.call.take(rec) {
             CallEvent::Answered => {
@@ -389,7 +445,7 @@ unsafe fn drain_answers(s: &mut State, sys: &SyscallTable) {
                 if status == UNAVAILABLE && s.retry_ms != 0 && s.tries < UNAVAILABLE_TRIES {
                     s.tries += 1;
                     s.retry_at = dev_millis(sys).saturating_add(u64::from(s.retry_ms)).max(1);
-                    return;
+                    return read;
                 }
                 // Read through a raw place: the answer stays in the call,
                 // which nothing below touches.
@@ -445,13 +501,17 @@ unsafe fn take_record(s: &mut State, sys: &SyscallTable) -> Option<usize> {
     (n > 0).then_some(n as usize)
 }
 
-/// Take one record and open one exchange for it.
-unsafe fn admit(s: &mut State, sys: &SyscallTable) {
+/// Take one record and open one exchange for it. True when it took one.
+unsafe fn admit(s: &mut State, sys: &SyscallTable) -> bool {
+    let dropped = s.dropped;
     let Some(len) = take_record(s, sys) else {
-        return;
+        // A record past the buffer was read and dropped: what follows it
+        // is the next pass's.
+        return s.dropped != dropped;
     };
     s.held_len = len as u16;
     issue(s, sys);
+    true
 }
 
 /// Open the exchange for the held record.

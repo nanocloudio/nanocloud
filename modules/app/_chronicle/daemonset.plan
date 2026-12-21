@@ -5,7 +5,15 @@
 //           has to recompute; a Node deleted outright (its tomb's index)
 //           -> its mark deleted
 //   place   /daemonsets.apps/ JOIN /ready-nodes/ -> one record per (ds,
-//           node) -> EXISTS the pod -> create-if-absent, node-pinned
+//           node), with whether the template places a Pod there (the
+//           source's `join_place`: the scheduler's nodeSelector, required
+//           node affinity and runtime rules, and the node's NoSchedule and
+//           NoExecute taints tolerated, by sched.rs) -> EXISTS the pod ->
+//           create-if-absent where it places one, node-pinned; present
+//           where it has none (the node's labels or an untolerated
+//           NoExecute taint, or the template, changed) -> DELETE. An
+//           untolerated NoSchedule taint places none and keeps the one there,
+//           as upstream
 //   prune   /pods/ owned by a DaemonSet -> GET /ready-nodes/<nodeName> ->
 //           404 -> DELETE
 //
@@ -29,6 +37,7 @@ plan nanocloud.daemonset {
     ds: string = 35;
     ouid: string = 36;    // the DaemonSet's metadata.uid: its Pods' controller reference
     hash: string = 37;    // its template's digest: controller-revision-hash
+    fit: string = 38;     // `join_place`: "1" places, "2" keeps, "0" none
     pod: string = 39;
   }
 
@@ -84,6 +93,7 @@ plan nanocloud.daemonset {
     hash: string = 27;    // the digest of spec.template (`hash`)
     ns: string = 28;
     ds: string = 29;
+    fit: string = 59;     // `join_place`: "1" places, "2" keeps, "0" none
   }
   message ds.Probe {
     cid: int = 1;
@@ -122,7 +132,7 @@ plan nanocloud.daemonset {
 
   decision probe(p: ds.Pair) -> ds.Probe {
     default ->
-      ds.Probe { cid: p.seq, op: EXISTS, key: p.podkey, ctx: Ctx { key: p.podkey, src: p.key, node: p.node, ns: p.ns, ds: p.ds, ouid: p.uid, hash: p.hash, pod: p.podname } };
+      ds.Probe { cid: p.seq, op: EXISTS, key: p.podkey, ctx: Ctx { key: p.podkey, src: p.key, node: p.node, ns: p.ns, ds: p.ds, ouid: p.uid, hash: p.hash, fit: p.fit, pod: p.podname } };
   }
 
   // Create-if-absent, node-pinned, as upstream's DaemonSet controller makes
@@ -132,7 +142,7 @@ plan nanocloud.daemonset {
   // a template of any size arrives whole. An empty label or spec member
   // list splices nothing (and no comma).
   decision create(a: ds.Answer) -> ds.Create {
-    when a.status == 404 ->
+    when a.status == 404 && a.ctx.fit == "1" ->
       ds.Create { cid: a.cid, op: PUT, key: a.ctx.key,
                   p1: "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"",
                   p2: a.ctx.pod,
@@ -152,6 +162,9 @@ plan nanocloud.daemonset {
                   p16: "},\"status\":{\"phase\":\"Pending\"}}",
                   src: a.ctx.src,
                   splice: "/daemonsets.apps/|11=,spec.template.metadata.labels.*;12=spec.template.metadata.annotations.*;82=,spec.template.spec.*" };
+    // A node the template no longer places a Pod on loses it.
+    when a.status == 200 && a.ctx.fit == "0" ->
+      ds.Create { cid: a.cid, op: DELETE, key: a.ctx.key };
     default ->
       ds.Create { cid: a.cid, op: NOOP, key: "" };
   }
@@ -200,7 +213,8 @@ plan nanocloud.daemonset {
   }
   transformation pass_pair(p: ds.Pair) -> ds.Pair {
     ds.Pair { seq: p.seq, rev: p.rev, key: p.key, uid: p.uid, node: p.node,
-              podkey: p.podkey, podname: p.podname, hash: p.hash, ns: p.ns, ds: p.ds }
+              podkey: p.podkey, podname: p.podname, hash: p.hash, ns: p.ns, ds: p.ds,
+              fit: p.fit }
   }
   transformation pass_answer(a: ds.Answer) -> ds.Answer {
     ds.Answer { cid: a.cid, status: a.status, value: a.value, ctx: a.ctx }

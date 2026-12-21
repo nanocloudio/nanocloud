@@ -21,6 +21,11 @@ pub mod store {
 }
 pub use store::write;
 pub use store::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod exchange_call {
     use super::*;
     include!("../_shared/exchange_call.rs");
@@ -62,15 +67,15 @@ const ISSUERS_BUF: usize = MAX_ISSUERS * (MAX_ISS + 1);
 /// published short.
 const SNAP_BUF: usize = 8192;
 const DEFAULT_KEY_PATH: &[u8] = b"/authn-keys/sa";
-/// Steps between key-fetch attempts while the key is absent.
-const KEY_RETRY_STEPS: u32 = 64;
-/// Steps between re-reads of a keyset already forwarded. A key changes when
+/// Milliseconds between key-fetch attempts while the key is absent.
+const KEY_RETRY_MS: u64 = 64;
+/// Milliseconds between re-reads of a keyset already forwarded. A key changes when
 /// its mint's does — every boot of a node whose vault cannot keep keys, or
 /// once when a mint key replaces a seeded one — and a key set lands after
 /// the first read when its mint starts after this module: a verifier that
 /// read once would reject every token the new key signs. About a second: a
 /// few GETs, and a token minted at boot is honoured that soon after.
-const KEY_REFRESH_STEPS: u32 = 1024;
+const KEY_REFRESH_MS: u64 = 1000;
 
 /// The status a reply carries when the verifier gave no typed answer: its
 /// exchange ended with a refusal status, an ABORT, or an answer that was not
@@ -123,17 +128,21 @@ struct State {
     key_paths_len: u16,
     /// Whether the verification key set has been forwarded. The store may not hold
     /// it yet when this module starts — the mint announces it on ITS start —
-    /// so this is retried every step until it lands rather than resolved once.
+    /// so this is retried until it lands rather than resolved once.
     key_published: u32,
-    /// Steps until the next key-fetch attempt. The key may legitimately be
-    /// absent for a while (the mint announces on ITS start), and retrying a
-    /// store read every tick turns a normal startup race into a log flood.
-    key_backoff: u32,
+    /// The monotonic millisecond of the next key-fetch attempt. The key may
+    /// legitimately be absent for a while (the mint announces on ITS start),
+    /// and retrying a store read every pass turns a normal startup race into
+    /// a log flood.
+    key_at: u64,
     /// FNV-1a of the keyset last forwarded, so an unchanged re-read sends
     /// nothing.
     key_hash: u32,
     /// Key frames skipped because they were not one whole `MSG_KEY_ADD`.
     key_bad: u32,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
     audience: [u8; MAX_AUD],
     audience_len: u16,
     /// The issuers a credential may name, `,`-separated (empty: any the
@@ -351,7 +360,8 @@ pub unsafe extern "C" fn module_new(
         s.response_out = -1;
         s.resolved = 0;
         s.key_published = 0;
-        s.key_backoff = 0;
+        s.key_at = 0;
+        s.write_refused = 0;
         s.key_hash = 0;
         s.key_bad = 0;
         s.key_paths_len = 0;
@@ -380,45 +390,85 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
-        if s.resolved == 0 {
-            s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
-            s.key_out = dev_channel_port(sys, PORT_OUTPUT, 1);
-            s.response_out = dev_channel_port(sys, PORT_OUTPUT, 2);
-            s.resolved = 1;
+        let now = dev_millis(sys);
+        let worked = step_body(s, sys, now);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
-        // Until a key is out, nothing this module sends can be answered with
-        // anything but ST_NO_KEY. Retried rather than resolved once: the issuer
-        // publishes on its own start, which may be after ours.
-        // Then re-read every KEY_REFRESH_STEPS, forwarding a changed keyset:
-        // a snapshot replaces kagi's whole set.
-        if s.key_backoff == 0 {
-            publish_keys(s, sys);
-            s.key_backoff = if s.key_published == 0 {
-                KEY_RETRY_STEPS
-            } else {
-                KEY_REFRESH_STEPS
-            };
-        } else {
-            s.key_backoff -= 1;
-        }
-        if s.request_in < 0 || s.response_out < 0 || s.request_out < 0 || s.response_in < 0 {
-            return StepReturn::Continue;
-        }
-
-        // A reply the chain has not taken goes first: nothing else is read
-        // until it is away.
-        if s.reply_len != 0 && !flush_reply(s, sys) {
-            return StepReturn::Continue;
-        }
-        flush_call(s, sys);
-        drain_answers(s, sys);
-        if s.reply_len == 0 && s.call.idle() {
-            admit(s, sys);
-        }
-        // Return 0, ALWAYS. A non-zero `module_step` return means DONE: the
-        // scheduler stops stepping the module.
+        arm_wake(s, sys, now, worked);
         StepReturn::Continue
     }
+}
+
+/// One step's work. True when it moved a record: what is left goes in the
+/// next pass, since bytes left unread do not step the module again.
+unsafe fn step_body(s: &mut State, sys: &SyscallTable, now: u64) -> bool {
+    if s.resolved == 0 {
+        s.response_in = dev_channel_port(sys, PORT_INPUT, 1);
+        s.key_out = dev_channel_port(sys, PORT_OUTPUT, 1);
+        s.response_out = dev_channel_port(sys, PORT_OUTPUT, 2);
+        s.resolved = 1;
+    }
+    // Until a key is out, nothing this module sends can be answered with
+    // anything but ST_NO_KEY. Retried rather than resolved once: the issuer
+    // publishes on its own start, which may be after ours.
+    // Then re-read every KEY_REFRESH_MS, forwarding a changed keyset:
+    // a snapshot replaces kagi's whole set.
+    if now >= s.key_at {
+        publish_keys(s, sys);
+        let wait = if s.key_published == 0 {
+            KEY_RETRY_MS
+        } else {
+            KEY_REFRESH_MS
+        };
+        s.key_at = now.saturating_add(wait);
+    }
+    if s.request_in < 0 || s.response_out < 0 || s.request_out < 0 || s.response_in < 0 {
+        return false;
+    }
+
+    // A reply the chain has not taken goes first: nothing else is read
+    // until it is away.
+    if s.reply_len != 0 && !flush_reply(s, sys) {
+        return false;
+    }
+    let mut worked = flush_call(s, sys);
+    worked |= drain_answers(s, sys);
+    if s.reply_len == 0 && s.call.idle() {
+        worked |= admit(s, sys);
+    }
+    worked
+}
+
+/// Arm the next step: the next key read on the clock, and the next pass when
+/// this one moved a record. An answer or a request arriving, and a full
+/// output draining, step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, now: u64, worked: bool) {
+    let mut wake = Wake::new(now);
+    wake.at(s.key_at);
+    if worked {
+        wake.again();
+    }
+    wake.arm(sys);
+}
+
+/// Write one record to `chan`: true when it went out. A record the channel
+/// can never carry is recorded in `write_refused`, which fails the step.
+unsafe fn put_record(
+    s: &mut State,
+    sys: &SyscallTable,
+    chan: i32,
+    rec: *const u8,
+    len: usize,
+) -> bool {
+    let rc = (sys.channel_write)(chan, rec, len);
+    if rc > 0 {
+        return true;
+    }
+    if rc < 0 && rc != abi::kernel_abi::answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    false
 }
 
 /// The `,`-separated entries of a list param, trimmed of spaces, empty
@@ -507,7 +557,7 @@ unsafe fn publish_keys(s: &mut State, sys: &SyscallTable) {
         if s.key_published != 0 && h == s.key_hash {
             return;
         }
-        if (sys.channel_write)(s.key_out, s.snap.as_ptr(), at) > 0 {
+        if put_record(s, sys, s.key_out, s.snap.as_ptr(), at) {
             s.key_published = 1;
             s.key_hash = h;
             // Said once per change: which set is trusted is what an operator
@@ -521,24 +571,30 @@ unsafe fn publish_keys(s: &mut State, sys: &SyscallTable) {
 }
 
 /// Place what the call owes the verifier: its request (first sent, or asked
-/// again after a `LINK UP`), or the ABORT for an answer it refused.
-unsafe fn flush_call(s: &mut State, sys: &SyscallTable) {
+/// again after a `LINK UP`), or the ABORT for an answer it refused. True
+/// when the request went out.
+unsafe fn flush_call(s: &mut State, sys: &SyscallTable) -> bool {
     let mut abort = [0u8; 32];
     if let Some(n) = s.call.abort_record(&mut abort) {
-        // Best effort: the call is already over on this side.
-        (sys.channel_write)(s.request_out, abort.as_ptr(), n);
-    }
-    if let Some(req) = s.call.outgoing() {
-        if (sys.channel_write)(s.request_out, req.as_ptr(), req.len()) > 0 {
-            s.call.sent();
+        // The call is over on this side; its ABORT is owed until placed.
+        if put_record(s, sys, s.request_out, abort.as_ptr(), n) {
+            s.call.abort_placed();
         }
     }
+    if let Some(req) = s.call.outgoing() {
+        let (p, n) = (req.as_ptr(), req.len());
+        if put_record(s, sys, s.request_out, p, n) {
+            s.call.sent();
+            return true;
+        }
+    }
+    false
 }
 
 /// Place the held reply record. True when nothing is left owed.
 unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) -> bool {
     let n = s.reply_len as usize;
-    if (sys.channel_write)(s.response_out, s.out_buf.as_ptr(), n) > 0 {
+    if put_record(s, sys, s.response_out, s.out_buf.as_ptr(), n) {
         s.reply_len = 0;
         return true;
     }
@@ -546,19 +602,22 @@ unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) -> bool {
 }
 
 /// Read the verifier's records; a call that ends becomes one reply record.
-unsafe fn drain_answers(s: &mut State, sys: &SyscallTable) {
+/// True when it read one.
+unsafe fn drain_answers(s: &mut State, sys: &SyscallTable) -> bool {
+    let mut read = false;
     loop {
         if s.reply_len != 0 {
-            return;
+            return read;
         }
         let poll = (sys.channel_poll)(s.response_in, POLL_IN);
         if poll <= 0 || ((poll as u32) & POLL_IN) == 0 {
-            return;
+            return read;
         }
         let n = (sys.channel_read)(s.response_in, s.in_buf.as_mut_ptr(), BUF);
         if n <= 0 {
-            return;
+            return read;
         }
+        read = true;
         let rec = core::slice::from_raw_parts(s.in_buf.as_ptr(), n as usize);
         match s.call.take(rec) {
             CallEvent::Answered => answered(s, sys),
@@ -624,16 +683,16 @@ unsafe fn reply(s: &mut State, sys: &SyscallTable, id: Option<&VerifiedIdentity>
     flush_reply(s, sys);
 }
 
-/// Take one record and open one verify call for it.
-unsafe fn admit(s: &mut State, sys: &SyscallTable) {
+/// Take one record and open one verify call for it. True when it took one.
+unsafe fn admit(s: &mut State, sys: &SyscallTable) -> bool {
     unsafe {
         let poll = (sys.channel_poll)(s.request_in, POLL_IN);
         if poll <= 0 || ((poll as u32) & POLL_IN) == 0 {
-            return;
+            return false;
         }
         let n = (sys.channel_read)(s.request_in, s.in_buf.as_mut_ptr(), BUF);
         if n <= 0 {
-            return;
+            return false;
         }
         let len = n as usize;
         s.held[..len].copy_from_slice(&s.in_buf[..len]);
@@ -683,7 +742,7 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
             // A credential too long for one request: refused here, as the
             // verifier would, and answered rather than dropped.
             reply(s, sys, None);
-            return;
+            return true;
         };
         let port = s.request_out;
         let env = &env[..elen];
@@ -692,9 +751,10 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
             .begin(port, |id, out| typed_exchange::write_call(id, env, out))
         {
             reply(s, sys, None);
-            return;
+            return true;
         }
         s.sent = s.sent.wrapping_add(1);
         flush_call(s, sys);
+        true
     }
 }

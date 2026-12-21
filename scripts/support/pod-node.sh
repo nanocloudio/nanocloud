@@ -252,7 +252,10 @@ def edges(pairs, extra):
 # The node's lease, as the render splices the worker's for a node with Pods.
 wk = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-worker.yaml").read()
 lease = wk[wk.index("  - name: nl_self\n"):wk.index("\nwiring:")]
-facts = f'"kubernetes.io/arch":"arm64","kubernetes.io/os":"linux","kubernetes.io/hostname":"{node}"'
+# Its labels, as nanocloud-graph.sh gives a Linux node whose graph composes
+# the volume chain (the kubelet's, spliced here): it makes a Pod's volumes.
+facts = (f'"kubernetes.io/arch":"arm64","kubernetes.io/os":"linux","kubernetes.io/hostname":"{node}",'
+         '"nanocloud.io/volumes":"true"')
 for k, v in (("__NODE_NAME__", node), ("__NODE_FACTS__", facts),
              ("__NODE_ADDRESS__", os.environ.get("PN_NODE_ADDRESS", "127.0.0.1")),
              ("__NODE_CAPACITY__", os.environ.get("PN_NODE_CAPACITY", '"cpu":"4","memory":"4Gi","pods":"110"'))):

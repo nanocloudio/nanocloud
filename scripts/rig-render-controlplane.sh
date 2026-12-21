@@ -203,13 +203,6 @@ seeds = []
 # This node's lease, as a worker keeps it (fluxor-worker.yaml).
 worker = open(f"{os.environ['NC_GRAPHS']}/debian/fluxor-worker.yaml").read()
 m = re.search(r"(  - name: nl_self\n.*?)\nwiring:\n", worker, re.S)
-# Its labels: a Pi 5 (arm64) running fluxor on the metal, not Linux; the ABI
-# its image is built against.
-import subprocess
-abi = subprocess.run(["sh", f"{root}/scripts/fluxor-abi.sh", root], capture_output=True,
-                     text=True, check=True).stdout.strip()
-facts = (f'"kubernetes.io/arch":"arm64","kubernetes.io/os":"fluxor",'
-         f'"kubernetes.io/hostname":"{node}","nanocloud.io/fluxor-abi":"{abi}"')
 # Its address: the board's (status.addresses InternalIP, hence its Pods'
 # hostIP/podIP), the one the driver and the render's peer address use.
 board_ip = os.environ.get("NANOCLOUD_RIG_IP", "192.168.1.9")
@@ -501,7 +494,8 @@ PY
 
 # ── This board's values: nanocloud-graph.sh, as a Linux node gives its own,
 # for the board's name, address, peers, labels (the os is fluxor, the ABI
-# its image is built against), capacity (the Pi 5's four cores and the
+# its image is built against, and whether it makes volumes, from the graph
+# composed above), capacity (the Pi 5's four cores and the
 # memory its Pods are given — the kernel's state arena, 1 GiB, not the
 # board's DRAM) and scope (its own, when it runs the pod plane). No
 # namespace's MQTT broker is placed on the board.

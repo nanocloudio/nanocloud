@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
-# Node-plane cadence E2E — proves the payoff of converting
-# pod_lifecycle + the probe chain from timer_class="tick_counted" to "wall_clock":
-# the kubelet-side liveness plane is now admissible on a variable-cadence domain
-# and relaxes when idle, just like the reconciler plane.
+# Node-plane cadence E2E — the kubelet-side liveness plane (pod_lifecycle +
+# the probe chain, timer_class = "wall_clock") is admissible on an
+# adaptive-cadence domain and sleeps when idle, like the reconciler plane.
 #
 # Two proofs (both independent of the 0x1B EXEC/READ seam, so this does not
 # depend on the sandbox runtime workload path):
-#   1. ADMISSIBILITY — fluxor-node-adaptive.yaml (the pod-lifecycle chain + the probe chain on
-#      a mechanism-(b) domain) builds. Before the wall_clock conversion the gate
-#      rejected these tick_counted modules outright; now they pass.
-#   2. RELAXATION — booted idle on an empty store, the plane parks far below the
-#      1ms floor rate (voluntary_ctxt_switches over a wall-clock window).
+#   1. ADMISSIBILITY — fluxor-node-adaptive.yaml (the pod-lifecycle chain + the
+#      probe chain on an adaptive-cadence domain) builds: the build's gate
+#      refuses a module there that counts ticks as time.
+#   2. IDLE — booted on an empty store, the plane's loop wakes far below the
+#      1ms tick rate (voluntary_ctxt_switches of the runtime's main thread over
+#      a wall-clock window): nothing in it polls.
 #
-# Correctness of the converted timing (grace/backoff/kill on dev_millis) is
-# covered by the existing pod-lifecycle-e2e; readiness-probe behaviour is covered
-# by probe-e2e (currently gated on the 0x1B exec seam, unrelated to this change).
+# Correctness of the timing (grace/backoff/kill on dev_millis) is covered by
+# pod-lifecycle-e2e; readiness-probe behaviour by probe-e2e.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -36,15 +35,15 @@ WINDOW="${NC_CADENCE_WINDOW:-4}"
 
 vctx() { awk '/^voluntary_ctxt_switches:/{print $2}' "/proc/$1/status" 2>/dev/null; }
 
-echo "== 1. admissibility: build the pod-lifecycle and probe chains on a variable-cadence domain =="
+echo "== 1. admissibility: build the pod-lifecycle and probe chains on an adaptive-cadence domain =="
 D="$(mktemp -d /tmp/nc-node-cad-XXXXXX)"
 if ! nc_build_workload "$ROOT" "$GRAPH" "$D/node.img" "$D" >"$D/build.log" 2>&1; then
-  echo "FAIL: the node/liveness plane did not build on an adaptive domain — is every module (store_source/store_effect/decision) still attesting a timer_class?"; tail -20 "$D/build.log"; rm -rf "$D"; exit 1
+  echo "FAIL: the node/liveness plane did not build on an adaptive-cadence domain — is every module (store_source/store_effect/decision) still attesting a timer_class?"; tail -20 "$D/build.log"; rm -rf "$D"; exit 1
 fi
-echo "   ok: the whole node plane admitted on domain main (adaptive_flags=3) — the"
+echo "   ok: the whole node plane admitted on domain main (adaptive_flags=1) — the"
 echo "       pod-lifecycle and probe CHAINS, every engine attesting its timer_class"
 
-echo "== 2. relaxation: boot idle (empty store), measure voluntary context switches =="
+echo "== 2. idle: boot on an empty store, measure voluntary context switches =="
 : > "$D/store.log"
 FLUXOR_LOG=warn "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 &
@@ -61,6 +60,6 @@ IDLE=$(( V1 - V0 ))
 echo "   idle wakeups over ${WINDOW}s: $IDLE"
 MAX_IDLE=$(( WINDOW * 100 ))
 if [ "$IDLE" -gt "$MAX_IDLE" ]; then
-  echo "FAIL: idle wakeups $IDLE (> $MAX_IDLE over ${WINDOW}s) — node plane did not relax"; exit 1
+  echo "FAIL: idle wakeups $IDLE (> $MAX_IDLE over ${WINDOW}s) — something in the node plane polls"; exit 1
 fi
-echo "== E2E green: node/liveness plane admitted on a variable-cadence domain and relaxed to ~$(( IDLE / WINDOW ))/s idle (vs ~1000/s at the 1ms floor) =="
+echo "== E2E green: node/liveness plane admitted on an adaptive-cadence domain and idle at ~$(( IDLE / WINDOW ))/s (vs ~1000/s at a 1ms tick) =="

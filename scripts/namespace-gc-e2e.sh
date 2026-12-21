@@ -92,6 +92,12 @@ store_put "/services/doomed/s1"             "sel=app=x"
 store_put "/endpointslices/doomed/s1-user"  '{"kind":"EndpointSlice","metadata":{"name":"s1-user","namespace":"doomed"},"addressType":"IPv4","endpoints":[]}'
 store_put "/networkpolicies/doomed/np1"     '{"kind":"NetworkPolicy","metadata":{"name":"np1","namespace":"doomed"}}'
 store_put "/endpointslices/default/keep3"   '{"kind":"EndpointSlice","metadata":{"name":"keep3","namespace":"default"}}'
+# The last collection listed, a claim under its API key, and a custom kind's
+# object (its CRD's scope row names the collection).
+store_put "/devices.nanocloud.io/doomed/dv1" '{"kind":"Device","metadata":{"name":"dv1","namespace":"doomed"}}'
+store_put "/persistentvolumeclaims/doomed/v1" '{"kind":"PersistentVolumeClaim","metadata":{"name":"v1","namespace":"doomed"}}'
+store_put "/crd-scope/widgets.example.com"  "Namespaced"
+store_put "/widgets.example.com/doomed/w1"  '{"kind":"Widget","metadata":{"name":"w1","namespace":"doomed"}}'
 # objects in the default namespace — must be untouched
 store_put "/pods/default/keep1"             "image=y"
 store_put "/configmaps/default/keep2"       "k=w"
@@ -101,7 +107,7 @@ FLUXOR_LOG="${FLUXOR_LOG:-warn}" timeout 2.5 "$FLUXOR_RUNTIME" \
   --image "$D/node.img" >"$D/run.log" 2>&1 || true
 
 echo "== 4. verify the doomed namespace was swept + finalized =="
-for k in /pods/doomed/p1 /deployments.apps/doomed/d1 /configmaps/doomed/c1 /services/doomed/s1 /endpointslices/doomed/s1-user /networkpolicies/doomed/np1; do
+for k in /pods/doomed/p1 /deployments.apps/doomed/d1 /configmaps/doomed/c1 /services/doomed/s1 /endpointslices/doomed/s1-user /networkpolicies/doomed/np1 /devices.nanocloud.io/doomed/dv1 /persistentvolumeclaims/doomed/v1 /widgets.example.com/doomed/w1; do
   absent "$k" || fail "$k should be deleted (namespace terminating)"
 done
 absent /namespaces/doomed || fail "the namespace record should be finalized (removed)"

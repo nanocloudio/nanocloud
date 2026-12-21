@@ -101,10 +101,23 @@ unsafe fn log2(s: &State, level: u8, a: &[u8], b: &[u8]) {
     dev_log(&*s.syscalls, level, line.as_ptr(), n);
 }
 
-/// The state as one publish frame; `false` while the channel is full.
-unsafe fn report(s: &mut State) -> bool {
+/// A whole-record write's answer: `Ok(true)` placed, `Ok(false)` the
+/// channel is full now (its drain steps the module), `Err` a refusal no
+/// drain can change (a record larger than the ring).
+fn placed(rc: i32, n: usize) -> Result<bool, i32> {
+    if rc >= 0 {
+        Ok(rc as usize == n)
+    } else if rc == abi::answer::RETRY {
+        Ok(false)
+    } else {
+        Err(rc)
+    }
+}
+
+/// The state as one publish frame; `Ok(false)` while the channel is full.
+unsafe fn report(s: &mut State) -> Result<bool, i32> {
     if s.state_out < 0 {
-        return true;
+        return Ok(true);
     }
     let t = s.topic_len as usize;
     let w = word(s.on);
@@ -114,19 +127,19 @@ unsafe fn report(s: &mut State) -> bool {
     f[1 + t..1 + t + w.len()].copy_from_slice(w);
     let n = 1 + t + w.len();
     let sys = &*s.syscalls;
-    (sys.channel_write)(s.state_out, f.as_ptr(), n) == n as i32
+    placed((sys.channel_write)(s.state_out, f.as_ptr(), n), n)
 }
 
-/// The LED as one FMP message; `false` while the channel is full.
-unsafe fn drive(s: &mut State) -> bool {
+/// The LED as one FMP message; `Ok(false)` while the channel is full.
+unsafe fn drive(s: &mut State) -> Result<bool, i32> {
     if s.led_out < 0 {
-        return true;
+        return Ok(true);
     }
     let ty = if s.on != 0 { MSG_ON } else { MSG_OFF };
     let mut f = [0u8; FMP_HDR];
     f[..4].copy_from_slice(&ty.to_le_bytes());
     let sys = &*s.syscalls;
-    (sys.channel_write)(s.led_out, f.as_ptr(), FMP_HDR) == FMP_HDR as i32
+    placed((sys.channel_write)(s.led_out, f.as_ptr(), FMP_HDR), FMP_HDR)
 }
 
 /// # Safety
@@ -185,13 +198,28 @@ pub unsafe extern "C" fn module_step(state: *mut c_void) -> StepReturn {
     if s.syscalls.is_null() {
         return StepReturn::Continue;
     }
+    match step(s) {
+        Ok(true) => {
+            // Commands were read: what is left in the ring is the next
+            // pass's, since bytes left unread wake nothing.
+            dev_wake_self(&*s.syscalls);
+            StepReturn::Continue
+        }
+        Ok(false) => StepReturn::Continue,
+        Err(rc) => StepReturn::error(rc),
+    }
+}
+
+/// One step's commands, at most four. `Ok(true)` when it read one.
+unsafe fn step(s: &mut State) -> Result<bool, i32> {
     let sys = &*s.syscalls;
-    if s.led_owed != 0 && drive(s) {
+    if s.led_owed != 0 && drive(s)? {
         s.led_owed = 0;
     }
-    if s.owed != 0 && report(s) {
+    if s.owed != 0 && report(s)? {
         s.owed = 0;
     }
+    let mut read = false;
     for _ in 0..4 {
         if s.owed != 0 || s.cmd_in < 0 {
             break;
@@ -204,6 +232,7 @@ pub unsafe extern "C" fn module_step(state: *mut c_void) -> StepReturn {
         if r <= 0 {
             break;
         }
+        read = true;
         let n = r as usize;
         let t = s.buf[0] as usize;
         let payload = s.buf.get(1 + t..n).unwrap_or(&[]);
@@ -214,8 +243,8 @@ pub unsafe extern "C" fn module_step(state: *mut c_void) -> StepReturn {
         };
         s.on = u8::from(on);
         log2(s, 3, b"[switch] ", word(s.on));
-        s.led_owed = u8::from(!drive(s));
-        s.owed = u8::from(!report(s));
+        s.led_owed = u8::from(!drive(s)?);
+        s.owed = u8::from(!report(s)?);
     }
-    StepReturn::Continue
+    Ok(read)
 }

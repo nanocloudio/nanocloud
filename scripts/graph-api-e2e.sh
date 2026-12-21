@@ -77,7 +77,7 @@ store_put "/authn-keys/sa" "$(cat "$D/keyframe.hex")"
 rbac_clusterrole "$STORE/store.log" admin "*" "*"
 rbac_crb "$STORE/store.log" admins admin ServiceAccount admin default
 put_text "/namespaces/default" '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"default"}}'
-put_text "/nodes/node-1" '{"metadata":{"name":"node-1"},"status":{"ready":true}}'
+put_text "/nodes/node-1" '{"metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true}}'
 
 echo "== 2. render the SHIPPED control plane for this node, build it =="
 nc_controlplane_graph "$STORE" "$D/graph.yaml" || fail "the control plane did not render"

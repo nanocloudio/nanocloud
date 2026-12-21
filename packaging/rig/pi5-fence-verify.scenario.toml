@@ -9,3 +9,9 @@ regex = "\\[fs_async_seed\\] verify ok=8 bad=0"
 [[fail]]
 source = "telemetry.monitor_udp"
 regex = "PANIC|EXCEPTION|halted|\\[fs_async_seed\\] FAIL|\\[fs_async_seed\\] verify ok=[0-9]+ bad=[1-9]"
+
+# A module the kernel faulted (a stranded one among them: waiting with
+# nothing armed to wake it) fails the run.
+[[fail]]
+source = "telemetry.monitor_udp"
+regex = "MON_FAULT|stranded"

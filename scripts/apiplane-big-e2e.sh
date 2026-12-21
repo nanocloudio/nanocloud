@@ -163,14 +163,14 @@ if stall != "0":
 if every != "0":
     # The store busy as a loaded host (or the board's device) makes it:
     # one step in N answers every read RETRY, busy steps reach the store's
-    # own lookups, and each write's log answer is held a few steps (TEST
+    # own lookups, and each write's log answer is held a few milliseconds (TEST
     # ONLY; this rendered copy).
     old = "      history_revisions: 65536\n"
     if g.count(old) != 1:
         sys.exit(f"expected one store, found {g.count(old)}")
     g = g.replace(old, old + f"      fault_read_eagain_every: {every}\n"
                   "      fault_busy_reaches_store: 1\n"
-                  f"      fault_log_hold_steps: {os.environ.get('NC_FAULT_LOG_HOLD', '4')}\n")
+                  f"      fault_log_hold_ms: {os.environ.get('NC_FAULT_LOG_HOLD_MS', '4')}\n")
 open(dst, "w").write(g)
 PORTS
 nc_build_workload "$ROOT" "$D/graph.yaml" "$D/node.img"

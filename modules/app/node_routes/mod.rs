@@ -33,6 +33,11 @@ pub mod vip_hold {
     include!("../_shared/vip_hold.rs");
 }
 pub use vip_hold::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 use abi::contracts::net::route as wire;
 
@@ -65,6 +70,8 @@ const NET_REC: usize = 1536;
 /// readiness read again).
 const STATUS_MS: u64 = 2000;
 const PASS_MS: u64 = 5_000;
+/// The least interval between two heartbeat lines.
+const HB_MS: u64 = 10_000;
 /// The node's one segment.
 const SEGMENT_ID: u16 = 1;
 
@@ -180,6 +187,8 @@ struct State {
     /// A write the store answered IN_PROGRESS: asked again, byte-identical,
     /// before anything else.
     owed: u8,
+    /// This step's pass asked a write: its next pass is owed at once.
+    acted: u8,
     owed_pre: u8,
     owed_del: u8,
     owed_rev: u64,
@@ -505,6 +514,7 @@ unsafe fn act(s: &mut State, key: &[u8], val: Option<&[u8]>, pre: u8, rev: u64) 
     }
     s.owed_pre = pre;
     s.owed_rev = rev;
+    s.acted = 1;
     ask_owed(s);
 }
 
@@ -1507,13 +1517,8 @@ unsafe fn pass(s: &mut State) -> Pass {
 /// refused=… write_rc=…`, every 10 s while any moved, so a writer stuck in
 /// a loop (a write the store keeps refusing) is visible.
 unsafe fn heartbeat(s: &mut State, sys: &SyscallTable, now: u64) {
-    let sum = s
-        .agains
-        .wrapping_add(s.claimed)
-        .wrapping_add(s.released)
-        .wrapping_add(s.replaced)
-        .wrapping_add(s.refused);
-    if sum == s.hb_sum || now.wrapping_sub(s.hb_ms) < 10_000 {
+    let sum = hb_sum(s);
+    if sum == s.hb_sum || now.wrapping_sub(s.hb_ms) < HB_MS {
         return;
     }
     s.hb_ms = now;
@@ -1615,6 +1620,7 @@ pub unsafe extern "C" fn module_new(
         s.sb_said = false;
         s.sb_len = 0;
         s.owed = 0;
+        s.acted = 0;
         s.claimed = 0;
         s.released = 0;
         s.replaced = 0;
@@ -1766,6 +1772,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             let prefix = SUB_PREFIXES.get(s.subscribed as usize);
             let rc = store_subscribe(sys, prefix, 0);
             if not_yet(rc) {
+                // The store steps this module when it can take it.
                 return StepReturn::Continue;
             }
             if let (Some(h), true) = (s.subs.get_mut(s.subscribed as usize), rc >= 0) {
@@ -1776,17 +1783,20 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         if store_rang(sys, &mut s.subs) > 0 {
             s.dirty = 1;
         }
-        if vip_ctl(s, sys) {
+        let ctl = vip_ctl(s, sys);
+        if ctl {
             s.dirty = 1;
         }
         if s.owed != 0 {
             ask_owed(s);
             if s.owed != 0 {
+                // Asked again when the store decides it.
                 return StepReturn::Continue;
             }
             s.dirty = 1;
         }
         let now = dev_millis(sys);
+        s.acted = 0;
         if now.wrapping_sub(s.pass_ms) >= PASS_MS {
             s.dirty = 1;
         }
@@ -1796,6 +1806,9 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             s.passes = s.passes.wrapping_add(1);
             match pass(s) {
                 Pass::Again => {
+                    // A write decided at once: the next pass runs in the next
+                    // step. One the store has not answered steps the module
+                    // when it does.
                     s.dirty = 1;
                     s.agains = s.agains.wrapping_add(1);
                 }
@@ -1820,6 +1833,37 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                 s.status_ms = now;
             }
         }
+        arm_wake(s, sys, now, ctl);
         StepReturn::Continue
     }
+}
+
+/// Arm the next step: the next pass when address frames moved (more may be
+/// waiting, and bytes left unread wake nothing) or this pass asked a write
+/// the store decided at once; else the periodic pass, the status read while
+/// nothing is dirty and, while telemetry is collected, the heartbeat owed.
+/// A store change rings the subscriptions, and a write or read the store
+/// has not answered steps the module when it does.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, now: u64, ctl: bool) {
+    let mut wake = Wake::new(now);
+    if ctl || (s.dirty != 0 && s.acted != 0) {
+        wake.again();
+    }
+    wake.at(s.pass_ms.saturating_add(PASS_MS));
+    if s.dirty == 0 {
+        wake.at(s.status_ms.saturating_add(STATUS_MS));
+    }
+    if dev_telemetry_enabled(sys) && hb_sum(s) != s.hb_sum {
+        wake.at(s.hb_ms.saturating_add(HB_MS));
+    }
+    wake.arm(sys);
+}
+
+/// What the heartbeat reports moving.
+fn hb_sum(s: &State) -> u32 {
+    s.agains
+        .wrapping_add(s.claimed)
+        .wrapping_add(s.released)
+        .wrapping_add(s.replaced)
+        .wrapping_add(s.refused)
 }

@@ -14,8 +14,13 @@ modules:
     type: store_source
     prefix: "/namespaces/"
     paths: "status.phase"
-    join: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+    join: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/persistentvolumeclaims/,/events/,/resourcequotas/,/limitranges/,/leases/,/roles/,/rolebindings/,/networkpolicies/,/ingresses/,/poddisruptionbudgets/,/horizontalpodautoscalers/,/deployments.apps/,/replicasets.apps/,/statefulsets.apps/,/daemonsets.apps/,/controllerrevisions.apps/,/jobs.batch/,/cronjobs.batch/,/devices.nanocloud.io/"
+    join_from: "/crd-scope/"
     join_scoped: 1
+    # Only a Terminating namespace is swept, and swept again each second
+    # while it holds anything: an object made after a pass goes too.
+    where: "status.phase=Terminating"
+    rescan: 1000
   - name: ns_collect
     type: store_effect
     decision:
@@ -26,13 +31,21 @@ modules:
       build: "@plan_compiler"
       from: ../../modules/app/_chronicle/namespace.plan
       params: { pipeline: sw, param: plan }
+    # Each object swept leaves its tomb, which wakes the count.
+    tomb: "/~tomb"
   - name: ns_source
     type: store_source
     prefix: "/namespaces/"
     paths: "status.phase"
-    count_children: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+    count_children: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/persistentvolumeclaims/,/events/,/resourcequotas/,/limitranges/,/leases/,/roles/,/rolebindings/,/networkpolicies/,/ingresses/,/poddisruptionbudgets/,/horizontalpodautoscalers/,/deployments.apps/,/replicasets.apps/,/statefulsets.apps/,/daemonsets.apps/,/controllerrevisions.apps/,/jobs.batch/,/cronjobs.batch/,/devices.nanocloud.io/"
+    join_from: "/crd-scope/"
     child_sep: "/"
-    watch: "/pods/,/services/,/endpoints/,/endpointslices/,/configmaps/,/secrets/,/serviceaccounts/,/pvcs/,/deployments.apps/,/replicasets.apps/,/daemonsets.apps/,/statefulsets.apps/,/jobs.batch/,/hpa/,/networkpolicies/"
+    # Counted again each second while it is Terminating, and at once on a
+    # delete: a delete leaves its tomb BEFORE it lands, so the tomb alone
+    # can wake a count that still sees the object.
+    where: "status.phase=Terminating"
+    rescan: 1000
+    watch: "/~tomb/"
   - name: ns_remove
     type: store_effect
     decision:

@@ -49,7 +49,8 @@
 #  12. stock kubectl redeems a claim (`/apis` lists certificates.k8s.io, so
 #      `create -f` maps the kind); a device renews under its own certificate, presented to the API's tls
 #      (`verify_peer: 2`) — and once that certificate has REALLY expired, the
-#      handshake refuses it and the device re-enrolls by its key alone.
+#      handshake refuses it, the Device's CertificateValid turns False, and
+#      the device re-enrolls by its key alone (CertificateValid True again).
 #
 # For 12 the cluster's and the authority's floors are lowered in this graph
 # (device_pki and certificate_endpoint `min_lifetime_s: 60`) so a 90 s
@@ -573,6 +574,9 @@ echo "   renewed under its own certificate: 201, a fresh 90 s certificate"
 END3="$(date -u -d "$(openssl x509 -in "$D/leaf3r.pem" -noout -enddate | cut -d= -f2)" +%s)"
 W=$(( END3 - $(date +%s) + 3 ))
 [ "$W" -gt 0 ] && { echo "   waiting ${W} s for it to expire"; sleep "$W"; }
+status_holds workshop sensor-3 "any(c['type'] == 'CertificateValid' and c['status'] == 'False' for c in st.get('conditions', []))" \
+  || fail "sensor-3's certificate expired and CertificateValid is not False: $(head -c 600 "$D/st.json")"
+echo "   expired: CertificateValid False"
 FROM="$(wc -l <"$D/run.log")"
 CODE="$(CERT="$D/leaf3r.pem" KEY="$D/dev3.key" api "" GET /version)"
 [ "$CODE" = 000 ] || fail "an expired certificate was served ($CODE)"
@@ -581,6 +585,8 @@ CODE="$(api "" POST "$CSRS" "$D/s3r.json")"
 [ "$CODE" = 201 ] || fail "the key of a really expired certificate did not re-enroll ($CODE): $(cat "$D/api.body")"
 leaf_of "$D/api.body" "$D/leaf3n.pem"
 openssl x509 -in "$D/leaf3n.pem" -noout -checkend 30 >/dev/null || fail "the re-enrolled certificate is not current"
-echo "   expired for real: refused at the handshake (expired); re-enrolled by its key: 201"
+status_holds workshop sensor-3 "any(c['type'] == 'CertificateValid' and c['status'] == 'True' for c in st.get('conditions', []))" \
+  || fail "re-enrolled, and CertificateValid is not True again: $(head -c 600 "$D/st.json")"
+echo "   expired for real: refused at the handshake (expired); re-enrolled by its key: 201, CertificateValid True again"
 
 echo "== E2E green: a Device adopted by claim token and one CSR, on the packaged control plane =="

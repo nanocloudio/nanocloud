@@ -1,94 +1,99 @@
-// Deployment -> ReplicaSet as params. The projection half of the workload
-// chain: a Deployment's spec, owned by the Deployment, labelled with a digest
-// of its pod template, written as the same-named ReplicaSet.
+// Deployment -> ReplicaSets as params: one ReplicaSet per pod template,
+// `<deployment>-<pod-template-hash>`, each scaled by the Deployment's
+// strategy, as upstream's Deployment controller does.
 //
-// Four stages, because a PUT-if-changed with rollout history is three store
-// operations that depend on one read:
-//   read     GET the current ReplicaSet (hashes projected)
-//   archive  on a template change, PUT the old spec to controllerrevisions
-//   write    PUT the ReplicaSet, unless nothing changed
-//   record   the ScalingReplicaSet event, from the write's own reply
+// The source (store_scan `rollout`, _shared/rollout.rs) emits one record
+// per ReplicaSet a Deployment owns, plus one for the ReplicaSet its current
+// template has yet to have, and every record carries the set's sums: the
+// new ReplicaSet's replicas and available Pods, the old ones' replicas,
+// available Pods and Pods, the replicas of the old ones older than this one,
+// the highest revision, and the strategy resolved to numbers (maxSurge and
+// maxUnavailable as counts). So each ReplicaSet's next step is a decision
+// about one record:
 //
-// The SPEC never rides the chain. A real Deployment's template (env,
-// volumes, probes, resources) is kilobytes: carried in the context it
-// overflowed the decision's 512 B scratch (no ReplicaSet past ~430 B of
-// spec), and past a record it cannot cross at all. The chain carries the
-// spec's DIGEST to decide with, and the writers SPLICE the bytes from the
-// stored object (store_effect fields 70/71) — the archive from the current
-// ReplicaSet, the write from the Deployment — whatever their size.
+//   create   the template's ReplicaSet, absent and the Deployment not
+//            paused: labelled and selected by the hash, owned by the
+//            Deployment, at revision (highest + 1), its replicas the
+//            strategy's first step
+//   new      the template's ReplicaSet: RollingUpdate scales it up to
+//            replicas, never past replicas + maxSurge Pods in all; Recreate
+//            scales it to replicas once every old Pod is gone; an older
+//            revision brought back (`rollout undo`) is renumbered highest + 1
+//   old      another template's: RollingUpdate scales it down, oldest
+//            revision first, never below replicas - maxUnavailable
+//            available Pods, and not on a pass that scales the new one up;
+//            Recreate scales it to zero
+//   history  an old ReplicaSet at zero with no Pods, past
+//            revisionHistoryLimit such (newest kept): deleted
+//
+// A paused Deployment creates nothing and steps no rollout; while one
+// ReplicaSet holds replicas (or none does) it is scaled to the Deployment's
+// replicas.
+//
+// Every step writes absolute replicas, never a delta, so a pass decided on
+// a store that has since moved writes what a fresh one would, or less.
+//
+// Stages:
+//   step     the ReplicaSet created (CREATE: a ReplicaSet created since the
+//            scan is left alone), merge-patched (replicas, revision,
+//            minReadySeconds), deleted, or left
+//   record   the ScalingReplicaSet Event, from the write's own reply
+//
+// The template never rides the chain: the writer SPLICES it, its labels and
+// the selector's labels from the stored Deployment, whatever their size.
 plan nanocloud.deployment {
 
-  // The context each chain here carries across its effects: ONE nested
-  // message in the reserved carry field (254), echoed unchanged by every
-  // connector. Small and bounded: names and digests, never the spec.
-  // carried by: dp.Read, dp.Cur, dp.Arch, dp.Arched, dp.Write, dp.Written
+  // The context the step carries to the Event: names and two counts.
+  // carried by: dp.Act, dp.Written
   message Ctx {
-    key: string = 30;
-    shash: string = 31;   // FNV-1a of the Deployment's spec
-    hash: string = 32;    // FNV-1a of spec.template: the pod-template-hash
-    evt: string = 33;
-    ns: string = 34;
-    name: string = 35;
-    ouid: string = 37;    // the Deployment's metadata.uid: its ReplicaSet's controller reference
+    key: string = 30;     // "<ns>/<deployment>": the Event's object
+    evt: string = 31;     // "scale": a write that may change replicas
+    ns: string = 32;
+    name: string = 33;
+    rs: string = 34;      // the ReplicaSet's name
+    t: int = 35;          // its replicas, written
+    rep: int = 36;        // its replicas, read
   }
 
-  message dp.Dep {
+  // One ReplicaSet of one Deployment, as the source projects it.
+  message dp.Src {
     seq: int = 1;
-    rev: int = 2;
-    key: string = 3;      // "<ns>/<name>" — the ReplicaSet has the SAME tail
-    shash: string = 4;    // spec!hash — the spec's digest, never its bytes
-    replicas: string = 5; // spec.replicas; empty = not a projectable Deployment
-    uid: string = 6;      // metadata.uid, the ReplicaSet's controller reference
-    ns: string = 28;      // the key's namespace segment — NOT metadata.namespace,
-    name: string = 29;    // which a CLI-written document does not carry
-    hash: string = 27;    // FNV-1a of spec.template, from the source
+    key: string = 3;      // "<ns>/<deployment>"
+    uid: string = 4;      // the Deployment's metadata.uid
+    rskey: string = 24;   // "<ns>/<deployment>-<suffix>"
+    rsname: string = 26;  // "<deployment>-<suffix>"
+    ns: string = 28;      // the key's namespace segment, never metadata's
+    name: string = 29;
+    new: int = 170;       // 1: it runs the current template
+    have: int = 171;      // 1: it exists
+    rep: int = 172;       // its spec.replicas
+    av: int = 173;        // its status.availableReplicas
+    pods: int = 174;      // its status.replicas
+    rev: int = 175;       // its deployment.kubernetes.io/revision
+    want: int = 176;      // the Deployment's replicas
+    surge: int = 177;     // maxSurge, a count
+    unav: int = 178;      // maxUnavailable, a count
+    recreate: int = 179;  // 1: strategy Recreate
+    paused: int = 180;
+    limit: int = 181;     // revisionHistoryLimit
+    n_rep: int = 182;     // the new ReplicaSet's replicas, available
+    n_av: int = 183;
+    o_rep: int = 184;     // the old ones': replicas, available, Pods
+    o_av: int = 185;
+    o_pods: int = 186;
+    before: int = 187;    // replicas of the old ones older than this one
+    maxrev: int = 188;    // the highest revision
+    zrank: int = 189;     // among the old ones at zero with no Pods, newest 0; -1
+    active: int = 193;    // ReplicaSets holding replicas
+    mr: int = 194;        // the Deployment's minReadySeconds
+    rs_mr: int = 195;     // this ReplicaSet's
+    hash: string = 197;   // the template's pod-template-hash
   }
 
-  // Stage 1: read the current ReplicaSet, carrying everything the later
-  // stages need — a reply is a status and projections, nothing else.
-  message dp.Read {
-    cid: int = 1;
-    op: int = 2;
-    key: string = 3;
-    ctx: Ctx = 254;
-  }
-  message dp.Cur {
-    cid: int = 1;
-    status: int = 2;
-    value: string = 3;
-    cur_hash: string = 40;  // metadata.labels.pod-template-hash on the current RS
-    cur_shash: string = 41; // spec!hash: its spec's digest (a spliced copy of
-                            // the Deployment's, so equal digests = equal specs)
-    ctx: Ctx = 254;
-  }
-
-  // Stage 2: archive the previous spec on a template change. The verdict for
-  // the WRITE is decided here too, from the same read, and rides as `evt`:
-  //   create  no ReplicaSet yet
-  //   roll    template changed (hash differs) — archive first
-  //   scale   same template, spec differs (a replicas edit)
-  //   ""      nothing changed — the write stage does nothing
-  // The archive's value is SPLICED from the current ReplicaSet: its spec.
-  message dp.Arch {
-    cid: int = 1;
-    op: int = 2;
-    key: string = 3;    // "<ns>/<name>" under /controllerrevisions.apps/
-    xk: string = 17;    // "/previous"
-    src: string = 70;   // splice source: "<ns>/<name>"
-    splice: string = 71;
-    ctx: Ctx = 254;
-  }
-  message dp.Arched {
-    cid: int = 1;
-    status: int = 2;
-    value: string = 3;
-    ctx: Ctx = 254;
-  }
-
-  // Stage 3: the ReplicaSet document, as value parts the connector joins,
-  // with the template's labels (members) and the Deployment's spec SPLICED
-  // in before p12 and p13 (fields 15 and 16).
-  message dp.Write {
+  // The write, as value parts the connector joins (integers rendered as
+  // digits), with the template's labels, the selector's labels and the
+  // template SPLICED from the stored Deployment before parts 15, 87 and 88.
+  message dp.Act {
     cid: int = 1;
     op: int = 2;
     key: string = 3;
@@ -96,7 +101,16 @@ plan nanocloud.deployment {
     p4: string = 7;   p5: string = 8;   p6: string = 9;
     p7: string = 10;  p8: string = 11;  p9: string = 12;
     p10: string = 13; p11: string = 14; p12: string = 15;
-    p13: string = 16;
+    rev: int = 16;
+    q1: string = 80;
+    t: int = 81;
+    q2: string = 82;
+    mr: int = 83;
+    q3: string = 84;
+    q4: string = 85;
+    q5: string = 86;
+    q6: string = 87;
+    q7: string = 88;
     src: string = 70;
     splice: string = 71;
     ctx: Ctx = 254;
@@ -104,11 +118,9 @@ plan nanocloud.deployment {
   message dp.Written {
     cid: int = 1;
     status: int = 2;
-    value: string = 3;
     ctx: Ctx = 254;
   }
 
-  // Stage 4: the event.
   message dp.Evt {
     cid: int = 1;
     op: int = 2;
@@ -117,121 +129,178 @@ plan nanocloud.deployment {
     v1: string = 4;   v2: string = 5;   v3: string = 6;
     v4: string = 7;   v5: string = 8;   v6: string = 9;
     v7: string = 10;  v8: string = 11;  v9: string = 12;
-    v10: string = 13; v11: string = 14;
+    v10: string = 13; v11: string = 14; v12: int = 15;
+    v13: string = 16;
   }
 
   enum NOOP = 0;
-  enum GET = 1;
   enum PUT = 3;
+  enum DELETE = 4;
+  enum CREATE = 8;
+  enum PATCH_MERGE = 13;
 
-  decision read(d: dp.Dep) -> dp.Read {
-    // A Deployment must declare spec.replicas to project a ReplicaSet.
-    when d.replicas == "" ->
-      dp.Read { cid: d.seq, op: NOOP, key: "", ctx: Ctx { key: d.key, shash: d.shash, hash: d.hash, ns: d.ns, name: d.name, ouid: d.uid } };
+  // The numbers each arm writes, spelled out where they are used (the VM
+  // has no bindings):
+  //   total  n_rep + o_rep
+  //   roll   least(want, n_rep + greatest(0, want + surge - total)): the new
+  //          ReplicaSet's next RollingUpdate step
+  //   gone   1 when the old ones hold no replicas and no Pods
+  //   new_t  Recreate: gone ? want : n_rep; RollingUpdate: roll
+  //   paused one ReplicaSet holding replicas (or none): want; else as is
+  //   up     1 when roll > n_rep: the new one scales up this pass
+  //   budget greatest(0, least(total - (want - unav) - unavailable new,
+  //          unavailable old + (available - (want - unav)))): the old Pods
+  //          this pass may remove
+  //   old_t  Recreate: 0; RollingUpdate: rep - (1 - up) *
+  //          least(rep, greatest(0, budget - before))
+  //   r      the revision: highest + 1 when this one is older than another
+  //          (brought back by an undo) or has none, else its own
+  decision step(d: dp.Src) -> dp.Act {
+    when d.have == 0 && d.paused == 0 ->
+      dp.Act { cid: d.seq, op: CREATE, key: d.rskey,
+               p1: "{\"apiVersion\":\"apps/v1\",\"kind\":\"ReplicaSet\",\"metadata\":{\"name\":\"",
+               p2: d.rsname,
+               p3: "\",\"namespace\":\"",
+               p4: d.ns,
+               p5: "\",\"ownerReferences\":[{\"apiVersion\":\"apps/v1\",\"kind\":\"Deployment\",\"name\":\"",
+               p6: d.name,
+               p7: "\",\"uid\":\"",
+               p8: d.uid,
+               p9: "\",\"controller\":true,\"blockOwnerDeletion\":true}],\"labels\":{\"pod-template-hash\":\"",
+               p10: d.hash,
+               p11: "\"",
+               p12: "},\"annotations\":{\"deployment.kubernetes.io/revision\":\"",
+               rev: d.maxrev + 1,
+               q1: "\"}},\"spec\":{\"replicas\":",
+               t: d.recreate * (1 - math.least(1, d.o_rep + d.o_pods)) * d.want
+                  + (1 - d.recreate) * math.least(d.want, math.greatest(0, d.want + d.surge - d.o_rep)),
+               q2: ",\"minReadySeconds\":",
+               mr: d.mr,
+               q3: ",\"selector\":{\"matchLabels\":{\"pod-template-hash\":\"",
+               q4: d.hash,
+               q5: "\"",
+               q6: "}},\"template\":",
+               q7: "}}",
+               src: d.key,
+               splice: "/deployments.apps/|15=,spec.template.metadata.labels.*;87=,spec.selector.matchLabels.*;88=spec.template",
+               ctx: Ctx { key: d.key, evt: "scale", ns: d.ns, name: d.name, rs: d.rsname,
+                          t: d.recreate * (1 - math.least(1, d.o_rep + d.o_pods)) * d.want
+                             + (1 - d.recreate) * math.least(d.want, math.greatest(0, d.want + d.surge - d.o_rep)),
+                          rep: 0 } };
+    when d.have == 0 ->
+      dp.Act { cid: d.seq, op: NOOP, key: "", ctx: Ctx { key: "", evt: "", ns: "", name: "", rs: "", t: 0, rep: 0 } };
+    // History: the oldest idle ReplicaSets past the limit go.
+    when d.new == 0 && d.zrank >= 0 && d.zrank >= d.limit ->
+      dp.Act { cid: d.seq, op: DELETE, key: d.rskey, ctx: Ctx { key: "", evt: "", ns: "", name: "", rs: "", t: 0, rep: 0 } };
+    // The template's ReplicaSet, paused: scaled when it is the only one
+    // holding replicas (or none is).
+    when d.new == 1 && d.paused == 1
+         && d.active <= 1 && (d.rep > 0 || d.active == 0)
+         && (d.rep != d.want || d.mr != d.rs_mr) ->
+      dp.Act { cid: d.seq, op: PATCH_MERGE, key: d.rskey,
+               p1: "{\"metadata\":{\"annotations\":{\"deployment.kubernetes.io/revision\":\"",
+               rev: d.rev + math.least(1, math.greatest(0, d.maxrev - d.rev) + 1 - math.least(1, d.rev)) * (d.maxrev + 1 - d.rev),
+               q1: "\"}},\"spec\":{\"replicas\":", t: d.want,
+               q2: ",\"minReadySeconds\":", mr: d.mr, q3: "}}",
+               ctx: Ctx { key: d.key, evt: "scale", ns: d.ns, name: d.name, rs: d.rsname, t: d.want, rep: d.rep } };
+    when d.new == 1 && d.paused == 1 ->
+      dp.Act { cid: d.seq, op: NOOP, key: "", ctx: Ctx { key: "", evt: "", ns: "", name: "", rs: "", t: 0, rep: 0 } };
+    // The template's ReplicaSet, rolling out.
+    when d.new == 1
+         && (d.recreate * ((1 - math.least(1, d.o_rep + d.o_pods)) * d.want + math.least(1, d.o_rep + d.o_pods) * d.n_rep)
+             + (1 - d.recreate) * math.least(d.want, d.n_rep + math.greatest(0, d.want + d.surge - d.n_rep - d.o_rep)) != d.rep
+             || d.mr != d.rs_mr
+             || d.rev < d.maxrev || d.rev == 0) ->
+      dp.Act { cid: d.seq, op: PATCH_MERGE, key: d.rskey,
+               p1: "{\"metadata\":{\"annotations\":{\"deployment.kubernetes.io/revision\":\"",
+               rev: d.rev + math.least(1, math.greatest(0, d.maxrev - d.rev) + 1 - math.least(1, d.rev)) * (d.maxrev + 1 - d.rev),
+               q1: "\"}},\"spec\":{\"replicas\":",
+               t: d.recreate * ((1 - math.least(1, d.o_rep + d.o_pods)) * d.want + math.least(1, d.o_rep + d.o_pods) * d.n_rep)
+                  + (1 - d.recreate) * math.least(d.want, d.n_rep + math.greatest(0, d.want + d.surge - d.n_rep - d.o_rep)),
+               q2: ",\"minReadySeconds\":", mr: d.mr, q3: "}}",
+               ctx: Ctx { key: d.key, evt: "scale", ns: d.ns, name: d.name, rs: d.rsname,
+                          t: d.recreate * ((1 - math.least(1, d.o_rep + d.o_pods)) * d.want + math.least(1, d.o_rep + d.o_pods) * d.n_rep)
+                             + (1 - d.recreate) * math.least(d.want, d.n_rep + math.greatest(0, d.want + d.surge - d.n_rep - d.o_rep)),
+                          rep: d.rep } };
+    when d.new == 1 ->
+      dp.Act { cid: d.seq, op: NOOP, key: "", ctx: Ctx { key: "", evt: "", ns: "", name: "", rs: "", t: 0, rep: 0 } };
+    // An old ReplicaSet, paused: scaled when it is the only one holding
+    // replicas.
+    when d.paused == 1 && d.active == 1 && d.rep > 0 && d.rep != d.want ->
+      dp.Act { cid: d.seq, op: PATCH_MERGE, key: d.rskey,
+               p1: "{\"spec\":{\"replicas\":", t: d.want, q3: "}}",
+               ctx: Ctx { key: d.key, evt: "scale", ns: d.ns, name: d.name, rs: d.rsname, t: d.want, rep: d.rep } };
+    when d.paused == 1 ->
+      dp.Act { cid: d.seq, op: NOOP, key: "", ctx: Ctx { key: "", evt: "", ns: "", name: "", rs: "", t: 0, rep: 0 } };
+    // An old ReplicaSet, rolling out: Recreate to zero; RollingUpdate down
+    // by its share of the budget, unless the new one scales up this pass.
+    when (1 - d.recreate) * (d.rep - (1 - math.least(1, math.greatest(0, math.least(d.want, d.n_rep + math.greatest(0, d.want + d.surge - d.n_rep - d.o_rep)) - d.n_rep)))
+             * math.least(d.rep, math.greatest(0, math.greatest(0, math.least(d.n_rep + d.o_rep - d.want + d.unav - math.greatest(0, d.n_rep - d.n_av),
+                                                                              math.greatest(0, d.o_rep - d.o_av) + math.greatest(0, d.n_av + d.o_av - d.want + d.unav))) - d.before)))
+         != d.rep ->
+      dp.Act { cid: d.seq, op: PATCH_MERGE, key: d.rskey,
+               p1: "{\"spec\":{\"replicas\":",
+               t: (1 - d.recreate) * (d.rep - (1 - math.least(1, math.greatest(0, math.least(d.want, d.n_rep + math.greatest(0, d.want + d.surge - d.n_rep - d.o_rep)) - d.n_rep)))
+                  * math.least(d.rep, math.greatest(0, math.greatest(0, math.least(d.n_rep + d.o_rep - d.want + d.unav - math.greatest(0, d.n_rep - d.n_av),
+                                                                                   math.greatest(0, d.o_rep - d.o_av) + math.greatest(0, d.n_av + d.o_av - d.want + d.unav))) - d.before))),
+               q3: "}}",
+               ctx: Ctx { key: d.key, evt: "scale", ns: d.ns, name: d.name, rs: d.rsname,
+                          t: (1 - d.recreate) * (d.rep - (1 - math.least(1, math.greatest(0, math.least(d.want, d.n_rep + math.greatest(0, d.want + d.surge - d.n_rep - d.o_rep)) - d.n_rep)))
+                             * math.least(d.rep, math.greatest(0, math.greatest(0, math.least(d.n_rep + d.o_rep - d.want + d.unav - math.greatest(0, d.n_rep - d.n_av),
+                                                                                              math.greatest(0, d.o_rep - d.o_av) + math.greatest(0, d.n_av + d.o_av - d.want + d.unav))) - d.before))),
+                          rep: d.rep } };
     default ->
-      dp.Read { cid: d.seq, op: GET, key: d.key, ctx: Ctx { key: d.key, shash: d.shash, hash: d.hash, ns: d.ns, name: d.name, ouid: d.uid } };
+      dp.Act { cid: d.seq, op: NOOP, key: "", ctx: Ctx { key: "", evt: "", ns: "", name: "", rs: "", t: 0, rep: 0 } };
   }
 
-  decision archive(c: dp.Cur) -> dp.Arch {
-    when c.status == 404 ->
-      dp.Arch { cid: c.cid, op: NOOP, key: "", xk: "", ctx: Ctx { key: c.ctx.key, shash: c.ctx.shash, hash: c.ctx.hash, evt: "create", ns: c.ctx.ns, name: c.ctx.name, ouid: c.ctx.ouid } };
-    when c.status == 200 && c.cur_hash != c.ctx.hash ->
-      dp.Arch { cid: c.cid, op: PUT, key: c.ctx.key, xk: "/previous",
-                src: c.ctx.key, splice: "/replicasets.apps/|0=spec",
-                ctx: Ctx { key: c.ctx.key, shash: c.ctx.shash, hash: c.ctx.hash, evt: "roll", ns: c.ctx.ns, name: c.ctx.name, ouid: c.ctx.ouid } };
-    when c.status == 200 && c.cur_shash != c.ctx.shash ->
-      dp.Arch { cid: c.cid, op: NOOP, key: "", xk: "", ctx: Ctx { key: c.ctx.key, shash: c.ctx.shash, hash: c.ctx.hash, evt: "scale", ns: c.ctx.ns, name: c.ctx.name, ouid: c.ctx.ouid } };
-    default ->
-      dp.Arch { cid: c.cid, op: NOOP, key: "", xk: "", ctx: Ctx { key: c.ctx.key, shash: c.ctx.shash, hash: c.ctx.hash, evt: "", ns: c.ctx.ns, name: c.ctx.name, ouid: c.ctx.ouid } };
-  }
-
-  decision write(a: dp.Arched) -> dp.Write {
-    when a.ctx.evt == "" ->
-      dp.Write { cid: a.cid, op: NOOP, key: "", ctx: Ctx { key: a.ctx.key, evt: "", ns: a.ctx.ns, name: a.ctx.name } };
-    // The ReplicaSet names its kind (a client decodes nothing without
-    // apiVersion and kind) and carries the template's labels beside the
-    // hash, as the ReplicaSet controller labels it. A template without
-    // labels splices no members, and no comma before them.
-    default ->
-      dp.Write { cid: a.cid, op: PUT, key: a.ctx.key,
-                 p1: "{\"apiVersion\":\"apps/v1\",\"kind\":\"ReplicaSet\",\"metadata\":{\"name\":\"",
-                 p2: a.ctx.name,
-                 p3: "\",\"namespace\":\"",
-                 p4: a.ctx.ns,
-                 p5: "\",\"ownerReferences\":[{\"apiVersion\":\"apps/v1\",\"kind\":\"Deployment\",\"name\":\"",
-                 p6: a.ctx.name,
-                 p7: "\",\"uid\":\"",
-                 p8: a.ctx.ouid,
-                 p9: "\",\"controller\":true,\"blockOwnerDeletion\":true}],\"labels\":{\"pod-template-hash\":\"",
-                 p10: a.ctx.hash,
-                 p11: "\"",
-                 p12: "}},\"spec\":",
-                 p13: "}",
-                 src: a.ctx.key,
-                 splice: "/deployments.apps/|15=,spec.template.metadata.labels.*;16=spec",
-                 ctx: Ctx { key: a.ctx.key, evt: a.ctx.evt, ns: a.ctx.ns, name: a.ctx.name } };
-  }
-
-  // One event for every change, as the module records it: k8s says
-  // ScalingReplicaSet for a create and a scale alike.
+  // ScalingReplicaSet, as upstream words it, for a write the store took
+  // that changed a ReplicaSet's replicas.
   decision record(w: dp.Written) -> dp.Evt {
-    when w.ctx.evt != "" && w.status == 200 ->
+    when w.ctx.evt == "scale" && w.status == 200 && w.ctx.t > w.ctx.rep ->
       dp.Evt { cid: w.cid, op: PUT, key: w.ctx.key, xk: ".ScalingReplicaSet.0",
                v1: "{\"metadata\":{\"name\":\"",
                v2: w.ctx.name,
                v3: ".ScalingReplicaSet.0\",\"namespace\":\"",
                v4: w.ctx.ns,
-               v5: "\"},\"involvedObject\":{\"kind\":\"Deployment\",\"namespace\":\"",
+               v5: "\"},\"involvedObject\":{\"apiVersion\":\"apps/v1\",\"kind\":\"Deployment\",\"namespace\":\"",
                v6: w.ctx.ns,
                v7: "\",\"name\":\"",
                v8: w.ctx.name,
                v9: "\"},\"reason\":\"ScalingReplicaSet\",\"message\":\"Scaled up replica set ",
-               v10: w.ctx.name,
-               v11: "\",\"type\":\"Normal\",\"count\":1}" };
+               v10: w.ctx.rs,
+               v11: " to ",
+               v12: w.ctx.t,
+               v13: "\",\"type\":\"Normal\",\"count\":1}" };
+    when w.ctx.evt == "scale" && w.status == 200 && w.ctx.t < w.ctx.rep ->
+      dp.Evt { cid: w.cid, op: PUT, key: w.ctx.key, xk: ".ScalingReplicaSet.0",
+               v1: "{\"metadata\":{\"name\":\"",
+               v2: w.ctx.name,
+               v3: ".ScalingReplicaSet.0\",\"namespace\":\"",
+               v4: w.ctx.ns,
+               v5: "\"},\"involvedObject\":{\"apiVersion\":\"apps/v1\",\"kind\":\"Deployment\",\"namespace\":\"",
+               v6: w.ctx.ns,
+               v7: "\",\"name\":\"",
+               v8: w.ctx.name,
+               v9: "\"},\"reason\":\"ScalingReplicaSet\",\"message\":\"Scaled down replica set ",
+               v10: w.ctx.rs,
+               v11: " to ",
+               v12: w.ctx.t,
+               v13: "\",\"type\":\"Normal\",\"count\":1}" };
     default ->
       dp.Evt { cid: w.cid, op: NOOP, key: "", xk: "" };
   }
 
-  transformation pass_dep(d: dp.Dep) -> dp.Dep {
-    dp.Dep { seq: d.seq, rev: d.rev, key: d.key, ns: d.ns, name: d.name,
-             shash: d.shash, replicas: d.replicas, uid: d.uid, hash: d.hash }
-  }
-  transformation pass_cur(c: dp.Cur) -> dp.Cur {
-    dp.Cur { cid: c.cid, status: c.status, value: c.value,
-             cur_hash: c.cur_hash, cur_shash: c.cur_shash, ctx: c.ctx }
-  }
-  transformation pass_arched(a: dp.Arched) -> dp.Arched {
-    dp.Arched { cid: a.cid, status: a.status, value: a.value, ctx: a.ctx }
-  }
-  transformation pass_written(w: dp.Written) -> dp.Written {
-    dp.Written { cid: w.cid, status: w.status, value: w.value, ctx: w.ctx }
-  }
-
-  pipeline rd(d: dp.Dep) -> dp.Read {
-    call x = pass_dep(d);
-    call y = read(x);
-    return y;
-  }
-  pipeline arch(c: dp.Cur) -> dp.Arch {
-    call x = pass_cur(c);
-    call y = archive(x);
-    return y;
-  }
-  pipeline wr(a: dp.Arched) -> dp.Write {
-    call x = pass_arched(a);
-    call y = write(x);
+  pipeline st(d: dp.Src) -> dp.Act {
+    call y = step(d);
     return y;
   }
   pipeline rec(w: dp.Written) -> dp.Evt {
-    call x = pass_written(w);
-    call y = record(x);
+    call y = record(w);
     return y;
   }
 
-  entry rd = rd;
-  entry arch = arch;
-  entry wr = wr;
+  entry st = st;
   entry rec = rec;
 
-  provenance revision "deployment-project" toolchain "chronicle-authoring";
+  provenance revision "deployment-rollout" toolchain "chronicle-authoring";
 }

@@ -20,6 +20,11 @@ pub mod store {
 }
 pub use store::write;
 pub use store::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 pub mod views {
     include!("../_shared/views.rs");
 }
@@ -207,6 +212,12 @@ struct State {
     dec_len: u16,
     dec_buf: [u8; BUF],
     dec_fault: u8,
+    /// Work this step left for the next pass: a request served (another may
+    /// wait unread), a reply read off `doc_in`, a bounded drain cut short.
+    again: u8,
+    /// The answer an output refused a record with for good (0: none): the
+    /// step fails with it.
+    write_refused: i32,
     dec_dropped: u32,
     dec_failed: u32,
     /// The Plan the decision came from (`plan` param), logged at load.
@@ -466,6 +477,9 @@ impl State {
         };
         if w > 0 {
             self.out_at += w as u32;
+        } else if w < 0 && w != answer::RETRY {
+            self.write_refused = w;
+            return false;
         }
         if self.out_at >= self.out_len {
             self.out_at = 0;
@@ -501,6 +515,7 @@ impl State {
                     None => {
                         (sys.channel_read)(chan, buf, BUF);
                         self.dec_failed = self.dec_failed.wrapping_add(1);
+                        self.again = 1;
                         return None;
                     }
                 }
@@ -1023,7 +1038,11 @@ impl State {
             }
             let total = wire::ENVELOPE_HDR + len;
             // SAFETY: `total` bytes of the heap message.
-            return unsafe { (sys.channel_write)(chan, buf.as_mut_ptr(), total) } == total as i32;
+            let w = unsafe { (sys.channel_write)(chan, buf.as_mut_ptr(), total) };
+            if w < 0 && w != answer::RETRY {
+                self.write_refused = w;
+            }
+            return w == total as i32;
         }
         while !self.parts.done() {
             let (msg, frame) = (self.msg, &mut self.frame);
@@ -1033,7 +1052,11 @@ impl State {
                 return true;
             };
             // SAFETY: `n` bytes of the frame buffer.
-            if unsafe { (sys.channel_write)(chan, frame.as_mut_ptr(), n) } != n as i32 {
+            let w = unsafe { (sys.channel_write)(chan, frame.as_mut_ptr(), n) };
+            if w != n as i32 {
+                if w < 0 && w != answer::RETRY {
+                    self.write_refused = w;
+                }
                 return false;
             }
             self.parts.sent();
@@ -1081,6 +1104,9 @@ impl State {
                     return;
                 }
             }
+            // A record was read: what is left of the answer may already
+            // wait unread.
+            self.again = 1;
         }
         // SAFETY: the clock through the loader's table.
         let now = unsafe { dev_millis(sys) };
@@ -1101,10 +1127,13 @@ impl State {
         for _ in 0..64 {
             // SAFETY: reads into this module's own buffer.
             if unsafe { read_envelope(sys, self.doc_in, &mut self.env) }.is_none() {
-                break;
+                self.reasm.reset();
+                return;
             }
             self.stale = self.stale.wrapping_add(1);
         }
+        // The bound was reached: the rest is drained in the next pass.
+        self.again = 1;
         self.reasm.reset();
     }
 
@@ -1460,6 +1489,8 @@ pub unsafe extern "C" fn module_new(
         s.dec_in = dec::BlobIn::new();
         s.dec_len = 0;
         s.dec_fault = 0;
+        s.again = 0;
+        s.write_refused = 0;
         s.plan = dec::PlanStamp::new();
         s.key_prefix_len = 0;
         s.tomb_len = 0;
@@ -1514,12 +1545,48 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
     }
     // SAFETY: the loader's instance arena, constructed by module_new.
     let s = unsafe { &mut *(state as *mut State) };
-    if s.syscalls.is_null() || s.request_in < 0 || s.dec_fault != 0 {
+    if s.syscalls.is_null() || s.request_in < 0 {
         return StepReturn::Continue;
     }
+    if s.dec_fault != 0 {
+        // Said at load: a decision this module cannot run serves nothing.
+        return StepReturn::error(answer::INVALID);
+    }
+    s.again = 0;
+    step_body(s);
+    if s.write_refused != 0 {
+        return StepReturn::error(s.write_refused);
+    }
+    arm_wake(s);
+    StepReturn::Continue
+}
+
+/// Arm the next step: the next pass when work is left for it, else the
+/// dialect's answer deadline while a request awaits one. A request
+/// arriving, an answer from the dialect, a full output draining and the
+/// store answering a held write step the module by themselves.
+fn arm_wake(s: &State) {
+    let sys = s.sys();
+    // SAFETY: the clock through the loader's table.
+    let mut wake = Wake::new(unsafe { dev_millis(sys) });
+    if s.again != 0 {
+        wake.again();
+    }
+    if s.phase == PHASE_SEND || s.phase == PHASE_WAIT {
+        wake.at(s
+            .sent_ms
+            .saturating_add(u64::from(s.answer_ms))
+            .saturating_add(1));
+    }
+    // SAFETY: the loader's table.
+    unsafe { wake.arm(sys) };
+}
+
+/// One step's work.
+fn step_body(s: &mut State) {
     // What is owed goes first; nothing new is read until it has.
     if !s.flush_reply() {
-        return StepReturn::Continue;
+        return;
     }
     match s.phase {
         PHASE_SEND => {
@@ -1537,14 +1604,21 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                     s.flush_reply();
                 }
             }
-            return StepReturn::Continue;
+            if s.phase == PHASE_IDLE {
+                // Answered (or redone): the next request in the next pass.
+                s.again = 1;
+            }
+            return;
         }
         PHASE_WAIT => {
             s.receive();
             if s.out_len > 0 {
                 s.flush_reply();
             }
-            return StepReturn::Continue;
+            if s.phase == PHASE_IDLE {
+                s.again = 1;
+            }
+            return;
         }
         _ => {}
     }
@@ -1560,7 +1634,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         s.journal.reset();
     } else if s.held == 0 {
         let Some(n) = s.read_request() else {
-            return StepReturn::Continue;
+            return;
         };
         let len = if s.dec_len > 0 {
             match s.decide(n) {
@@ -1569,7 +1643,12 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
                     r[..l].copy_from_slice(&d[..l]);
                     l
                 }
-                None => return StepReturn::Continue,
+                None => {
+                    // Dropped by the decision: the next request in the next
+                    // pass.
+                    s.again = 1;
+                    return;
+                }
             }
         } else {
             let (d, r) = (&s.in_buf, &mut s.req);
@@ -1589,7 +1668,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         s.out_len = 0;
         s.out_at = 0;
         s.phase = PHASE_IDLE;
-        return StepReturn::Continue;
+        return;
     }
     s.held = 0;
     if s.journal.refusal().is_some() {
@@ -1606,5 +1685,6 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
         s.phase = PHASE_WAIT;
     }
     s.flush_reply();
-    StepReturn::Continue
+    // A request served: the next may already wait unread.
+    s.again = 1;
 }

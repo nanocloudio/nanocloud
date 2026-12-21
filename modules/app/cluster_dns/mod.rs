@@ -24,6 +24,11 @@ pub mod store {
 }
 pub use store::write;
 pub use store::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 const OBJ_PUT: u32 = abi::registry::storage_object::PUT;
 const OBJ_GET: u32 = abi::registry::storage_object::GET;
@@ -1265,6 +1270,7 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
+        let published = (s.publish, s.address_owed);
         // The server first, then (forwarding) the ephemeral upstream: one
         // bind outstanding at a time, so each BOUND is unambiguously ours.
         s.server
@@ -1383,9 +1389,28 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             }
         }
         if did {
-            StepReturn::Burst
-        } else {
-            StepReturn::Continue
+            return StepReturn::Burst;
+        }
+        arm_wake(s, sys, (s.publish, s.address_owed) != published);
+        StepReturn::Continue
+    }
+}
+
+/// Arm the next step: the next pass when the publication moved to its next
+/// write, else the end of a refused bind's backoff. Datagrams arriving, a
+/// full channel draining and the store answering a held query or a write
+/// step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, moved: bool) {
+    let mut wake = Wake::new(dev_millis(sys));
+    if moved {
+        wake.again();
+    }
+    let now_us = dev_micros(sys);
+    for ep in [&s.server, &s.upstream_ep] {
+        if ep.phase == BindPhase::Backoff {
+            let left_us = ep.backoff_until_micros.saturating_sub(now_us);
+            wake.within(left_us / 1000 + 1);
         }
     }
+    wake.arm(sys);
 }

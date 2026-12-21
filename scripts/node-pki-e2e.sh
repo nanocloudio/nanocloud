@@ -270,7 +270,7 @@ grep -q "^  - name: certificate_endpoint$" "$D/cli.yaml" || fail "the CLI carrie
 nc_build_workload "$ROOT" "$D/cli.yaml" "$D/cli-node.img" >/dev/null || fail "the CLI did not build"
 rc=0
 env -C "$STORE" FLUXOR_SEAL_KEY="$SEAL" FLUXOR_LOG=warn timeout 60 "$FLUXOR_RUNTIME" \
-  --image "$D/cli-node.img" -- get namespaces >"$D/cli.out" 2>"$D/cli.err" || rc=$?
+  --image "$D/cli-node.img" -- get namespaces --offline >"$D/cli.out" 2>"$D/cli.err" || rc=$?
 [ "$rc" = 0 ] || { tail -5 "$D/cli.err"; fail "nanocloud get namespaces exited $rc"; }
 grep -qx "kube-system" "$D/cli.out" || fail "the CLI read no namespaces: $(cat "$D/cli.out")"
 echo "   nanocloud get namespaces: $(tr '\n' ' ' <"$D/cli.out")"

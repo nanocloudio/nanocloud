@@ -34,7 +34,12 @@ modules:
     prefix: "/daemonsets.apps/"
     paths: "metadata.uid"
     join: "/ready-nodes/"
-    watch: "/ready-nodes/,/pods/"
+    # Whether the template places a Pod on each ready node (field 59): its
+    # nodeSelector, required node affinity and runtime, and the node's
+    # taints tolerated, by the scheduler's rules (sched.rs). A node's labels
+    # or taints changing wake it.
+    join_place: "/nodes/:spec.template.spec"
+    watch: "/ready-nodes/,/pods/,/nodes/"
   - name: ds_exists
     type: store_effect
     decision:
@@ -61,6 +66,8 @@ modules:
       from: ../../modules/app/_chronicle/daemonset.plan
       params: { pipeline: mk, param: plan }
     key_prefix: "/pods/"
+    # A Pod a node no longer takes is deleted as any is: its tomb left.
+    tomb: "/~tomb"
   - name: ds_pods
     type: store_scan
     prefix: "/pods/"

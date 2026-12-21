@@ -24,8 +24,8 @@ with consensus `durability_mode: 2` (relaxed) and `persist_meta: 0`.
 `--endpoint` names a port the workload listens on (its `endpoints:`): a
 workload's owner listens only where it is granted, and its image asks the
 node for exactly these.
-`module_search_paths` stays (the build resolves modules by it); the
-graph-level keys a workload has no place for (platform, scheduler,
+`module_search_paths` stays (the build resolves modules by it), and so do
+the graph's `params:` (its modules name them); the graph-level keys a workload has no place for (platform, scheduler,
 continuity) are dropped, and say so on stderr.
 """
 import os
@@ -133,6 +133,10 @@ def main():
     doc = {"target": g.get("target", "linux"), "tick_us": g.get("tick_us", 1000)}
     if "module_search_paths" in g:
         doc["module_search_paths"] = g["module_search_paths"]
+    # The graph's own params (`params:`, named `${param:<name>}` in its
+    # modules) stay with them: the workload's graph declares what it names.
+    if "params" in g:
+        doc["params"] = g["params"]
     doc.update({"modules": [], "wiring": [],
            "workloads": [dict(({"endpoints": endpoints} if endpoints else {}),
                               modules=work, wiring=wiring)]})

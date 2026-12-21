@@ -47,6 +47,10 @@
 //
 // The reply's content type and header lines become the response's meta.
 //
+// An exchange the chain took that ends before its last reply envelope (the
+// server's abort, a stall, the late 503) leaves its cid owed
+// (`HcDesk::next_gone`): the module releases what the chain holds for it.
+//
 // Refusals, as HTTP statuses: 503 when every slot is taken (or the store
 // could not hold the request), 413 for a body past `max_body` or an envelope
 // past one record, 500 when a body could not be staged.
@@ -255,6 +259,10 @@ pub struct HcSlot {
     /// The refusal is the late answer ([`HC_ANSWER_MS`]).
     pub late: bool,
     pub abort: u8,
+    /// The envelope reached the chain ([`HcDesk::envelope_sent`]): what the
+    /// chain holds for this cid is released when the exchange ends before
+    /// its last reply envelope.
+    pub chained: bool,
 
     // The response.
     pub credit: u32,
@@ -288,6 +296,7 @@ impl HcSlot {
         opened_ms: 0,
         late: false,
         abort: 0,
+        chained: false,
         credit: 0,
         head_set: false,
         head_sent: false,
@@ -487,6 +496,14 @@ pub struct HcDesk<const SLOTS: usize> {
     pub refused: u32,
     pub stray: u32,
     pub aborted: u32,
+    /// Cids of exchanges the chain had taken that ended before its last
+    /// reply envelope (an abort, a stall, the late 503), oldest first: as
+    /// many as there are slots. Past that the oldest is let go, and what the
+    /// chain holds for it ends at its own deadline.
+    pub gone: [u32; SLOTS],
+    pub gone_len: usize,
+    /// Of those, the ones let go when `SLOTS` were already owed.
+    pub gone_lost: u32,
 }
 
 impl<const SLOTS: usize> HcDesk<SLOTS> {
@@ -505,6 +522,8 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
         self.refused = 0;
         self.stray = 0;
         self.aborted = 0;
+        self.gone_len = 0;
+        self.gone_lost = 0;
     }
 
     /// The step's clock: every exchange the chain has not begun to answer
@@ -536,6 +555,25 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
         late
     }
 
+    /// When [`tick`](Self::tick) next has an exchange to answer late: the
+    /// earliest [`HC_ANSWER_MS`] past the head of one the chain has not
+    /// begun to answer, on the clock `tick` was last given. `None` while
+    /// none is waiting.
+    pub fn answer_due(&self) -> Option<u64> {
+        self.slots
+            .iter()
+            .filter(|s| matches!(s.st, HC_STAGE | HC_READY | HC_CHAIN) && !s.head_set)
+            .map(|s| {
+                let opened = if s.opened_ms == 0 {
+                    self.now_ms
+                } else {
+                    s.opened_ms
+                };
+                opened.saturating_add(HC_ANSWER_MS)
+            })
+            .min()
+    }
+
     /// Whether a request record can be taken now: a refusal to an exchange
     /// that finds no slot must have somewhere to wait.
     pub fn can_take(&self) -> bool {
@@ -555,11 +593,55 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
     }
 
     pub fn free<H: HcHeap>(&mut self, heap: &mut H, at: usize) {
+        let gone = self
+            .slots
+            .get(at)
+            .and_then(|s| (s.chained && !s.done).then_some(s.cid));
+        if let Some(cid) = gone {
+            self.note_gone(cid);
+        }
         if let Some(s) = self.slots.get_mut(at) {
             s.req.release(heap);
             s.stash.release(heap);
             *s = HcSlot::EMPTY;
         }
+    }
+
+    /// `cid` ended before the chain's last reply envelope: owed to the
+    /// module, which releases what the chain holds for it.
+    fn note_gone(&mut self, cid: u32) {
+        if self.gone_len == SLOTS {
+            self.gone_shift();
+            self.gone_lost = self.gone_lost.wrapping_add(1);
+        }
+        if let Some(g) = self.gone.get_mut(self.gone_len) {
+            *g = cid;
+            self.gone_len += 1;
+        }
+    }
+
+    /// The oldest cid owed by [`HcDesk::note_gone`], left owed until
+    /// [`HcDesk::gone_done`].
+    pub fn next_gone(&self) -> Option<u32> {
+        self.gone.get(..self.gone_len)?.first().copied()
+    }
+
+    /// The oldest owed cid is released.
+    pub fn gone_done(&mut self) {
+        if self.gone_len > 0 {
+            self.gone_shift();
+        }
+    }
+
+    /// The oldest owed cid dropped, the rest moved up one.
+    fn gone_shift(&mut self) {
+        for k in 1..self.gone_len {
+            let v = self.gone.get(k).copied().unwrap_or(0);
+            if let Some(d) = self.gone.get_mut(k - 1) {
+                *d = v;
+            }
+        }
+        self.gone_len = self.gone_len.saturating_sub(1);
     }
 
     pub fn refuse<H: HcHeap>(&mut self, heap: &mut H, at: usize, status: u16) {
@@ -880,6 +962,7 @@ impl<const SLOTS: usize> HcDesk<SLOTS> {
         if let Some(s) = self.slots.get_mut(at) {
             s.req.release(heap);
             s.st = HC_CHAIN;
+            s.chained = true;
         }
     }
 

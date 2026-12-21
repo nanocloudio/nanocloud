@@ -1,66 +1,113 @@
-// Deployment status as params: how many of its Pods there are, how many are
-// ready and available, and how many run its CURRENT template — what `kubectl
-// get deploy` prints, what `kubectl rollout status` and `kubectl wait
-// --for=condition=Available` wait on.
+// Deployment status as params: what `kubectl get deploy` prints and what
+// `kubectl rollout status` and `kubectl wait --for=condition=Available`
+// wait on, summed from the Deployment's ReplicaSets.
 //
-//   /deployments.apps/<ns>/<name> (and its ReplicaSet, and any Pod) ->
-//   GET its ReplicaSet (same name: deployment.plan projects one, and
-//   replicaset_status.plan counts it) -> COUNT the Pods it owns that run the
-//   Deployment's template (their pod-template-hash is the Deployment's) ->
-//   PATCH status {observedGeneration, replicas, updatedReplicas,
-//   readyReplicas, availableReplicas, unavailableReplicas, conditions
-//   Available and Progressing}
+// The source (store_scan `rollout`, _shared/rollout.rs) emits one record
+// per ReplicaSet with the set's sums on each; the record of the current
+// template's ReplicaSet (`new`, one per Deployment, emitted whether it
+// exists yet or not) is the Deployment's. From it:
 //
-// Available is upstream's default rule: at least replicas - floor(replicas /
-// 4) available (maxUnavailable 25%). The PATCH is put-if-changed.
+//   replicas             every ReplicaSet's Pods
+//   updatedReplicas      the new ReplicaSet's Pods
+//   readyReplicas        every ReplicaSet's ready Pods
+//   availableReplicas    every ReplicaSet's available Pods
+//   unavailableReplicas  replicas wanted less those available, at least 0
+//   observedGeneration   metadata.generation
+//   Available            True when at least replicas - floor(replicas / 4)
+//                        are available
+//   Progressing          Unknown DeploymentPaused while paused; True
+//                        NewReplicaSetAvailable once the new ReplicaSet has
+//                        every Pod, all available, and no old Pod is left;
+//                        False ProgressDeadlineExceeded when the rollout has
+//                        not moved for progressDeadlineSeconds; True
+//                        ReplicaSetUpdated otherwise
+//
+// and the annotation deployment.kubernetes.io/revision, the new
+// ReplicaSet's revision.
+//
+// Progress lives beside the Deployment, flat, at /deploy-progress/<ns>/<name>:
+//
+//   sig   the source's digest of the rollout's progress (the template, and
+//         the new and old ReplicaSets' replicas, available and Pods)
+//   at    the MOMENT (_shared/moment.rs) sig last changed
+//   dl    progressDeadlineSeconds, in ms
+//   done  1 while the rollout is complete or paused: no deadline runs
+//   x     1 once at + dl passed with sig unchanged and not done
+//
+// Chains (prefix dps_ and dpg_ in the graphs):
+//   status    the Deployment's record -> MERGE /deploy-progress/ when sig or
+//             done moved (x cleared, at the moment now) -> the Deployment's
+//             status and revision, merge-patched (a patch that changes
+//             nothing writes nothing)
+//   deadline  /deploy-progress/ (its deadline at + dl armed on the kernel
+//             timer, its Deployment watched) -> MERGE x=1 when the deadline
+//             has passed and the rollout is not done; DELETE when the
+//             Deployment is gone
 plan nanocloud.deploymentstatus {
 
   enum NOOP = 0;
-  enum GET = 1;
-  enum PATCH = 5;
-  enum COUNT = 12;
+  enum DELETE = 4;
+  enum MERGE = 6;
+  enum PATCH_MERGE = 13;
 
-  // carried by: ws.Count, ws.Counted
+  // What the status patch writes.
+  // carried by: ps.Prog, ps.Progd
   message Ctx {
     key: string = 30;     // "<ns>/<name>"
-    ns: string = 31;
-    ouid: string = 32;    // the ReplicaSet's uid: its Pods' owner
-    gen: int = 33;        // metadata.generation
-    all: int = 34;        // its active Pods
-    want: int = 35;       // the Deployment's spec.replicas
-    hash: string = 36;    // the Deployment's template digest
-    reps: int = 37;       // the ReplicaSet's status, read
-    ready: int = 38;
-    avail: int = 39;
-    name: string = 40;
+    rs: string = 31;      // the new ReplicaSet's name
+    gen: int = 32;
+    want: int = 33;
+    pods: int = 34;       // every ReplicaSet's Pods
+    upd: int = 35;        // the new ReplicaSet's Pods
+    ready: int = 36;
+    avail: int = 37;
+    rev: int = 38;
+    have: int = 39;       // 1: the new ReplicaSet exists, and has a revision
+    pst: string = 40;     // the Progressing condition: status, reason,
+    prs: string = 41;     // and its message, around `prn`
+    pm1: string = 42;
+    prn: string = 43;
+    pm2: string = 44;
   }
 
-  message ws.Count {
+  // ---- status ----
+  message ps.Src {
+    seq: int = 1;
+    key: string = 3;
+    rsname: string = 26;
+    gen: int = 50;        // metadata.generation
+    sig: string = 70;     // /deploy-progress/: sig, x, done
+    x: string = 71;
+    done: string = 72;
+    new: int = 170;
+    have: int = 171;
+    rev: int = 175;
+    want: int = 176;
+    paused: int = 180;
+    n_rep: int = 182;
+    n_av: int = 183;
+    o_av: int = 185;
+    o_pods: int = 186;
+    n_pods: int = 190;
+    ready: int = 191;
+    deadline: int = 192;
+    prog: string = 196;
+    moment: string = 62;  // `wall = 2`: the moment now, as a record keeps it
+  }
+  message ps.Prog {
     cid: int = 1;
     op: int = 2;
-    key: string = 3;      // "<ns>/", under /pods/
+    key: string = 3;
+    v1: string = 4;  v2: string = 5;  v3: string = 6;  v4: string = 7;
+    v5: string = 8;  v6: int = 9;     v7: string = 10;
     ctx: Ctx = 254;
   }
-  // A COUNT's answer: how many children its predicate kept.
-  message ws.Counted {
+  message ps.Progd {
     cid: int = 1;
     status: int = 2;
-    n: int = 45;
     ctx: Ctx = 254;
   }
-  // One Pod, as a COUNT's predicate reads it (the node's `paths`).
-  message ws.Pod {
-    owner: string = 40;   // metadata.ownerReferences.0.uid
-    del: string = 41;     // metadata.deletionTimestamp
-    phase: string = 42;   // status.phase
-    ready: string = 43;   // status.conditions[type=Ready].status
-    hash: string = 44;    // metadata.labels.pod-template-hash
-    ctx: Ctx = 254;
-  }
-  message ws.Keep {
-    k: int = 1;
-  }
-  message ws.Set {
+  message ps.Set {
     cid: int = 1;
     op: int = 2;
     key: string = 3;
@@ -68,104 +115,137 @@ plan nanocloud.deploymentstatus {
     v5: string = 8;  v6: int = 9;  v7: string = 10; v8: int = 11;
     v9: string = 12; v10: int = 13; v11: string = 14; v12: int = 15;
     v13: string = 16;
-    v14: string = 80; v15: string = 81; v16: string = 82; v17: string = 83;
-    path: string = 19;
+    v14: int = 80;   v15: string = 81; v16: string = 82; v17: string = 83;
+    v18: string = 84; v19: string = 85; v20: string = 86; v21: string = 87;
+    v22: string = 88; v23: string = 89; v24: string = 90;
   }
 
-  // ---- the Deployment ----
-  message ws.Dep {
+  // Complete: the new ReplicaSet has every Pod and every one available, and
+  // no old Pod is left. Done: complete, or paused.
+  decision progress(d: ps.Src) -> ps.Prog {
+    when d.new != 1 ->
+      ps.Prog { cid: d.seq, op: NOOP, key: "", ctx: Ctx { key: "" } };
+    when d.paused == 1 && (d.sig != d.prog || d.done != "1") ->
+      ps.Prog { cid: d.seq, op: MERGE, key: d.key,
+                v1: "sig=", v2: d.prog, v3: ";at=", v4: d.moment, v5: ";dl=", v6: d.deadline * 1000, v7: ";done=1;x=0",
+                ctx: Ctx { key: d.key, rs: d.rsname, gen: d.gen, want: d.want, pods: d.n_pods + d.o_pods, upd: d.n_pods,
+                           ready: d.ready, avail: d.n_av + d.o_av, rev: d.rev, have: d.have * math.least(1, d.rev),
+                           pst: "Unknown", prs: "DeploymentPaused", pm1: "Deployment is paused", prn: "", pm2: "" } };
+    when d.paused == 1 ->
+      ps.Prog { cid: d.seq, op: NOOP, key: "",
+                ctx: Ctx { key: d.key, rs: d.rsname, gen: d.gen, want: d.want, pods: d.n_pods + d.o_pods, upd: d.n_pods,
+                           ready: d.ready, avail: d.n_av + d.o_av, rev: d.rev, have: d.have * math.least(1, d.rev),
+                           pst: "Unknown", prs: "DeploymentPaused", pm1: "Deployment is paused", prn: "", pm2: "" } };
+    when d.n_pods == d.want && d.n_rep == d.want && d.n_av >= d.want && d.o_pods == 0
+         && (d.sig != d.prog || d.done != "1") ->
+      ps.Prog { cid: d.seq, op: MERGE, key: d.key,
+                v1: "sig=", v2: d.prog, v3: ";at=", v4: d.moment, v5: ";dl=", v6: d.deadline * 1000, v7: ";done=1;x=0",
+                ctx: Ctx { key: d.key, rs: d.rsname, gen: d.gen, want: d.want, pods: d.n_pods + d.o_pods, upd: d.n_pods,
+                           ready: d.ready, avail: d.n_av + d.o_av, rev: d.rev, have: d.have * math.least(1, d.rev),
+                           pst: "True", prs: "NewReplicaSetAvailable", pm1: "ReplicaSet \\\"", prn: d.rsname,
+                           pm2: "\\\" has successfully progressed." } };
+    when d.n_pods == d.want && d.n_rep == d.want && d.n_av >= d.want && d.o_pods == 0 ->
+      ps.Prog { cid: d.seq, op: NOOP, key: "",
+                ctx: Ctx { key: d.key, rs: d.rsname, gen: d.gen, want: d.want, pods: d.n_pods + d.o_pods, upd: d.n_pods,
+                           ready: d.ready, avail: d.n_av + d.o_av, rev: d.rev, have: d.have * math.least(1, d.rev),
+                           pst: "True", prs: "NewReplicaSetAvailable", pm1: "ReplicaSet \\\"", prn: d.rsname,
+                           pm2: "\\\" has successfully progressed." } };
+    // Moving (or newly not done): the deadline starts again from now.
+    when d.sig != d.prog || d.done != "0" ->
+      ps.Prog { cid: d.seq, op: MERGE, key: d.key,
+                v1: "sig=", v2: d.prog, v3: ";at=", v4: d.moment, v5: ";dl=", v6: d.deadline * 1000, v7: ";done=0;x=0",
+                ctx: Ctx { key: d.key, rs: d.rsname, gen: d.gen, want: d.want, pods: d.n_pods + d.o_pods, upd: d.n_pods,
+                           ready: d.ready, avail: d.n_av + d.o_av, rev: d.rev, have: d.have * math.least(1, d.rev),
+                           pst: "True", prs: "ReplicaSetUpdated", pm1: "ReplicaSet \\\"", prn: d.rsname,
+                           pm2: "\\\" is progressing." } };
+    when d.x == "1" ->
+      ps.Prog { cid: d.seq, op: NOOP, key: "",
+                ctx: Ctx { key: d.key, rs: d.rsname, gen: d.gen, want: d.want, pods: d.n_pods + d.o_pods, upd: d.n_pods,
+                           ready: d.ready, avail: d.n_av + d.o_av, rev: d.rev, have: d.have * math.least(1, d.rev),
+                           pst: "False", prs: "ProgressDeadlineExceeded", pm1: "ReplicaSet \\\"", prn: d.rsname,
+                           pm2: "\\\" has timed out progressing." } };
+    default ->
+      ps.Prog { cid: d.seq, op: NOOP, key: "",
+                ctx: Ctx { key: d.key, rs: d.rsname, gen: d.gen, want: d.want, pods: d.n_pods + d.o_pods, upd: d.n_pods,
+                           ready: d.ready, avail: d.n_av + d.o_av, rev: d.rev, have: d.have * math.least(1, d.rev),
+                           pst: "True", prs: "ReplicaSetUpdated", pm1: "ReplicaSet \\\"", prn: d.rsname,
+                           pm2: "\\\" is progressing." } };
+  }
+
+  // The status, and the revision once the new ReplicaSet has one.
+  decision status(c: ps.Progd) -> ps.Set {
+    when c.ctx.key == "" ->
+      ps.Set { cid: c.cid, op: NOOP, key: "" };
+    when c.ctx.have == 1 && c.ctx.avail >= c.ctx.want - c.ctx.want / 4 ->
+      ps.Set { cid: c.cid, op: PATCH_MERGE, key: c.ctx.key,
+               v1: "{\"metadata\":{\"annotations\":{\"deployment.kubernetes.io/revision\":\"", v2: c.ctx.rev,
+               v3: "\"}},\"status\":{\"observedGeneration\":", v4: c.ctx.gen,
+               v5: ",\"replicas\":", v6: c.ctx.pods, v7: ",\"updatedReplicas\":", v8: c.ctx.upd,
+               v9: ",\"readyReplicas\":", v10: c.ctx.ready, v11: ",\"availableReplicas\":", v12: c.ctx.avail,
+               v13: ",\"unavailableReplicas\":", v14: math.greatest(c.ctx.want - c.ctx.avail, 0),
+               v15: ",\"conditions\":[{\"type\":\"Available\",\"status\":\"True\",\"reason\":\"MinimumReplicasAvailable\",\"message\":\"Deployment has minimum availability.\"},{\"type\":\"Progressing\",\"status\":\"",
+               v16: c.ctx.pst, v17: "\",\"reason\":\"", v18: c.ctx.prs, v19: "\",\"message\":\"",
+               v20: c.ctx.pm1, v21: c.ctx.prn, v22: c.ctx.pm2, v23: "\"}]}}" };
+    when c.ctx.have == 1 ->
+      ps.Set { cid: c.cid, op: PATCH_MERGE, key: c.ctx.key,
+               v1: "{\"metadata\":{\"annotations\":{\"deployment.kubernetes.io/revision\":\"", v2: c.ctx.rev,
+               v3: "\"}},\"status\":{\"observedGeneration\":", v4: c.ctx.gen,
+               v5: ",\"replicas\":", v6: c.ctx.pods, v7: ",\"updatedReplicas\":", v8: c.ctx.upd,
+               v9: ",\"readyReplicas\":", v10: c.ctx.ready, v11: ",\"availableReplicas\":", v12: c.ctx.avail,
+               v13: ",\"unavailableReplicas\":", v14: math.greatest(c.ctx.want - c.ctx.avail, 0),
+               v15: ",\"conditions\":[{\"type\":\"Available\",\"status\":\"False\",\"reason\":\"MinimumReplicasUnavailable\",\"message\":\"Deployment does not have minimum availability.\"},{\"type\":\"Progressing\",\"status\":\"",
+               v16: c.ctx.pst, v17: "\",\"reason\":\"", v18: c.ctx.prs, v19: "\",\"message\":\"",
+               v20: c.ctx.pm1, v21: c.ctx.prn, v22: c.ctx.pm2, v23: "\"}]}}" };
+    when c.ctx.avail >= c.ctx.want - c.ctx.want / 4 ->
+      ps.Set { cid: c.cid, op: PATCH_MERGE, key: c.ctx.key,
+               v1: "{\"status\":{\"observedGeneration\":", v4: c.ctx.gen,
+               v5: ",\"replicas\":", v6: c.ctx.pods, v7: ",\"updatedReplicas\":", v8: c.ctx.upd,
+               v9: ",\"readyReplicas\":", v10: c.ctx.ready, v11: ",\"availableReplicas\":", v12: c.ctx.avail,
+               v13: ",\"unavailableReplicas\":", v14: math.greatest(c.ctx.want - c.ctx.avail, 0),
+               v15: ",\"conditions\":[{\"type\":\"Available\",\"status\":\"True\",\"reason\":\"MinimumReplicasAvailable\",\"message\":\"Deployment has minimum availability.\"},{\"type\":\"Progressing\",\"status\":\"",
+               v16: c.ctx.pst, v17: "\",\"reason\":\"", v18: c.ctx.prs, v19: "\",\"message\":\"",
+               v20: c.ctx.pm1, v21: c.ctx.prn, v22: c.ctx.pm2, v23: "\"}]}}" };
+    default ->
+      ps.Set { cid: c.cid, op: PATCH_MERGE, key: c.ctx.key,
+               v1: "{\"status\":{\"observedGeneration\":", v4: c.ctx.gen,
+               v5: ",\"replicas\":", v6: c.ctx.pods, v7: ",\"updatedReplicas\":", v8: c.ctx.upd,
+               v9: ",\"readyReplicas\":", v10: c.ctx.ready, v11: ",\"availableReplicas\":", v12: c.ctx.avail,
+               v13: ",\"unavailableReplicas\":", v14: math.greatest(c.ctx.want - c.ctx.avail, 0),
+               v15: ",\"conditions\":[{\"type\":\"Available\",\"status\":\"False\",\"reason\":\"MinimumReplicasUnavailable\",\"message\":\"Deployment does not have minimum availability.\"},{\"type\":\"Progressing\",\"status\":\"",
+               v16: c.ctx.pst, v17: "\",\"reason\":\"", v18: c.ctx.prs, v19: "\",\"message\":\"",
+               v20: c.ctx.pm1, v21: c.ctx.prn, v22: c.ctx.pm2, v23: "\"}]}}" };
+  }
+
+  // ---- deadline ----
+  message pg.Src {
     seq: int = 1;
-    key: string = 3;      // "<ns>/<name>" — its ReplicaSet's too
-    want: int = 50;       // spec.replicas
-    gen: int = 51;        // metadata.generation
-    hash: string = 27;    // FNV-1a of spec.template (`hash`), as deployment.plan labels it
-    ns: string = 28;
-    name: string = 29;
+    key: string = 3;      // "<ns>/<name>"
+    done: string = 4;
+    x: string = 5;
+    due: int = 50;        // at + dl, as this boot's monotonic ms
+    now: int = 58;
+    uid: string = 70;     // the Deployment's metadata.uid: empty when gone
   }
-  // dps_rs's answer: the ReplicaSet's uid and status.
-  message ws.RsGot {
-    cid: int = 1;
-    status: int = 2;
-    uid: string = 40;
-    reps: int = 50;
-    ready: int = 51;
-    avail: int = 52;
-    ctx: Ctx = 254;
-  }
-  message ws.Get {
+  message pg.Mark {
     cid: int = 1;
     op: int = 2;
     key: string = 3;
-    ctx: Ctx = 254;
+    v1: string = 4;
   }
-  decision dp_read(d: ws.Dep) -> ws.Get {
-    when d.ns != "" ->
-      ws.Get { cid: d.seq, op: GET, key: d.key,
-               ctx: Ctx { key: d.key, ns: d.ns, gen: d.gen, want: d.want, hash: d.hash, name: d.name } };
+  decision deadline(r: pg.Src) -> pg.Mark {
+    when r.uid == "" ->
+      pg.Mark { cid: r.seq, op: DELETE, key: r.key };
+    when r.done != "1" && r.x != "1" && r.due > 0 && r.now >= r.due ->
+      pg.Mark { cid: r.seq, op: MERGE, key: r.key, v1: "x=1" };
     default ->
-      ws.Get { cid: d.seq, op: NOOP, key: "", ctx: Ctx { key: "", ns: "", gen: 0, want: 0, hash: "", name: "" } };
-  }
-  // No ReplicaSet yet: nothing of it is counted, and the status says so.
-  decision dp_count(g: ws.RsGot) -> ws.Count {
-    when g.status == 200 && g.uid != "" ->
-      ws.Count { cid: g.cid, op: COUNT, key: g.ctx.ns + "/",
-                 ctx: Ctx { key: g.ctx.key, ns: g.ctx.ns, ouid: g.uid, gen: g.ctx.gen, want: g.ctx.want,
-                            hash: g.ctx.hash, name: g.ctx.name, reps: g.reps, ready: g.ready, avail: g.avail } };
-    default ->
-      ws.Count { cid: g.cid, op: NOOP, key: "",
-                 ctx: Ctx { key: g.ctx.key, ns: g.ctx.ns, ouid: "", gen: g.ctx.gen, want: g.ctx.want,
-                            hash: g.ctx.hash, name: g.ctx.name, reps: 0, ready: 0, avail: 0 } };
-  }
-  // Updated: the ReplicaSet's active Pods that run the Deployment's template.
-  decision dp_updated(p: ws.Pod) -> ws.Keep {
-    when p.owner == p.ctx.ouid && p.ctx.ouid != "" && p.del == "" && p.phase != "Succeeded" && p.phase != "Failed" && p.hash == p.ctx.hash ->
-      ws.Keep { k: 1 };
-    default -> ws.Keep { };
-  }
-  // The status. `upd` is the count, 0 when there was no ReplicaSet to count.
-  decision dp_status(c: ws.Counted) -> ws.Set {
-    when c.ctx.key == "" ->
-      ws.Set { cid: c.cid, op: NOOP, key: "" };
-    when (c.status == 200 && has(c.n) && c.ctx.avail >= c.ctx.want - c.ctx.want / 4)
-         && (c.n == c.ctx.want && c.ctx.reps == c.n && c.ctx.avail == c.n) ->
-      ws.Set { cid: c.cid, op: PATCH, key: c.ctx.key, path: "status",
-               v1: "{\"observedGeneration\":", v2: c.ctx.gen, v3: ",\"replicas\":", v4: c.ctx.reps,
-               v5: ",\"updatedReplicas\":", v6: c.n, v7: ",\"readyReplicas\":", v8: c.ctx.ready,
-               v9: ",\"availableReplicas\":", v10: c.ctx.avail, v11: ",\"unavailableReplicas\":",
-               v12: math.greatest(c.ctx.want - c.ctx.avail, 0),
-               v13: ",\"conditions\":[{\"type\":\"Available\",\"status\":\"True\",\"reason\":\"MinimumReplicasAvailable\",\"message\":\"Deployment has minimum availability.\"},{\"type\":\"Progressing\",\"status\":\"True\",\"reason\":\"NewReplicaSetAvailable\",\"message\":\"ReplicaSet \\\"",
-               v14: c.ctx.name, v15: "\\\" has successfully progressed.\"}]}" };
-    when c.status == 200 && has(c.n) && c.ctx.avail >= c.ctx.want - c.ctx.want / 4 ->
-      ws.Set { cid: c.cid, op: PATCH, key: c.ctx.key, path: "status",
-               v1: "{\"observedGeneration\":", v2: c.ctx.gen, v3: ",\"replicas\":", v4: c.ctx.reps,
-               v5: ",\"updatedReplicas\":", v6: c.n, v7: ",\"readyReplicas\":", v8: c.ctx.ready,
-               v9: ",\"availableReplicas\":", v10: c.ctx.avail, v11: ",\"unavailableReplicas\":",
-               v12: math.greatest(c.ctx.want - c.ctx.avail, 0),
-               v13: ",\"conditions\":[{\"type\":\"Available\",\"status\":\"True\",\"reason\":\"MinimumReplicasAvailable\",\"message\":\"Deployment has minimum availability.\"},{\"type\":\"Progressing\",\"status\":\"True\",\"reason\":\"ReplicaSetUpdated\",\"message\":\"ReplicaSet \\\"",
-               v14: c.ctx.name, v15: "\\\" is progressing.\"}]}" };
-    when c.status == 200 && has(c.n) ->
-      ws.Set { cid: c.cid, op: PATCH, key: c.ctx.key, path: "status",
-               v1: "{\"observedGeneration\":", v2: c.ctx.gen, v3: ",\"replicas\":", v4: c.ctx.reps,
-               v5: ",\"updatedReplicas\":", v6: c.n, v7: ",\"readyReplicas\":", v8: c.ctx.ready,
-               v9: ",\"availableReplicas\":", v10: c.ctx.avail, v11: ",\"unavailableReplicas\":",
-               v12: math.greatest(c.ctx.want - c.ctx.avail, 0),
-               v13: ",\"conditions\":[{\"type\":\"Available\",\"status\":\"False\",\"reason\":\"MinimumReplicasUnavailable\",\"message\":\"Deployment does not have minimum availability.\"},{\"type\":\"Progressing\",\"status\":\"True\",\"reason\":\"ReplicaSetUpdated\",\"message\":\"ReplicaSet \\\"",
-               v14: c.ctx.name, v15: "\\\" is progressing.\"}]}" };
-    default ->
-      ws.Set { cid: c.cid, op: PATCH, key: c.ctx.key, path: "status",
-               v1: "{\"observedGeneration\":", v2: c.ctx.gen, v3: ",\"replicas\":0,\"updatedReplicas\":0,\"readyReplicas\":0,\"availableReplicas\":0,\"unavailableReplicas\":",
-               v4: c.ctx.want,
-               v5: ",\"conditions\":[{\"type\":\"Available\",\"status\":\"False\",\"reason\":\"MinimumReplicasUnavailable\",\"message\":\"Deployment does not have minimum availability.\"},{\"type\":\"Progressing\",\"status\":\"True\",\"reason\":\"NewReplicaSetCreated\",\"message\":\"Created new replica set \\\"",
-               v14: c.ctx.name, v15: "\\\"\"}]}" };
+      pg.Mark { cid: r.seq, op: NOOP, key: "" };
   }
 
-  pipeline dp_p(d: ws.Dep) -> ws.Get { call x = dp_read(d); return x; }
-  pipeline dp_cnt_p(g: ws.RsGot) -> ws.Count { call x = dp_count(g); return x; }
-  pipeline dp_upd_p(p: ws.Pod) -> ws.Keep { call x = dp_updated(p); return x; }
-  pipeline dp_st_p(c: ws.Counted) -> ws.Set { call x = dp_status(c); return x; }
-  entry dp_p = dp_p;
-  entry dp_cnt_p = dp_cnt_p;
-  entry dp_upd_p = dp_upd_p;
-  entry dp_st_p = dp_st_p;
+  pipeline prog_p(d: ps.Src) -> ps.Prog { call x = progress(d); return x; }
+  pipeline st_p(c: ps.Progd) -> ps.Set { call x = status(c); return x; }
+  pipeline dl_p(r: pg.Src) -> pg.Mark { call x = deadline(r); return x; }
+  entry prog_p = prog_p;
+  entry st_p = st_p;
+  entry dl_p = dl_p;
   provenance revision "deployment-status" toolchain "chronicle-authoring";
 }

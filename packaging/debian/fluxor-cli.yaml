@@ -1,12 +1,13 @@
-# The nanocloud CLI as a fluxor cli-applet: one PIC module
-# (nanocloud_cli) dispatches the nanocloud subcommands (its manifest lists them) over the cli host
+# The nanocloud applet as a fluxor cli-applet: one PIC module
+# (nanocloud_cli) dispatches the nanocloud verbs (its manifest lists them) over the cli host
 # surface. Install + run: `fluxor exec nanocloud -- <cmd>` (busybox: `nanocloud <cmd>`).
 #
-# The applet reads and writes the control-plane store directly: it runs as
-# this node's replica of the store (packaging/debian/fluxor-replica.yaml),
-# in the store's state directory, never while the node's service runs (one
-# process holds a replica at a time). Its writes are the group's, decided
-# through the log like the service's. A template: the package composes it
+# This graph is the applet `--offline`: it reads and writes the
+# control-plane store directly, as this node's replica of the store
+# (packaging/debian/fluxor-replica.yaml), in the store's state directory,
+# never while the node's service runs (one process holds a replica at a
+# time). Its writes are the group's, decided through the log like the
+# service's. A verb run without `--offline` is refused here. A template: the package composes it
 # into its role graphs (cli.*, nanocloud-compose.sh), and postinst writes
 # this node's values in (nanocloud-graph.sh) before installing the applet.
 target: linux
@@ -50,4 +51,7 @@ wiring:
     to: cli_out.bytes_in
   - from: nanocloud_cli.exit
     to: cli_out.exit_in
+  # The store's consensus state: the members `diagnostics` reports.
+  - from: consensus.partition_state
+    to: nanocloud_cli.members
 __REPLICA_WIRING__

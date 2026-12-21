@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
-# Live E2E for Deployment rollout (rolling update) over the fluxor-native store.
-# the Deployment chain stamps a pod-template-hash (a digest of spec.template) on
-# the ReplicaSet; the rs_ chain stamps it on each Pod. When the template
-# changes (image nginx → httpd) the hash changes, so running Pods become stale
-# and are rolled — deleted (bounded per pass = a gradual rolling update) and
-# recreated from the new template. Proven on real binaries in ONE process.
+# Live E2E for a Deployment rollout over the fluxor-native store, and the
+# `nanocloud` applet's `rollout status` and `rollout undo`.
+#
+# A Deployment has one ReplicaSet per pod template, `<deployment>-<hash>`
+# (the hash a digest of spec.template), whose Pods are `<rs>-<i>`. When the
+# template changes (image nginx -> httpd) a second ReplicaSet is created
+# for it and scaled up as the first is scaled down, by RollingUpdate's
+# bounds. No node runs these Pods, so none becomes available: the
+# Deployment allows maxUnavailable 100%, and the rollout completes on
+# replicas alone. `rollout undo` writes the previous ReplicaSet's template
+# back into the Deployment, and the controller scales THAT ReplicaSet back
+# up (renumbered the newest revision) rather than making another.
+# Proven on real binaries in ONE process.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -74,56 +81,90 @@ nc_render_graph "$D" "$D/workload-template.yaml" "$D/workload.yaml" || fail "the
 nc_vault_graph "$D/workload.yaml" "$D" "$D/workload.yaml" || fail "the workload graph's vault did not compose"
 nc_build_workload "$ROOT" "$D/workload.yaml" "$D/node.img"
 
-echo "== 2. rollout v1: Deployment web (replicas=2, image=nginx) =="
-store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
-run
-RS="$(store_last /replicasets.apps/default/web)"
-case "$RS" in *'"pod-template-hash"'*) : ;; *) fail "RS has no pod-template-hash: got '$RS'";; esac
-H1="$(printf '%s' "$RS" | sed -n 's/.*"pod-template-hash":"\([0-9a-f]*\)".*/\1/p')"
-for i in 0 1; do
-  v="$(store_last /pods/default/web-$i)"
-  case "$v" in *nginx*"$H1"*|*"$H1"*nginx*) : ;; *) fail "v1 pod web-$i not nginx+hash: got '$v'";; esac
-done
-echo "   v1 pods: image=nginx, pod-template-hash=$H1"
+hash_of() { python3 -B "$ROOT/scripts/support/tplhash.py" "$1"; }
+field() { python3 -c 'import json,sys
+d=json.loads(sys.argv[1] or "{}")
+for k in sys.argv[2].split("."):
+    d=d.get(k, {}) if isinstance(d, dict) else {}
+print(d if d != {} else "")' "$1" "$2"; }
+V1='{"metadata":{"name":"web"},"spec":{"replicas":2,"strategy":{"rollingUpdate":{"maxUnavailable":"100%"}},"selector":{"matchLabels":{"app":"web"}},"template":{"metadata":{"labels":{"app":"web"}},"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
+V2="${V1/nginx/httpd}"
+H1="$(hash_of "$V1")"; H2="$(hash_of "$V2")"
+[ "$H1" != "$H2" ] || fail "the two templates hash alike"
 
-echo "== 3. rollout v2: change the image (nginx -> httpd) =="
-store_put "/deployments.apps/default/web" '{"metadata":{"name":"web"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","image":"httpd"}]}}}}'
+echo "== 2. rollout v1: Deployment web (replicas=2, image=nginx) -> web-$H1 =="
+store_put "/deployments.apps/default/web" "$V1"
 run
-RS2="$(store_last /replicasets.apps/default/web)"
-H2="$(printf '%s' "$RS2" | sed -n 's/.*"pod-template-hash":"\([0-9a-f]*\)".*/\1/p')"
-[ -n "$H2" ] && [ "$H2" != "$H1" ] || fail "pod-template-hash did not change on the template edit ($H1 -> $H2)"
+RS1="$(store_last "/replicasets.apps/default/web-$H1")"
+[ "$(field "$RS1" spec.replicas)" = 2 ] || fail "web-$H1 not at 2 replicas: '$RS1'"
+case "$RS1" in *'"deployment.kubernetes.io/revision":"1"'*) ;; *) fail "web-$H1 is not revision 1: '$RS1'" ;; esac
 for i in 0 1; do
-  v="$(store_last /pods/default/web-$i)"
-  case "$v" in *httpd*) : ;; *) fail "v2 pod web-$i not rolled to httpd: got '$v'";; esac
-  case "$v" in *"$H2"*) : ;; *) fail "v2 pod web-$i not stamped with the new hash: got '$v'";; esac
+  v="$(store_last "/pods/default/web-$H1-$i")"
+  case "$v" in *nginx*"$H1"*|*"$H1"*nginx*) : ;; *) fail "v1 pod web-$H1-$i not nginx+hash: got '$v'";; esac
 done
-echo "   v2 pods rolled: image=httpd, pod-template-hash=$H2 (was $H1)"
+echo "   web-$H1 at revision 1; pods web-$H1-0,1: image=nginx"
 
-echo "== 4. rollout undo: the previous (nginx) revision was archived =="
-PREV="$(store_last /controllerrevisions.apps/default/web/previous)"
-case "$PREV" in *nginx*) : ;; *) fail "no archived previous revision: '$PREV'" ;; esac
-echo "   archived previous revision (nginx) at /controllerrevisions.apps/default/web/previous"
+echo "== 3. rollout v2: change the image (nginx -> httpd) -> web-$H2 scaled up, web-$H1 down =="
+store_put "/deployments.apps/default/web" "$V2"
+run
+RS1="$(store_last "/replicasets.apps/default/web-$H1")"
+RS2="$(store_last "/replicasets.apps/default/web-$H2")"
+[ "$(field "$RS2" spec.replicas)" = 2 ] || fail "web-$H2 not scaled to 2: '$RS2'"
+[ "$(field "$RS1" spec.replicas)" = 0 ] || fail "web-$H1 not scaled to 0: '$RS1'"
+case "$RS2" in *'"deployment.kubernetes.io/revision":"2"'*) ;; *) fail "web-$H2 is not revision 2: '$RS2'" ;; esac
+case "$RS2" in *'"image":"httpd"'*) ;; *) fail "web-$H2 does not hold the new template: '$RS2'" ;; esac
+for i in 0 1; do
+  v="$(store_last "/pods/default/web-$H2-$i")"
+  case "$v" in *httpd*) : ;; *) fail "v2 pod web-$H2-$i not httpd: got '$v'";; esac
+  [ -z "$(store_last "/pods/default/web-$H1-$i")" ] || fail "old pod web-$H1-$i is still there"
+done
+EV="$(store_last /events/default/web.ScalingReplicaSet.0)"
+case "$EV" in *'Scaled '*' replica set web-'*) echo "   event: $(field "$EV" message)" ;; *) fail "no ScalingReplicaSet event: '$EV'" ;; esac
+echo "   web-$H2 (revision 2, httpd) at 2; web-$H1 kept at 0 for undo"
 
 # The CLI verbs run under the cli graph.
 nc_cli_graph "$D" "$D/cli.yaml" || fail "the CLI did not render"
 nc_build_workload "$ROOT" "$D/cli.yaml" "$D/cli-node.img"
-cli() { env -C "$D" "$FLUXOR_RUNTIME" --image "$D/cli-node.img" -- "$@" </dev/null 2>/dev/null; }
+cli() { local v="$1"; shift; env -C "$D" "$FLUXOR_RUNTIME" --image "$D/cli-node.img" -- "$v" --offline "$@" </dev/null 2>/dev/null; }
 
-echo "== 5. nanocloud rollout status default/web =="
+echo "== 4. nanocloud rollout status default/web =="
 ST="$(cli rollout status default/web)"
-case "$ST" in *"$H2"*) echo "   $ST" ;; *) fail "rollout status wrong: '$ST'" ;; esac
+[ "$ST" = "deployment web: 2/2 pods at revision $H2
+status: complete" ] || fail "rollout status wrong: '$ST'"
+printf '%s\n' "$ST" | sed 's/^/   /'
 
-echo "== 6. nanocloud rollout undo default/web → restores the nginx template =="
+echo "== 5. nanocloud rollout undo default/web -> the nginx template, written back =="
 cli rollout undo default/web | sed 's/^/   /'
 DEP="$(store_last /deployments.apps/default/web)"
-case "$DEP" in *nginx*) : ;; *) fail "undo did not restore the nginx spec: '$DEP'" ;; esac
+[ "$(hash_of "$DEP")" = "$H1" ] || fail "undo did not restore web-$H1's template: '$DEP'"
+ST="$(cli rollout status default/web)"
+case "$ST" in *"0/2 pods at revision $H1"*"status: progressing") printf '%s\n' "$ST" | sed 's/^/   /' ;; *) fail "rollout status after undo: '$ST'" ;; esac
 
-echo "== 7. re-run: the Pods roll BACK to nginx =="
+echo "== 6. re-run: web-$H1 is scaled back up as the newest revision, no third ReplicaSet =="
 run
+RS1="$(store_last "/replicasets.apps/default/web-$H1")"
+RS2="$(store_last "/replicasets.apps/default/web-$H2")"
+[ "$(field "$RS1" spec.replicas)" = 2 ] || fail "web-$H1 not scaled back up: '$RS1'"
+[ "$(field "$RS2" spec.replicas)" = 0 ] || fail "web-$H2 not scaled down: '$RS2'"
+case "$RS1" in *'"deployment.kubernetes.io/revision":"3"'*) ;; *) fail "web-$H1 was not renumbered revision 3: '$RS1'" ;; esac
 for i in 0 1; do
-  v="$(store_last /pods/default/web-$i)"
-  case "$v" in *nginx*) : ;; *) fail "post-undo pod web-$i not rolled back to nginx: got '$v'";; esac
+  v="$(store_last "/pods/default/web-$H1-$i")"
+  case "$v" in *nginx*) : ;; *) fail "post-undo pod web-$H1-$i not nginx: got '$v'";; esac
 done
-echo "   pods rolled back to nginx (image=$(store_last /pods/default/web-0 | sed -n 's/.*"image":"\([^"]*\)".*/\1/p'))"
+ST="$(cli rollout status default/web)"
+[ "$ST" = "deployment web: 2/2 pods at revision $H1
+status: complete" ] || fail "rollout status after the undo's rollout: '$ST'"
+echo "   web-$H1 revision 3 at 2 (nginx), web-$H2 at 0"
 
-echo "== E2E green: Deployment rolling update + rollout status + undo (rollback) =="
+echo "== 7. undo again: back to revision 2 (httpd) =="
+cli rollout undo default/web | sed 's/^/   /'
+[ "$(hash_of "$(store_last /deployments.apps/default/web)")" = "$H2" ] || fail "the second undo did not restore web-$H2's template"
+
+echo "== 8. a Deployment with one template has nothing to undo =="
+store_put "/deployments.apps/default/one" "${V1/\"name\":\"web\"/\"name\":\"one\"}"
+run
+OUT="$(cli rollout undo default/one || true)"
+[ "$OUT" = "error: no previous revision to roll back to" ] || fail "undo of a one-template Deployment: '$OUT'"
+echo "   $OUT"
+
+echo "== E2E green: one ReplicaSet per template, RollingUpdate, rollout status + undo (by revision) =="

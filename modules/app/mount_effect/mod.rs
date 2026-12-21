@@ -11,6 +11,11 @@ use abi::SyscallTable;
 use fluxor_abi as abi;
 
 use fluxor_rt::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
@@ -57,6 +62,12 @@ struct State {
 
     answered: u32,
     dropped: u32,
+    /// Whether this step moved a record in or out: what is left goes in the
+    /// next pass, since bytes left unread do not step the module again.
+    moved: bool,
+    /// The answer a write was refused with for good (a record its channel
+    /// can never carry); 0 when none was. The step fails with it.
+    write_refused: i32,
 }
 
 mod params_def {
@@ -162,6 +173,8 @@ pub unsafe extern "C" fn module_new(
     s.syscalls = syscalls as *const SyscallTable;
     s.request_in = in_chan;
     s.response_out = out_chan;
+    s.moved = false;
+    s.write_refused = 0;
     params_def::set_defaults(s);
     params_def::parse_tlv(s, params, params_len);
     0
@@ -179,33 +192,69 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
-        if s.reply_len != 0 {
-            flush_reply(s, sys);
-            return StepReturn::Continue;
+        s.moved = false;
+        step_body(s, sys);
+        if s.write_refused != 0 {
+            return StepReturn::error(s.write_refused);
         }
-        match s.stage {
-            ST_IDLE => {}
-            ST_MOUNT => {
-                mount(s, sys);
-                return StepReturn::Continue;
-            }
-            ST_UMOUNT => {
-                umount(s, sys);
-                return StepReturn::Continue;
-            }
-            ST_MKFS => {
-                mkfs(s, sys);
-                return StepReturn::Continue;
-            }
-            ST_FSCK => {
-                fsck(s, sys);
-                return StepReturn::Continue;
-            }
-            _ => s.stage = ST_IDLE,
+        // A stage the provider answered `RETRY` on is stepped when the
+        // provider finishes; a request arriving and a full output draining
+        // step the module by themselves.
+        let mut wake = Wake::new(dev_millis(sys));
+        if s.moved {
+            wake.again();
         }
-        admit(s, sys);
+        wake.arm(sys);
         StepReturn::Continue
     }
+}
+
+unsafe fn step_body(s: &mut State, sys: &SyscallTable) {
+    if s.reply_len != 0 {
+        flush_reply(s, sys);
+        return;
+    }
+    match s.stage {
+        ST_IDLE => {}
+        ST_MOUNT => {
+            mount(s, sys);
+            return;
+        }
+        ST_UMOUNT => {
+            umount(s, sys);
+            return;
+        }
+        ST_MKFS => {
+            mkfs(s, sys);
+            return;
+        }
+        ST_FSCK => {
+            fsck(s, sys);
+            return;
+        }
+        _ => s.stage = ST_IDLE,
+    }
+    admit(s, sys);
+}
+
+/// Write one record to `chan`: true when it went out. A record the channel
+/// can never carry is recorded in `write_refused`, which fails the step.
+unsafe fn put_record(
+    s: &mut State,
+    sys: &SyscallTable,
+    chan: i32,
+    rec: *const u8,
+    len: usize,
+) -> bool {
+    let rc = (sys.channel_write)(chan, rec, len);
+    if rc > 0 {
+        s.moved = true;
+        return true;
+    }
+    if rc < 0 && rc != abi::kernel_abi::answer::RETRY && s.write_refused == 0 {
+        s.write_refused = rc;
+    }
+    false
 }
 
 unsafe fn admit(s: &mut State, sys: &SyscallTable) {
@@ -213,6 +262,7 @@ unsafe fn admit(s: &mut State, sys: &SyscallTable) {
         return;
     };
     s.held_len = len as u16;
+    s.moved = true;
     let rec = core::slice::from_raw_parts(s.held.as_ptr(), len);
     s.mkfs = -1;
     s.fsck = -1;
@@ -460,7 +510,7 @@ unsafe fn answer(s: &mut State, sys: &SyscallTable, privileged: i64, code: i64, 
 
 unsafe fn flush_reply(s: &mut State, sys: &SyscallTable) {
     let n = s.reply_len as usize;
-    if (sys.channel_write)(s.response_out, s.reply.as_ptr(), n) > 0 {
+    if put_record(s, sys, s.response_out, s.reply.as_ptr(), n) {
         s.reply_len = 0;
         s.answered = s.answered.wrapping_add(1);
     }

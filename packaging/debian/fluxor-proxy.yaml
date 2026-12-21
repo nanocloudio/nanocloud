@@ -74,12 +74,12 @@ modules:
     key_prefix: "/np-rows/proxy/"
   # hostPort: each container's ports that name one, as a row for the node
   # its Pod runs on (pruned with the Pod).
-  - name: hp_src
+  - name: hpt_src
     type: store_source
     prefix: "/pods/"
     expand: "spec.containers[]"
     paths: "status.podIP,spec.nodeName,spec.containers.#.ports[].hostPort,spec.containers.#.ports[].containerPort,spec.containers.#.ports[].protocol,spec.containers.#.ports[].hostIP"
-  - name: hp_rows
+  - name: hpt_rows
     type: store_effect
     decision:
       build: "@plan_compiler"
@@ -90,7 +90,7 @@ modules:
       from: ../../modules/app/_chronicle/proxy.plan
       params: { pipeline: px_hostport, param: plan }
     key_prefix: "/np-rows/hostport/"
-  - name: hp_rowsrc
+  - name: hpt_rowsrc
     type: store_source
     rev: 1
     prefix: "/np-rows/hostport/"
@@ -98,7 +98,7 @@ modules:
     paths: "backend"
     related: "/pods/^1!json:status.podIP"
     watch: "/pods/"
-  - name: hp_prune
+  - name: hpt_prune
     type: store_effect
     decision:
       build: "@plan_compiler"
@@ -131,7 +131,7 @@ wiring:
     to: px_rows.request_in
   - from: px_rowsrc.record_out
     to: px_prune.request_in
-  - from: hp_src.record_out
-    to: hp_rows.request_in
-  - from: hp_rowsrc.record_out
-    to: hp_prune.request_in
+  - from: hpt_src.record_out
+    to: hpt_rows.request_in
+  - from: hpt_rowsrc.record_out
+    to: hpt_prune.request_in

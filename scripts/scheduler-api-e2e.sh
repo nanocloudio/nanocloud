@@ -16,6 +16,11 @@
 #      tolerationSeconds=4 is evicted after 4 s
 #   8. a bound Pod past 4 KiB counts toward its node's load: a second Pod
 #      that fits only without it stays Pending
+#   9. a node with no container runtime (kubernetes.io/os=fluxor, bare metal)
+#      takes a graph-backed Pod (runtimeClassName fluxor) and no other
+#  10. a node that does not say it makes volumes (no nanocloud.io/volumes)
+#      takes no Pod that needs one: a graph-backed Pod mounting an emptyDir
+#      is Unschedulable there with why; one mounting nothing is bound
 #
 # Nodes are registered through the API as their leases would write them;
 # nothing runs the Pods (nothing here needs them to).
@@ -51,9 +56,9 @@ clear_pods() {
 
 echo "== 0. the control plane, joined; two nodes with capacity =="
 kplane_up
-kplane_node node-a '{"kubernetes.io/hostname":"node-a","zone":"z1","disk":"ssd"}' \
+kplane_node node-a '{"nanocloud.io/volumes":"true","kubernetes.io/hostname":"node-a","zone":"z1","disk":"ssd"}' \
   '"capacity":{"cpu":"2","memory":"4Gi","pods":"110"},"allocatable":{"cpu":"2","memory":"4Gi","pods":"110"}'
-kplane_node node-b '{"kubernetes.io/hostname":"node-b","zone":"z2","disk":"hdd"}' \
+kplane_node node-b '{"nanocloud.io/volumes":"true","kubernetes.io/hostname":"node-b","zone":"z2","disk":"hdd"}' \
   '"capacity":{"cpu":"1","memory":"2Gi","pods":"110"},"allocatable":{"cpu":"1","memory":"2Gi","pods":"110"}'
 [ "$(k get node node-a -o jsonpath='{.status.allocatable.cpu}/{.status.capacity.memory}')" = "2/4Gi" ] \
   || fail "node-a does not report its allocatable/capacity: $(k get node node-a -o jsonpath='{.status}')"
@@ -178,5 +183,50 @@ k get pod thin -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].messa
 k delete pod fat >/dev/null
 kplane_until 30 "thin bound once fat is gone" bound thin
 echo "   fat ($(wc -c <"$D/fat.json") bytes, 1500m) on node-a; thin (1000m) Pending, Insufficient cpu; bound once fat went"
+
+echo "== 9. a node with no container runtime takes graph-backed Pods only =="
+clear_pods
+# A bare-metal node reports kubernetes.io/os=fluxor: it runs graph-backed
+# Pods and no containers.
+kplane_node metal-a '{"kubernetes.io/hostname":"metal-a","kubernetes.io/os":"fluxor"}' \
+  '"capacity":{"cpu":"4","memory":"8Gi","pods":"110"},"allocatable":{"cpu":"4","memory":"8Gi","pods":"110"}'
+kplane_until 30 "metal-a ready" sh -c "kubectl --kubeconfig $KC get node metal-a --no-headers | grep -q ' Ready'"
+pod ctr ',"nodeSelector":{"kubernetes.io/hostname":"metal-a"}'
+kplane_until 30 "ctr Unschedulable" sh -c "[ \"\$(kubectl --kubeconfig $KC get pod ctr -o jsonpath='{.status.conditions[?(@.type==\"PodScheduled\")].reason}')\" = Unschedulable ]"
+WANT="0/3 nodes are available: 3 node(s) didn't match Pod's node affinity/selector."
+[ "$(k get pod ctr -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}')" = "$WANT" ] \
+  || fail "ctr's message: $(k get pod ctr -o jsonpath='{.status.conditions}')"
+pod gph ',"runtimeClassName":"fluxor","nodeSelector":{"kubernetes.io/hostname":"metal-a"}'
+kplane_until 30 "gph bound" bound gph
+[ "$(node_of gph)" = metal-a ] || fail "the graph-backed gph landed on $(node_of gph)"
+# metal-a is the emptiest and largest node: a container Pod free to go
+# anywhere would score it first, and must not land there.
+for i in 1 2 3; do pod "free$i" ''; done
+for i in 1 2 3; do
+  kplane_until 30 "free$i bound" bound "free$i"
+  [ "$(node_of "free$i")" != metal-a ] || fail "container Pod free$i was placed on metal-a, which runs no containers"
+done
+echo "   ctr (container) Unschedulable on metal-a; gph (runtimeClassName fluxor) bound there; free1..3 on the Linux nodes"
+
+echo "== 10. a node that makes no volumes takes no Pod that needs one =="
+clear_pods
+# metal-a says nothing of volumes (its graph composes no volume chain); node-a
+# and node-b say they make them.
+pod gvol ',"runtimeClassName":"fluxor","nodeSelector":{"kubernetes.io/hostname":"metal-a"},"volumes":[{"name":"scratch","emptyDir":{}}]' '{}' \
+  ',"volumeMounts":[{"name":"scratch","mountPath":"/tmp"}]'
+kplane_until 30 "gvol Unschedulable" sh -c "[ \"\$(kubectl --kubeconfig $KC get pod gvol -o jsonpath='{.status.conditions[?(@.type==\"PodScheduled\")].reason}')\" = Unschedulable ]"
+WANT="0/3 nodes are available: 2 node(s) didn't match Pod's node affinity/selector, 1 node(s) make no volumes."
+[ "$(k get pod gvol -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}')" = "$WANT" ] \
+  || fail "gvol's message: $(k get pod gvol -o jsonpath='{.status.conditions}')"
+[ -z "$(node_of gvol)" ] || fail "gvol, which mounts an emptyDir, was bound to $(node_of gvol), which makes no volumes"
+pod gnone ',"runtimeClassName":"fluxor","nodeSelector":{"kubernetes.io/hostname":"metal-a"}'
+kplane_until 30 "gnone bound" bound gnone
+[ "$(node_of gnone)" = metal-a ] || fail "gnone landed on $(node_of gnone)"
+# A container Pod (its resolv.conf is a bind) free to go anywhere: on a node
+# that makes volumes.
+pod gctr ''
+kplane_until 30 "gctr bound" bound gctr
+[ "$(node_of gctr)" != metal-a ] || fail "container Pod gctr was placed on metal-a, which makes no volumes"
+echo "   gvol (an emptyDir) Unschedulable on metal-a: $WANT; gnone (no volume) bound there; gctr on $(node_of gctr)"
 
 echo "== E2E green: the scheduler to Kubernetes' semantics, driven by kubectl =="

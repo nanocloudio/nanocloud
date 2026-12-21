@@ -102,7 +102,7 @@ wn_registry "$REG_PORT"
 wn_seed_identity
 put_text "/config/image" "rootfs=$D/rootfs"
 # node-1 with an address: its Pods' hostIP and podIP (they share its network).
-put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"conditions":[{"type":"Ready","status":"True"}],"addresses":[{"type":"InternalIP","address":"127.0.0.1"}],"allocatable":{"cpu":"4","memory":"4Gi"}}}'
+put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true,"conditions":[{"type":"Ready","status":"True"}],"addresses":[{"type":"InternalIP","address":"127.0.0.1"}],"allocatable":{"cpu":"4","memory":"4Gi"}}}'
 # The cluster DNS's address, as cluster_dns keeps it once it serves.
 put_text "/cluster-dns" "10.96.0.10"
 put_text "/namespaces/strict" '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"strict","labels":{"pod-security.kubernetes.io/enforce":"baseline"}}}'

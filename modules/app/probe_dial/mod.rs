@@ -18,6 +18,11 @@ pub mod argv {
     include!("../_shared/argv.rs");
 }
 pub use argv::*;
+pub mod wake {
+    use super::*;
+    include!("../_shared/wake.rs");
+}
+use wake::Wake;
 
 const TY_BYTES: u8 = 0;
 const TY_I64: u8 = 1;
@@ -137,39 +142,82 @@ pub extern "C" fn module_step(state: *mut u8) -> StepReturn {
             return StepReturn::Continue;
         }
         let sys = &*s.syscalls;
+        let mut worked = false;
         // Every frame on the shared channel, ours or not.
         for _ in 0..64 {
             if !pump_net(s, sys) {
                 break;
             }
+            worked = true;
         }
+        let now = dev_millis(sys);
         if s.out_len != 0 {
-            if s.response_out < 0
-                || (sys.channel_write)(s.response_out, s.out.as_ptr(), s.out_len) > 0
-            {
-                s.out_len = 0;
+            let rc = if s.response_out < 0 {
+                s.out_len as i32
             } else {
+                (sys.channel_write)(s.response_out, s.out.as_ptr(), s.out_len)
+            };
+            if rc > 0 {
+                s.out_len = 0;
+                worked = true;
+            } else if rc != answer::RETRY {
+                // A result record the response channel can never carry.
+                return StepReturn::error(rc);
+            } else {
+                arm_wake(s, sys, now, worked);
                 return StepReturn::Continue;
             }
         }
-        let now = dev_millis(sys);
-        if s.phase != P_IDLE && now.wrapping_sub(s.started_ms) >= u64::from(s.timeout_ms.max(100)) {
+        if s.phase != P_IDLE && now.wrapping_sub(s.started_ms) >= attempt_ms(s) {
             finish(s, sys, false);
+            worked = true;
         }
         if s.phase == P_IDLE && s.out_len == 0 {
-            next(s, sys, now);
+            worked |= next(s, sys, now);
         }
         heartbeat(s, sys, now);
+        arm_wake(s, sys, now, worked);
         StepReturn::Continue
     }
 }
 
+/// How long one attempt may take before it fails.
+fn attempt_ms(s: &State) -> u64 {
+    u64::from(s.timeout_ms.max(100))
+}
+
+/// Arm the next step: the next pass when this one moved a frame, a request
+/// or a result (what follows may already be waiting, and bytes left unread
+/// wake nothing), else the attempt's timeout and, while telemetry is
+/// collected, the heartbeat owed. Frames and requests arriving and a full
+/// channel draining step the module by themselves.
+unsafe fn arm_wake(s: &State, sys: &SyscallTable, now: u64, worked: bool) {
+    let mut wake = Wake::new(now);
+    if worked {
+        wake.again();
+    }
+    if s.phase != P_IDLE {
+        wake.at(s.started_ms.saturating_add(attempt_ms(s)));
+    }
+    if dev_telemetry_enabled(sys) && s.passed.wrapping_add(s.failed) != s.last_hb_sum {
+        wake.at(s.last_hb_ms.saturating_add(HB_MS));
+    }
+    wake.arm(sys);
+}
+
 /// The next request that is this module's and not yet answered: dialled.
-unsafe fn next(s: &mut State, sys: &SyscallTable, now: u64) {
+/// True when it took a request; it stops at a result owed, which is placed
+/// before the next is read.
+unsafe fn next(s: &mut State, sys: &SyscallTable, now: u64) -> bool {
+    let mut took = false;
     for _ in 0..16 {
+        if s.out_len != 0 {
+            return took;
+        }
         let Some(n) = take(sys, s.request_in, &mut s.rec) else {
-            return;
+            return took;
         };
+        took = true;
         let mut keyb = [0u8; KEY];
         let mut argvb = [0u8; 2048];
         let (kl, al, rev) = {
@@ -300,8 +348,9 @@ unsafe fn next(s: &mut State, sys: &SyscallTable, now: u64) {
         s.conn_present = false;
         s.resp_len = 0;
         s.started_ms = now;
-        return;
+        return true;
     }
+    took
 }
 
 /// One frame off the shared channel, acted on when it is this attempt's.
@@ -600,10 +649,13 @@ unsafe fn take(sys: &SyscallTable, chan: i32, out: &mut [u8; REC]) -> Option<usi
     (n > 0).then_some(n as usize)
 }
 
+/// The least interval between two heartbeat lines.
+const HB_MS: u64 = 10_000;
+
 /// `[probe_dial] hb passed=… failed=…` when they moved, at most every 10 s.
 unsafe fn heartbeat(s: &mut State, sys: &SyscallTable, now: u64) {
     let sum = s.passed.wrapping_add(s.failed);
-    if sum == s.last_hb_sum || now.wrapping_sub(s.last_hb_ms) < 10_000 {
+    if sum == s.last_hb_sum || now.wrapping_sub(s.last_hb_ms) < HB_MS {
         return;
     }
     s.last_hb_ms = now;

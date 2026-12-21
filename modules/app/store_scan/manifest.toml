@@ -58,12 +58,6 @@ access = "read"
 requires_contract = "storage.object"
 access = "read"
 
-# `due` arms a kernel timer fd for the earliest deadline in the records; the
-# kernel steps this module when it fires. A timer is an fd.
-[[resources]]
-requires_contract = "timer"
-access = "write"
-
 
 [observability]
 exempt = "a read-only projection at the graph edge — observed through the store it reads and the engine it feeds"

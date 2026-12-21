@@ -149,7 +149,7 @@ wn_registry "$REG_PORT"
 
 echo "== 2. the operator's identity, a ready node-1 that advertises 127.0.0.1, the node's image config =="
 WN_NO_NODE=1 wn_seed_identity
-put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"status":{"ready":true,"addresses":[{"type":"InternalIP","address":"127.0.0.1"},{"type":"Hostname","address":"node-1"}],"conditions":[{"type":"Ready","status":"True"}]}}'
+put_text "/nodes/node-1" '{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1","labels":{"nanocloud.io/volumes":"true"}},"status":{"ready":true,"addresses":[{"type":"InternalIP","address":"127.0.0.1"},{"type":"Hostname","address":"node-1"}],"conditions":[{"type":"Ready","status":"True"}]}}'
 put_text "/config/image" "rootfs=$D/rootfs"
 
 echo "== 3. render the node: the plane + the kubelet + its image plane + Endpoints, on one store scoped to node-1 =="
